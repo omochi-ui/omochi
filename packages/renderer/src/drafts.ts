@@ -265,7 +265,7 @@ type Draft = Ownership & {
   value: unknown;
   bytes: number;
   editors: Map<string, Editor>;
-  capacityBlocked?: number;
+  capacityBlocked?: boolean;
 };
 
 function choiceValues(options: { value: string }[]) {
@@ -720,14 +720,19 @@ class SurfaceDrafts {
 
   private vacantOwners(owners: Owners): ReadonlySet<string> {
     const confirmed = this.base ?? this.model;
+    const wasVacant = (row: string) => {
+      if (this.model.get(row) == null) return true;
+      for (const edit of this.edits.values())
+        if (edit.vacantRows.has(row)) return true;
+      return false;
+    };
     return new Set(
       owners
         .filter(
           ({ row }) =>
             Array.isArray(this.model.get(parentPath(row))) &&
             (confirmed.get(row) === null ||
-              (confirmed.get(row) === undefined &&
-                this.model.get(row) == null)),
+              (confirmed.get(row) === undefined && wasVacant(row))),
         )
         .map(({ row }) => row),
     );
@@ -794,7 +799,16 @@ class SurfaceDrafts {
         index: context.explicitIndex,
         owners,
       };
-      const editor = { ...binding, key: JSON.stringify(binding) };
+      // An exact tuple keeps space for more blocked bindings without
+      // storing property names once per registration.
+      const key = JSON.stringify([
+        path,
+        field.id,
+        binding.base,
+        binding.index,
+        ...owners.map(({ template, row, binding }) => [template, row, binding]),
+      ]);
+      const editor = { ...binding, key };
       // Each new editor has no saved rule. Charge just its own binding
       // once per overlapping draft, after admitting the complete addition.
       const targets: Draft[] = [];
@@ -819,8 +833,9 @@ class SurfaceDrafts {
             this.blockedEditors.set(editor.key, retained);
             this.blockedEditorBytes = needed;
           } else {
-            for (const draft of targets)
-              draft.capacityBlocked = (draft.capacityBlocked ?? 0) + 1;
+            // An unrecorded restriction can't be retired by a rebind we
+            // can't associate with that editor. Keep the draft blocked.
+            for (const draft of targets) draft.capacityBlocked = true;
           }
           reportCapacity(context, new SessionFault('CapacityExceeded'));
         } else {
@@ -1053,28 +1068,6 @@ class SurfaceDrafts {
           reassigned(editor) || rebound(this.model, editor, editor.path),
       )
       .map((editor) => editor.key);
-    let overflowChanged = false;
-    for (const [path, edit] of edits) {
-      if (!edit.capacityBlocked) continue;
-      const unresolved = [...this.constraints].filter(
-        (editor) =>
-          overlaps(path, editor.path) &&
-          !edit.editors.has(editor.key) &&
-          !this.blockedEditors.has(editor.key),
-      );
-      // If every overflowed occurrence is accounted for by a mounted
-      // binding, explicit rebinds can release the fallback marker.
-      if (
-        unresolved.length === edit.capacityBlocked &&
-        unresolved.every(
-          (editor) =>
-            reassigned(editor) || rebound(this.model, editor, editor.path),
-        )
-      ) {
-        edits.set(path, { ...edit, capacityBlocked: undefined });
-        overflowChanged = true;
-      }
-    }
     const reset = new Set<Field>();
     for (const field of this.fields) {
       if (!field.incomplete) continue;
@@ -1084,11 +1077,7 @@ class SurfaceDrafts {
       if (rebound(this.model, editor, field.path)) reset.add(field);
     }
     if (edits.size === this.edits.size)
-      return rulesChanged ||
-        overflowChanged ||
-        reset.size ||
-        retired.length ||
-        cleared.length
+      return rulesChanged || reset.size || retired.length || cleared.length
         ? { edits, reset, retired, cleared }
         : undefined;
     const projection = this.projectRemaining(this.confirmed, edits, reset);

@@ -54,10 +54,11 @@ import {
 function restoreClock(
   element: HTMLElement,
   clock: ReturnType<typeof parseClock>,
+  date = '',
 ) {
   for (const input of element.querySelectorAll('input')) {
     if (input.type !== 'date' && input.type !== 'time') continue;
-    const next = clock?.[input.type] ?? '';
+    const next = clock?.[input.type] ?? (input.type === 'date' ? date : '');
     if (input.value !== next || input.validity.badInput) input.value = next;
   }
 }
@@ -170,7 +171,7 @@ for (const api of v1.basicCatalog.components.values())
 
 function restoreDraftControls(host: HTMLElement, type: string, value: unknown) {
   if (type === 'DateTimeInput') {
-    restoreClock(host, parseClock(value));
+    restoreClock(host, parseClock(value), calendarDate(value));
     return;
   }
   for (const input of host.querySelectorAll<

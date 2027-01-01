@@ -1347,9 +1347,24 @@ test('rebinding overflowed numeric constraints releases the draft', async (t) =>
     ...numbers,
   ]);
   await view.save(0);
-  view.replace(
-    numbers.map((node) => ({ ...node, value: { '@path': '/other' } })),
-  );
+  view.replace([
+    { id: 'row', component: 'Column', children: ['field', 'save'] },
+  ]);
+  await view.save(0);
+  view.replace([
+    {
+      id: 'row',
+      component: 'Column',
+      children: ['field', ...numbers.map(({ id }) => id), 'save'],
+    },
+  ]);
+  await view.save(0);
+  for (const group of [numbers.slice(135), numbers.slice(0, 135)]) {
+    view.replace(
+      group.map((node) => ({ ...node, value: { '@path': '/other' } })),
+    );
+    await view.settle();
+  }
   view.update('/pad', '');
   await view.save(0, '2');
 });
@@ -1383,12 +1398,13 @@ for (const variant of ['shortText', 'number']) {
   });
 }
 
-for (const [sparse, confirm] of [
-  [false, false],
-  [true, false],
-  [true, true],
+for (const [sparse, noteFirst, confirm] of [
+  [false, false, false],
+  [true, false, false],
+  [true, true, false],
+  [true, true, true],
 ]) {
-  test(`filling a vacant row expires its external draft alongside a relative edit (sparse=${sparse}, confirm=${confirm})`, async (t) => {
+  test(`filling a vacant row expires its external draft (sparse=${sparse}, note first=${noteFirst}, confirm=${confirm})`, async (t) => {
     const view = editableRows({ items: sparse ? [] : [null] });
     if (sparse) view.model.set('/items/1/name', 'later');
     t.after(view.dispose);
@@ -1401,9 +1417,10 @@ for (const [sparse, confirm] of [
         value: { '@path': 'note' },
       },
     ]);
+    if (noteFirst) await view.edit(1, 'local note');
     await view.edit(0, 'memo');
-    if (sparse && !confirm) view.model.set('/items/0/note', 'local note');
-    else await view.edit(1, 'local note');
+    if (!noteFirst && sparse) view.model.set('/items/0/note', 'local note');
+    else if (!noteFirst) await view.edit(1, 'local note');
     if (confirm) view.update('/items/0/note', 'local note');
     else view.update('/items/0/name', 'A');
     expect(view.model.get('/items/0/note')).toBe('local note');
@@ -1810,6 +1827,21 @@ test('a rejected time edit restores the displayed confirmed time', async (t) => 
   await view.change('time', '15:30');
   view.field('time').blur();
   expect(view.field('time').value).toBe('14:20');
+  expect(view.errors).toContain(
+    new core.SessionFault('CapacityExceeded').message,
+  );
+  await view.submit(initial);
+});
+
+test('a rejected date-only edit restores the displayed date', async (t) => {
+  const initial = '2026-12-21';
+  const view = clockView(initial, { enableTime: false });
+  t.after(view.dispose);
+  await view.settle();
+  view.model.set('/pad', 'x'.repeat(4 * 1024 * 1024 - 32));
+  await view.change('date', '2026-12-22');
+  view.field('date').blur();
+  expect(view.field('date').value).toBe(initial);
   expect(view.errors).toContain(
     new core.SessionFault('CapacityExceeded').message,
   );
