@@ -1024,27 +1024,59 @@ fn can_supply(edges: &[Vec<usize>], choices: &[Vec<usize>], start: Option<usize>
 impl MergeBindings {
     fn incompatible(&mut self, together: &MountTest<'_>) -> bool {
         if !self.excluded_by.is_empty() {
-            let mut exclusions: HashMap<_, MountGroup> = HashMap::new();
-            for (provider, mounts) in &self.excluded_by {
-                for mount in mounts {
-                    exclusions
-                        .entry(mount.clone())
-                        .or_default()
-                        .insert(provider.clone());
+            let groups: Vec<_> = self.required.iter().chain(&self.exclusive).collect();
+            let mut uses: HashMap<_, Vec<usize>> = HashMap::new();
+            for (index, group) in groups.iter().enumerate() {
+                for path in *group {
+                    uses.entry(path).or_default().push(index);
                 }
             }
-            let relevant = exclusions.keys().cloned().collect();
-            if together(&relevant, &|mounts| {
-                let added = mounts.iter().flat_map(|mount| &exclusions[mount]);
-                MergeBindings {
-                    forbidden: self.forbidden.iter().chain(added).cloned().collect(),
-                    required: self.required.clone(),
-                    exclusive: self.exclusive.clone(),
-                    ..Default::default()
+            let mut seen = HashSet::new();
+            for first in 0..self.required.len() {
+                let mut required = Vec::new();
+                let mut exclusive = Vec::new();
+                let mut paths = HashSet::new();
+                let mut pending = vec![first];
+                while let Some(index) = pending.pop() {
+                    if !seen.insert(index) {
+                        continue;
+                    }
+                    let group = groups[index];
+                    if index < self.required.len() {
+                        required.push(group.clone());
+                    } else {
+                        exclusive.push(group.clone());
+                    }
+                    for path in group {
+                        if paths.insert(path) {
+                            pending.extend(&uses[path]);
+                        }
+                    }
                 }
-                .incompatible(&|_, _| false)
-            }) {
-                return true;
+                let mut exclusions: HashMap<_, MountGroup> = HashMap::new();
+                for provider in paths {
+                    for mount in self.excluded_by.get(provider).into_iter().flatten() {
+                        exclusions
+                            .entry(mount.clone())
+                            .or_default()
+                            .insert(provider.clone());
+                    }
+                }
+                let relevant: MountGroup = exclusions.keys().cloned().collect();
+                if !relevant.is_empty()
+                    && together(&relevant, &|mounts| {
+                        let added = mounts.iter().flat_map(|mount| &exclusions[mount]);
+                        MergeBindings {
+                            forbidden: self.forbidden.iter().chain(added).cloned().collect(),
+                            required: required.clone(),
+                            exclusive: exclusive.clone(),
+                            ..Default::default()
+                        }
+                        .incompatible(&|_, _| false)
+                    })
+                {
+                    return true;
+                }
             }
         }
         // When a check has one choice left, exclude its peers in every merge.

@@ -1,4 +1,4 @@
-import { Reconciler, UI } from '@omochi-ui/sdk';
+import { Expr, Reconciler, UI, type V1CheckRule } from '@omochi-ui/sdk';
 import {
   BINDINGROLES,
   type BindingRolesComponentMap,
@@ -28,7 +28,15 @@ const missingArgs: PanelProps['lookup'] = { call: 'now' };
 const mixed: PanelProps['lookup'] = { call: 'now', path: '/name' };
 // @ts-expect-error A 1.0 CheckRule condition must be a binding or call.
 const literalRule: PanelProps['rule'] = { condition: true, message: 'Check' };
-void literalRule;
+const textRule: PanelProps['rule'] = {
+  // @ts-expect-error Text references cannot supply a check condition.
+  condition: Expr.reference<string>('/title'),
+};
+const rule: V1CheckRule = {
+  condition: Expr.reference<boolean>('/valid'),
+  message: 'Check',
+};
+void [literalRule, textRule];
 const pathAndCall = { path: '/name', call: 'now', args: {} };
 // @ts-expect-error Both expression branches are exclusive even in nested alternatives.
 const nestedMixed: PanelProps['details'] = pathAndCall;
@@ -54,7 +62,11 @@ ui.component('Panel', {
   key: 'a',
   caption,
   label,
-  name: 'add',
+  name: {
+    call: 'getIcon',
+    args: { icon: { path: '/icon' } },
+    returnType: 'string',
+  },
   targets: false,
   selection: source,
   source,
@@ -67,7 +79,7 @@ ui.component('Panel', {
   caption: { path: '/name' },
   label,
   name: { path: '/icon' },
-  rule: { condition: { path: '/valid' }, message: 'Check' },
+  rule,
   targets: ['a'],
   selection: ['abc'],
   choice: { label: 'Tea' },
@@ -79,7 +91,7 @@ ui.component('Panel', {
   layout: { filtered: target, single: target, nested: target, shared: target },
   caption,
   label,
-  name: { svgPath: { path: '/svg' }, path: { path: '/title' } },
+  name: { svgPath: { path: '/svg' }, args: { path: '/title' } },
   targets: target,
 });
 const messages = new Reconciler([], '1.0').render(

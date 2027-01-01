@@ -479,33 +479,70 @@ function compatibleProviders(
   someMount: CheckScope['someMount'],
 ) {
   if (someMount && excludedBy.size) {
-    const exclusions = new Map<string, Set<string>>();
-    for (const [provider, mounts] of excludedBy) {
-      for (const mount of mounts) {
-        const providers = exclusions.get(mount) ?? new Set();
-        providers.add(provider);
-        exclusions.set(mount, providers);
+    // Independent merges have independent satisfiability. Avoid
+    // enumerating combinations of their paths through shared components.
+    const groups = [...required, ...exclusive];
+    const uses = new Map<string, number[]>();
+    for (const [index, group] of groups.entries()) {
+      for (const path of group) {
+        const siblings = uses.get(path) ?? [];
+        siblings.push(index);
+        uses.set(path, siblings);
       }
     }
-    if (
-      someMount(new Set(exclusions.keys()), (mounts) => {
-        const blocked = new Set(forbidden);
-        for (const mount of mounts)
-          for (const provider of exclusions.get(mount)!) blocked.add(provider);
-        return !compatibleProviders(
-          {
-            reads: new Set(),
-            types: new Map(),
-            forbidden: blocked,
-            excludedBy: new Map(),
-            required: required.map((group) => new Set(group)),
-            exclusive: exclusive.map((group) => new Set(group)),
-          },
-          undefined,
-        );
-      })
-    )
-      return false;
+    const seen = new Set<number>();
+    for (const first of required.keys()) {
+      const partition = {
+        required: [] as Set<string>[],
+        exclusive: [] as Set<string>[],
+      };
+      const paths = new Set<string>();
+      const pending = [first];
+      while (pending.length) {
+        const index = pending.pop()!;
+        if (seen.has(index)) continue;
+        seen.add(index);
+        const group = groups[index]!;
+        (index < required.length
+          ? partition.required
+          : partition.exclusive
+        ).push(group);
+        for (const path of group) {
+          if (paths.has(path)) continue;
+          paths.add(path);
+          for (const neighbor of uses.get(path)!) pending.push(neighbor);
+        }
+      }
+      const exclusions = new Map<string, Set<string>>();
+      for (const provider of paths) {
+        for (const mount of excludedBy.get(provider) ?? []) {
+          const providers = exclusions.get(mount) ?? new Set();
+          providers.add(provider);
+          exclusions.set(mount, providers);
+        }
+      }
+      if (
+        exclusions.size &&
+        someMount(new Set(exclusions.keys()), (mounts) => {
+          const blocked = new Set(forbidden);
+          for (const mount of mounts)
+            for (const provider of exclusions.get(mount)!)
+              blocked.add(provider);
+          return !compatibleProviders(
+            {
+              reads: new Set(),
+              types: new Map(),
+              forbidden: blocked,
+              excludedBy: new Map(),
+              required: partition.required.map((group) => new Set(group)),
+              exclusive: partition.exclusive.map((group) => new Set(group)),
+            },
+            undefined,
+          );
+        })
+      )
+        return false;
+    }
   }
   const uses = new Map<string, Set<string>[]>();
   const checks = new Set(required);
@@ -1286,6 +1323,17 @@ function basicChildren(
 
 // Revisit boolean consumers after the enclosing template paths are known.
 // A formatter can be coerced here, but a merge must yield a validation result.
+function checkBindingPath(path: string) {
+  if (
+    path
+      .split('/')
+      .some((part) =>
+        PROHIBITED_KEYS.has(part.replaceAll('~1', '/').replaceAll('~0', '~')),
+      )
+  )
+    throw new Error('invalid data binding path');
+}
+
 function validateScopedCalls(
   node: Record<string, unknown>,
   scope: CheckScope,
@@ -1304,6 +1352,8 @@ function validateScopedCalls(
     mergePath(node.value['@path'], scope.atRoot ?? false) === ''
   )
     throw new Error('input cannot replace the model root');
+  if (record(node.children) && typeof node.children.path === 'string')
+    checkBindingPath(node.children.path);
   const event =
     record(node.action) && record(node.action.event)
       ? node.action.event
@@ -1326,17 +1376,7 @@ function validateScopedCalls(
     if (!value || typeof value !== 'object') return;
     if (record(value) && value !== context) {
       const path = value['@path'];
-      if (
-        typeof path === 'string' &&
-        path
-          .split('/')
-          .some((part) =>
-            PROHIBITED_KEYS.has(
-              part.replaceAll('~1', '/').replaceAll('~0', '~'),
-            ),
-          )
-      )
-        throw new Error('invalid data binding path');
+      if (typeof path === 'string') checkBindingPath(path);
       const name = value['@call'];
       if (scope.atRoot && name === '@index')
         throw new Error('@index outside a template');

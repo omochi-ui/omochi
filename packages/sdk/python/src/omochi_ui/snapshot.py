@@ -751,6 +751,15 @@ def _common(node: dict[str, Any], catalog: str) -> None:
             _calls(node.get(key), catalog)
 
 
+def _check_binding_path(path: str) -> None:
+    if any(
+        part.replace("~1", "/").replace("~0", "~")
+        in ("__proto__", "constructor", "prototype")
+        for part in path.split("/")
+    ):
+        raise ValueError("invalid data binding path")
+
+
 def _validate_scoped_calls(
     node: dict[str, Any],
     hinted_checks: list[dict[str, Any]] | None,
@@ -759,6 +768,9 @@ def _validate_scoped_calls(
     collections: set[_Path] | None = None,
     together: _MountTest | None = None,
 ) -> None:
+    template = node.get("children")
+    if isinstance(template, dict):
+        _check_binding_path(template["path"])
     value = node.get("value")
     if node["component"] in (
         "TextField",
@@ -810,12 +822,8 @@ def _validate_scoped_calls(
     def visit(value: Any, within_call: bool) -> None:
         if isinstance(value, dict):
             path = value.get("@path") if value is not context else None
-            if isinstance(path, str) and any(
-                part.replace("~1", "/").replace("~0", "~")
-                in ("__proto__", "constructor", "prototype")
-                for part in path.split("/")
-            ):
-                raise ValueError("invalid data binding path")
+            if isinstance(path, str):
+                _check_binding_path(path)
             name = value.get("@call") if value is not context else None
             if at_root and name == "@index":
                 raise ValueError("@index outside a template")
