@@ -899,9 +899,13 @@ impl Drafts {
         }
         let changed = path.ends_with("/id") && self.id_changed(confirmed, &path, Some(value));
         let before = self.compose(confirmed.clone())?;
+        let vacancies: Vec<_> = self
+            .vacancies_before(&before, &path)
+            .map(str::to_owned)
+            .collect();
         let mut visible =
-            overlay_model(before.clone(), [(path.as_str(), value)]).map_err(|e| e.to_string())?;
-        let filled = self.filled_vacancies(&before, &visible, &path);
+            overlay_model(before, [(path.as_str(), value)]).map_err(|e| e.to_string())?;
+        let filled = Self::filled_vacancies(vacancies.iter().map(String::as_str), &visible);
         let count = self.edits.len();
         self.edits.retain(|key, edit| {
             !covers(&path, key)
