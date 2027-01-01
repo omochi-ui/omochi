@@ -31,9 +31,15 @@ def _is_call(value: dict[str, Any]) -> bool:
 
 
 _STRICT_EXPRESSION_SITES = {
-    "binding", "nullable-binding", "binding-value",
-    "call", "nullable-call", "call-value",
-    "expression-object", "nullable-expression-object", "expression-value",
+    "binding",
+    "nullable-binding",
+    "binding-value",
+    "call",
+    "nullable-call",
+    "call-value",
+    "expression-object",
+    "nullable-expression-object",
+    "expression-value",
 }
 
 
@@ -208,6 +214,11 @@ def properties(
 
     def check_bindings(path: str, value: Any) -> None:
         kind = custom.get(path, "")
+        binding = (
+            isinstance(value, dict)
+            and value.keys() == {"path"}
+            and isinstance(value["path"], str)
+        )
         if kind in _STRICT_EXPRESSION_SITES:
             if not isinstance(value, dict):
                 if not kind.endswith("-value") and not (
@@ -215,9 +226,14 @@ def properties(
                 ):
                     raise DeclarationError("invalid expression value")
             else:
-                binding = value.keys() == {"path"} and isinstance(value["path"], str)
-                if ("call" in kind if binding else "binding" in kind or not _is_call(value)):
+                if (
+                    "call" in kind
+                    if binding
+                    else "binding" in kind or not _is_call(value)
+                ):
                     raise DeclarationError("invalid binding or function call")
+        if binding and (kind == "expression" or kind in _STRICT_EXPRESSION_SITES):
+            return
         if any(site.startswith(path + ".") for site in binding_sites):
             if isinstance(value, list):
                 for item in value:
@@ -236,7 +252,8 @@ def properties(
             return result
         site = component + "." + path
         if (
-            kind == "expression" or kind in _STRICT_EXPRESSION_SITES
+            kind == "expression"
+            or kind in _STRICT_EXPRESSION_SITES
             or (path in _COMMON and path.partition(".")[0] not in custom)
             or (catalog == BASIC_V1 and site in _DYNAMIC)
         ):

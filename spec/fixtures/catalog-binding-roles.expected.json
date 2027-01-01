@@ -20,6 +20,7 @@
     "caption": { "@path": "/name" },
     "label": { "path": "/literal" },
     "name": { "@path": "/icon" },
+    "rule": { "condition": { "@path": "/valid" }, "message": "Check" },
     "targets": ["x61"]
   },
   {
@@ -34,7 +35,7 @@
     },
     "caption": { "@path": "/title" },
     "label": { "path": "/literal" },
-    "name": { "svgPath": { "@path": "/svg" } },
+    "name": { "svgPath": { "@path": "/svg" }, "path": { "@path": "/title" } },
     "targets": { "componentId": "x61", "path": "/rows" }
   }
 ]
