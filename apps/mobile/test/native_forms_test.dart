@@ -2782,6 +2782,96 @@ void _ownershipTests() {
     ]);
   }
 
+  for (final local in [false, true]) {
+    testWidgets('a record ID change retires its row draft (local=$local)', (
+      tester,
+    ) async {
+      control('initial', {
+        'value': {'@path': '/selection'},
+      });
+      data['groups'] = [
+        {'id': 'A'},
+      ];
+      component('root')['children'] = ['list', 'writer', 'save'];
+      components.addAll([
+        {
+          'component': 'List',
+          'id': 'list',
+          'children': {'path': '/groups', 'componentId': 'field'},
+        },
+        {
+          ...component('field'),
+          'id': 'writer',
+          'value': {'@path': '/groups/0/id'},
+        },
+      ]);
+      await mount(tester);
+      await edit(tester, value: 'draft');
+      expect(displayed(tester), 'draft');
+      if (local) {
+        await edit(tester, index: 1, value: 'B');
+      } else {
+        update('/groups/0/id', 'B');
+        await tester.pumpAndSettle();
+      }
+      expect(
+        hub.contextForSurface(counterId).dataModel.get('/groups/0/id'),
+        'B',
+      );
+      await save(tester);
+      expect(saved()['input'], 'initial');
+    });
+
+    testWidgets('an ancestor ID change retires a hidden map (local=$local)', (
+      tester,
+    ) async {
+      control(
+        {'id': 'A', 'ja': 'initial'},
+        {
+          'value': {'@path': '/selection/ja'},
+        },
+      );
+      data['parent'] = {
+        'id': 'X',
+        'groups': [{}],
+      };
+      component('root')['children'] = ['list', 'writer', 'field', 'save'];
+      components.addAll([
+        {
+          'component': 'List',
+          'id': 'list',
+          'children': {'path': '/parent/groups', 'componentId': 'map'},
+        },
+        {
+          'component': 'List',
+          'id': 'map',
+          'children': {'path': '/selection', 'componentId': 'label'},
+        },
+        {
+          ...component('field'),
+          'id': 'writer',
+          'value': {'@path': '/parent/id'},
+        },
+      ]);
+      await mount(tester);
+      component('root')['children'] = ['writer', 'field', 'save'];
+      replace(component('root'));
+      await tester.pumpAndSettle();
+      if (local) {
+        await edit(tester, value: 'Y');
+      } else {
+        update('/parent/id', 'Y');
+        await tester.pumpAndSettle();
+      }
+      expect(hub.contextForSurface(counterId).dataModel.get('/parent/id'), 'Y');
+      await edit(tester, index: 1, value: 'draft');
+      update('/selection/id', 'B');
+      await tester.pumpAndSettle();
+      await save(tester);
+      expect(saved()['input'], {'id': 'B', 'ja': 'initial'});
+    });
+  }
+
   Future<void> onlyCancel(WidgetTester tester) async {
     await tester.pumpAndSettle();
     await save(tester);
