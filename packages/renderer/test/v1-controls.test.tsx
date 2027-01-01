@@ -1436,11 +1436,29 @@ for (const [count, topology] of [
     view.replace([list, second]);
     await view.settle();
     await view.submit('draft', true);
+    if (topology === 'single' && count > 1) {
+      for (let visit = 0; visit < 16; visit++) {
+        view.replace([
+          { ...list, children: { componentId: number, path: '/items' } },
+        ]);
+        await view.settle();
+        view.replace([list, second]);
+        await view.settle();
+      }
+    }
     view.update('/items/A0/id', 'A');
     await view.submit('draft', true);
     view.update('/items/B', { new: true });
     await view.submit('draft', true);
-    view.update('/items', { B: { new: true } });
+    if (topology === 'single' && count > 1) {
+      view.update('/items', { A399: null, B: { new: true } });
+      await view.submit('draft', true);
+      view.update('/items', { ...rows, B: { new: true } });
+      await view.submit('draft', true);
+      view.update('/items/A399', null);
+    } else {
+      view.update('/items', { B: { new: true } });
+    }
     if (topology === 'siblings') {
       await view.submit('draft', true);
       view.update('/other', {});
