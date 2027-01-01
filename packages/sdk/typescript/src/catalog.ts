@@ -1,4 +1,5 @@
-import type { JsonObject, JsonValue } from './types.js';
+import type { Expr } from './expression.js';
+import type { JsonObject, JsonPrimitive, JsonValue } from './types.js';
 
 export interface DataBinding {
   path: string;
@@ -40,7 +41,13 @@ export interface Accessibility {
   description?: DynamicString;
 }
 export const checkResultHints = ['boolean', 'validationResult', 'any'] as const;
-type CheckCall = Omit<FunctionCall, 'returnType'> & {
+type CheckArgument =
+  | JsonPrimitive
+  | Expr<unknown>
+  | CheckArgument[]
+  | { [key: string]: CheckArgument };
+type CheckCall = Omit<FunctionCall, 'args' | 'returnType'> & {
+  args: { [key: string]: CheckArgument };
   catalogId?: string;
   path?: never;
 } & (
