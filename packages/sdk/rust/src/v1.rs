@@ -232,6 +232,13 @@ fn validate_hints(value: &Value, catalog: &str, scope: &mut IndexScope, role: Ro
             "void call outside Action.functionCall".into(),
         ));
     }
+    if role == Condition
+        && value.get("returnType").is_some()
+        && !matches!(hint, Some("boolean" | "validationResult" | "any"))
+        && !(name == "omochiMergeObjects" && hint == Some("object"))
+    {
+        return Err(Error::Declaration("invalid function return type".into()));
+    }
     if name == "omochiMergeObjects" {
         let items = args
             .get("objects")
@@ -346,7 +353,7 @@ fn check_bindings(path: &str, value: &Value, roles: &[(&str, &str)], catalog: &s
             .iter()
             .any(|(site, role)| *role == "check-condition" && *site == format!("{path}.~5"))
     {
-        validate_check_call(value, catalog)?;
+        validate_hints(value, catalog, &mut IndexScope::default(), Role::Condition)?;
     }
     if let Some((_, role)) = roles
         .iter()
@@ -395,17 +402,22 @@ fn check_bindings(path: &str, value: &Value, roles: &[(&str, &str)], catalog: &s
         if !call && role_below(&record_prefix) {
             prefix = record_prefix;
         }
+        let selected = call
+            .then(|| format!("{prefix}~6.{}.", segment(fields["call"].as_str().unwrap())))
+            .filter(|selected| role_below(selected));
         for (key, item) in fields {
-            let exact = format!("{prefix}{}", segment(key));
-            let extra = format!("{prefix}~3");
-            let field = if roles.iter().any(|(site, _)| *site == extra)
-                && !roles.iter().any(|(site, _)| *site == exact)
-            {
-                &extra
-            } else {
-                &exact
-            };
-            check_bindings(field, item, roles, catalog)?;
+            for prefix in std::iter::once(&prefix).chain(selected.iter()) {
+                let exact = format!("{prefix}{}", segment(key));
+                let extra = format!("{prefix}~3");
+                let field = if roles.iter().any(|(site, _)| *site == extra)
+                    && !roles.iter().any(|(site, _)| *site == exact)
+                {
+                    &extra
+                } else {
+                    &exact
+                };
+                check_bindings(field, item, roles, catalog)?;
+            }
         }
     }
     Ok(())
@@ -499,7 +511,9 @@ fn encode(
                 roles.contains(&(context.as_str(), "fields"))
             })
         };
-        let check = path == "@checks.*.condition"
+        let check_path = format!("{path}.~5");
+        let check = roles.contains(&(check_path.as_str(), "check-condition"))
+            || path == "@checks.*.condition"
             || path == "checks.*.condition" && !roles.iter().any(|(field, _)| *field == "checks");
         let role = if action {
             Role::Action
