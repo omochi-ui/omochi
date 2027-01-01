@@ -1550,7 +1550,10 @@ test('drafts survive loading screens and each intermediate row update', () => {
     if (hidden) reconciler.render(target);
     assert.deepEqual(
       patches(reconciler.render({ ...target, data: vacancies.namedFilled })),
-      [['/rows/A/id', 'A']],
+      [
+        ['/rows/A/id', 'A'],
+        ['/rows/A/caption', 'note'],
+      ],
     );
   }
 

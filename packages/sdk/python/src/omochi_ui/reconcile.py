@@ -1428,14 +1428,14 @@ def _data_diff(
             row_path = f"{path}/{index}"
             patches.extend(_data_diff(left, right, protection, modern, row_path))
         return order_rows(before, after, path, protection, patches)
+    fills_named_id = (
+        named_row
+        and before is None
+        and isinstance(after, dict)
+        and row_id(after) is not ...
+    )
     creating = (before is ... or before is None) and (
-        path in protected
-        or (
-            named_row
-            and before is None
-            and isinstance(after, dict)
-            and row_id(after) is not ...
-        )
+        path in protected or fills_named_id
     )
     if creating:
         before = {}
@@ -1450,8 +1450,13 @@ def _data_diff(
         changes: list[tuple[str, bool, Any]] = []
         keys = sorted(before.keys() | after.keys())
         if creating:
-            # A numeric first write would create an array on a client with no draft.
-            first = next((key for key in keys if not _is_array_index(key)), None)
+            # Give a named vacancy its ID in the first patch so later fields
+            # cannot turn the fill into an ordinary record ID change.
+            first = (
+                "id"
+                if fills_named_id
+                else next((key for key in keys if not _is_array_index(key)), None)
+            )
             if first is None:
                 raise DeclarationError("cannot create a protected object")
             keys.remove(first)

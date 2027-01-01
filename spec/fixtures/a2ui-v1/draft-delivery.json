@@ -41,7 +41,7 @@
   },
   "rowVacancies": {
     "named": {"rows":{"A":null},"selection":"initial"},
-    "namedFilled": {"rows":{"A":{"id":"A"}},"selection":"initial"},
+    "namedFilled": {"rows":{"A":{"caption":"note","id":"A"}},"selection":"initial"},
     "array": {"rows":[null],"selection":"initial"},
     "arrayFilled": {"rows":[{"label":"A"}],"selection":"initial"},
     "arrayReplaced": {"rows":[{"label":"A","extra":null}],"selection":"initial"},

@@ -1425,7 +1425,10 @@ class WireTests(unittest.TestCase):
             changes = reconciler.render(replace(target, data=cases["namedFilled"]))
             self.assertEqual(
                 [m["updateDataModel"] for m in changes],
-                [{"surfaceId": "main", "path": "/rows/A/id", "value": "A"}],
+                [
+                    {"surfaceId": "main", "path": "/rows/A/id", "value": "A"},
+                    {"surfaceId": "main", "path": "/rows/A/caption", "value": "note"},
+                ],
             )
 
         for synchronized in (False, True):
