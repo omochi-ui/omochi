@@ -97,6 +97,7 @@ type TemplateScope = {
   id: string;
   owners: Owners;
   path: string;
+  vacantRows: ReadonlySet<string>;
   mounts: number;
 };
 
@@ -247,6 +248,7 @@ type Ownership = {
   owners: Owners;
   maps: ReadonlySet<string>;
   localIds: ReadonlySet<string>;
+  vacantRows: ReadonlySet<string>;
 };
 type Rule = Pick<ComponentModel, 'type' | 'properties'>;
 type Binding = {
@@ -263,7 +265,7 @@ type Draft = Ownership & {
   value: unknown;
   bytes: number;
   editors: Map<string, Editor>;
-  capacityBlocked?: boolean;
+  capacityBlocked?: number;
 };
 
 function choiceValues(options: { value: string }[]) {
@@ -298,6 +300,16 @@ function saveRule({ type, properties }: Rule) {
 
 // Re-read the declaration and resolve relative bounds in the editor's row.
 // The editor can be unmounted by the time a confirmation screen submits.
+function reportCapacity(context: DataContext, error: SessionFault) {
+  const surface = context.surface;
+  if (surface)
+    void surface.dispatchError({
+      code: 'CAPACITY_EXCEEDED',
+      surfaceId: surface.id,
+      message: error.message,
+    });
+}
+
 function validInput(context: DataContext, editor: Binding) {
   const { path } = editor;
   const surface = context.surface;
@@ -370,6 +382,7 @@ type Field = Ownership & {
 function clearFieldOwnership(field: Field) {
   field.localIds = new Set();
   field.maps = new Set();
+  field.vacantRows = new Set();
 }
 
 function inherited(edits: Map<string, Draft>, base: DataModel, path: string) {
@@ -411,10 +424,12 @@ function checkDraftBudget(
 function dependencyBytes({
   maps,
   localIds,
-}: Pick<Ownership, 'maps' | 'localIds'>) {
+  vacantRows,
+}: Pick<Ownership, 'maps' | 'localIds' | 'vacantRows'>) {
   let bytes = 0;
   for (const map of maps) bytes += jsonStringBytes(map);
   for (const id of localIds) bytes += jsonStringBytes(id);
+  for (const row of vacantRows) bytes += jsonStringBytes(row);
   return bytes;
 }
 
@@ -465,6 +480,7 @@ function remember(
     owners,
     maps,
     localIds,
+    vacantRows,
     editors,
     capacityBlocked,
   }: Omit<Draft, 'bytes' | 'value'>,
@@ -481,7 +497,7 @@ function remember(
       jsonStringBytes(template) +
       jsonStringBytes(binding) +
       jsonStringBytes(row);
-  bytes += dependencyBytes({ maps, localIds });
+  bytes += dependencyBytes({ maps, localIds, vacantRows });
   // Reuse every unchanged subtree of the detached baseline, including
   // siblings nested inside list selections. Do not retain old baselines.
   function retain(next: unknown, old: unknown): unknown {
@@ -516,6 +532,7 @@ function remember(
     owners,
     maps,
     localIds,
+    vacantRows,
     editors,
     capacityBlocked,
   };
@@ -624,16 +641,23 @@ class SurfaceDrafts {
   private templates = new Map<DataContext, TemplateScope>();
   private templateScopes = new Map<string, TemplateScope>();
   private mountedTemplates = new Set<TemplateScope>();
-  private tabs = new Map<string, Map<DataContext, () => number>>();
+  private mountedLayouts = new Map<
+    string,
+    Map<DataContext, () => number | boolean>
+  >();
 
-  bindTabs(context: DataContext, id: string, selected: () => number) {
+  bindLayout(
+    context: DataContext,
+    id: string,
+    selected: () => number | boolean,
+  ) {
     const key = JSON.stringify([id, pointer(context.path)]);
-    const views = this.tabs.get(key) ?? new Map();
-    this.tabs.set(key, views);
+    const views = this.mountedLayouts.get(key) ?? new Map();
+    this.mountedLayouts.set(key, views);
     views.set(context, selected);
     return () => {
       views.delete(context);
-      if (!views.size) this.tabs.delete(key);
+      if (!views.size) this.mountedLayouts.delete(key);
     };
   }
 
@@ -666,7 +690,15 @@ class SurfaceDrafts {
     const path = pointer(context.resolvePath(binding));
     const previous = this.templateScopes.get(key);
     const scope =
-      previous?.path === path ? previous : { id, owners, path, mounts: 0 };
+      previous?.path === path
+        ? previous
+        : {
+            id,
+            owners,
+            path,
+            vacantRows: this.vacantOwners(owners),
+            mounts: 0,
+          };
     scope.mounts++;
     this.mountedTemplates.add(scope);
     this.templates.set(context, scope);
@@ -684,6 +716,21 @@ class SurfaceDrafts {
     return (this.resolvedCollections ??= new Set(
       Array.from(this.templateScopes.values(), (scope) => scope.path),
     ));
+  }
+
+  private vacantOwners(owners: Owners): ReadonlySet<string> {
+    const confirmed = this.base ?? this.model;
+    return new Set(
+      owners
+        .filter(
+          ({ row }) =>
+            Array.isArray(this.model.get(parentPath(row))) &&
+            (confirmed.get(row) === null ||
+              (confirmed.get(row) === undefined &&
+                this.model.get(row) == null)),
+        )
+        .map(({ row }) => row),
+    );
   }
 
   // A sibling edited after an ID change belongs to the displayed record.
@@ -711,7 +758,7 @@ class SurfaceDrafts {
         record = parentPath(record);
       }
     }
-    return { localIds, maps, owners };
+    return { localIds, maps, owners, vacantRows: this.vacantOwners(owners) };
   }
 
   // Capture the collection roles when the constraint starts guarding an edit.
@@ -728,7 +775,12 @@ class SurfaceDrafts {
   }
 
   // Other writes to the public model have no implicit template owner.
-  bindEditor(context: DataContext, owners: Owners, id?: string) {
+  bindEditor(
+    context: DataContext,
+    owners: Owners,
+    id?: string,
+    rejected?: (value: unknown) => void,
+  ) {
     const set = context.set;
     const field = id ? context.surface?.componentsModel.get(id) : undefined;
     const path = inputPath(context, field?.properties.value);
@@ -767,14 +819,10 @@ class SurfaceDrafts {
             this.blockedEditors.set(editor.key, retained);
             this.blockedEditorBytes = needed;
           } else {
-            for (const draft of targets) draft.capacityBlocked = true;
+            for (const draft of targets)
+              draft.capacityBlocked = (draft.capacityBlocked ?? 0) + 1;
           }
-          const fault = new SessionFault('CapacityExceeded');
-          void context.surface?.dispatchError({
-            code: 'CAPACITY_EXCEEDED',
-            surfaceId: context.surface.id,
-            message: fault.message,
-          });
+          reportCapacity(context, new SessionFault('CapacityExceeded'));
         } else {
           for (const draft of targets) {
             draft.editors.set(editor.key, retained);
@@ -801,6 +849,15 @@ class SurfaceDrafts {
             ? value.filter((item) => choices.has(item))
             : value;
         set.call(context, path, next);
+      } catch (error) {
+        if (
+          !rejected ||
+          !(error instanceof SessionFault) ||
+          error.code !== 'CapacityExceeded'
+        )
+          throw error;
+        rejected(context.dataModel.get(context.resolvePath(path)));
+        reportCapacity(context, error);
       } finally {
         this.source = [];
       }
@@ -856,16 +913,16 @@ class SurfaceDrafts {
       if (!surface) return true;
       if (!visible) {
         const instances = new Set<string>();
-        const activeTabs = new Map<string, Map<string, Set<number>>>();
-        for (const [key, views] of this.tabs) {
-          const scopes = new Map<string, Set<number>>();
+        const layouts = new Map<string, Map<string, Set<number | boolean>>>();
+        for (const [key, views] of this.mountedLayouts) {
+          const scopes = new Map<string, Set<number | boolean>>();
           for (const [context, read] of views) {
             const owner = JSON.stringify(this.templateOwners(context));
             let active = scopes.get(owner);
             if (!active) scopes.set(owner, (active = new Set()));
             active.add(read());
           }
-          activeTabs.set(key, scopes);
+          layouts.set(key, scopes);
         }
         validateExpansion(
           surface,
@@ -875,16 +932,10 @@ class SurfaceDrafts {
           undefined,
           (template, chain, path) =>
             instances.add(JSON.stringify([template, chain, path])),
-          (id, path, owners, count) => {
-            const active = activeTabs
+          (id, path, owners) =>
+            layouts
               .get(JSON.stringify([id, pointer(path)]))
-              ?.get(JSON.stringify(owners));
-            return new Set(
-              active
-                ? [...active].map((index) => (index < count ? index : 0))
-                : [0],
-            );
-          },
+              ?.get(JSON.stringify(owners)),
         );
         visible = instances;
       }
@@ -1002,6 +1053,28 @@ class SurfaceDrafts {
           reassigned(editor) || rebound(this.model, editor, editor.path),
       )
       .map((editor) => editor.key);
+    let overflowChanged = false;
+    for (const [path, edit] of edits) {
+      if (!edit.capacityBlocked) continue;
+      const unresolved = [...this.constraints].filter(
+        (editor) =>
+          overlaps(path, editor.path) &&
+          !edit.editors.has(editor.key) &&
+          !this.blockedEditors.has(editor.key),
+      );
+      // If every overflowed occurrence is accounted for by a mounted
+      // binding, explicit rebinds can release the fallback marker.
+      if (
+        unresolved.length === edit.capacityBlocked &&
+        unresolved.every(
+          (editor) =>
+            reassigned(editor) || rebound(this.model, editor, editor.path),
+        )
+      ) {
+        edits.set(path, { ...edit, capacityBlocked: undefined });
+        overflowChanged = true;
+      }
+    }
     const reset = new Set<Field>();
     for (const field of this.fields) {
       if (!field.incomplete) continue;
@@ -1011,7 +1084,11 @@ class SurfaceDrafts {
       if (rebound(this.model, editor, field.path)) reset.add(field);
     }
     if (edits.size === this.edits.size)
-      return rulesChanged || reset.size || retired.length || cleared.length
+      return rulesChanged ||
+        overflowChanged ||
+        reset.size ||
+        retired.length ||
+        cleared.length
         ? { edits, reset, retired, cleared }
         : undefined;
     const projection = this.projectRemaining(this.confirmed, edits, reset);
@@ -1133,6 +1210,7 @@ class SurfaceDrafts {
       owners,
       localIds: new Set(),
       maps: new Set(),
+      vacantRows: new Set(),
       mounted: false,
       revision: signal(0),
       incomplete: false,
@@ -1354,6 +1432,11 @@ class SurfaceDrafts {
       row !== update &&
       covers(row, update) &&
       replacedRowValue(old.get(row), lookup(after, row));
+    const fillsVacancy = (row: string) =>
+      row !== update &&
+      covers(row, update) &&
+      old.get(row) == null &&
+      lookup(after, row) != null;
     const replacedByChildWrite = (row: string) =>
       replacedConfirmedRow(row) &&
       replacedRowValue(this.model.get(row), lookup(after, row));
@@ -1392,7 +1475,10 @@ class SurfaceDrafts {
     }
     const visible = this.templateVisibility();
     const retired = this.retiringTemplates(
-      (scope) => scope.owners.some(replacedOwner) && !visible(scope),
+      (scope) =>
+        ([...scope.vacantRows].some(fillsVacancy) ||
+          scope.owners.some(replacedOwner)) &&
+        !visible(scope),
     );
     const remount = invalidated.size > 0 || liveTarget !== update;
     function affectedFor({ maps }: Ownership) {
@@ -1407,35 +1493,13 @@ class SurfaceDrafts {
     }
     const lostRow = (owners: Owners, target: string) =>
       owners.some(({ row }) => invalidates(row, target));
-    const vacant = new Map<string, boolean>();
-    const wasVacant = (row: string) => {
-      if (old.get(row) !== undefined) return old.get(row) === null;
-      let result = vacant.get(row);
-      if (result === undefined) {
-        // Edits from another scope can create an actual row. A row created
-        // by its own relative edit can still have started as an array gap.
-        result = ![...this.edits].some(
-          ([key, draft]) =>
-            !draft.owners.some((owner) => owner.row === row) &&
-            ((covers(row, key) && draft.value != null) ||
-              (covers(key, row) &&
-                lookup(draft.value, row.slice(key.length)) != null)),
-        );
-        vacant.set(row, result);
-      }
-      return result;
-    };
     const expired = (path: string, edit: Ownership) => {
       const target = affectedFor(edit);
       return (
         invalidates(path, target) ||
         lostRow(edit.owners, target) ||
-        edit.owners.some(
-          ({ row }) =>
-            !covers(row, path) &&
-            replacedConfirmedRow(row) &&
-            Array.isArray(this.model.get(parentPath(row))) &&
-            wasVacant(row),
+        [...edit.vacantRows].some(
+          (row) => !covers(row, path) && fillsVacancy(row),
         ) ||
         edit.localIds.has(update)
       );

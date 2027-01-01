@@ -1034,6 +1034,35 @@ for (const batched of [false, true]) {
   });
 }
 
+test('a closed modal cannot keep the map role of a replaced parent', async (t) => {
+  const view = fieldView(
+    { id: 'A', ja: 'initial' },
+    { ...rawInput('/$local/book/ja'), id: 'when' },
+    { groups: [{ id: 'X' }] },
+  );
+  t.after(view.dispose);
+  view.replace([
+    { id: 'root', component: 'Column', children: ['groups', 'when', 'save'] },
+    template('groups', 'labels', '/groups'),
+    template('labels', 'text', '/$local/book'),
+    { id: 'text', component: 'Text', text: { '@path': '.' } },
+  ]);
+  await view.settle();
+  expect(view.container.textContent).toContain('initial');
+  view.replaceAndUpdate(
+    [
+      { id: 'root', component: 'Column', children: ['dialog', 'when', 'save'] },
+      { id: 'dialog', component: 'Modal', trigger: 'open', content: 'groups' },
+      { id: 'open', component: 'Text', text: 'Open' },
+    ],
+    '/groups/0/id',
+    'Y',
+  );
+  await view.type('draft');
+  view.update('/$local/book/id', 'B');
+  await view.submit({ id: 'B', ja: 'initial' });
+});
+
 const templateOwners = JSON.parse(
   readFileSync(
     new URL(
@@ -1297,6 +1326,34 @@ test('a mounted constraint reports an oversized draft without unmounting the sur
   await view.save(0, '3');
 });
 
+test('rebinding overflowed numeric constraints releases the draft', async (t) => {
+  const view = editableRows({ items: [{}], other: '3' });
+  t.after(view.dispose);
+  await view.edit(0, '2');
+  view.model.set('/pad', '1'.repeat(4 * 1024 * 1024 - 96));
+  const numbers = Array.from({ length: 270 }, (_, index) => ({
+    id: 'n'.repeat(96) + index,
+    component: 'TextField',
+    variant: 'number',
+    label: 'Number',
+    value: { '@path': '/selection' },
+  }));
+  view.replace([
+    {
+      id: 'row',
+      component: 'Column',
+      children: ['field', ...numbers.map(({ id }) => id), 'save'],
+    },
+    ...numbers,
+  ]);
+  await view.save(0);
+  view.replace(
+    numbers.map((node) => ({ ...node, value: { '@path': '/other' } })),
+  );
+  view.update('/pad', '');
+  await view.save(0, '2');
+});
+
 for (const variant of ['shortText', 'number']) {
   test(`a rejected ${variant} edit restores the displayed value before saving`, async (t) => {
     const view = editableRows({ items: [{}] });
@@ -1345,7 +1402,8 @@ for (const [sparse, confirm] of [
       },
     ]);
     await view.edit(0, 'memo');
-    await view.edit(1, 'local note');
+    if (sparse && !confirm) view.model.set('/items/0/note', 'local note');
+    else await view.edit(1, 'local note');
     if (confirm) view.update('/items/0/note', 'local note');
     else view.update('/items/0/name', 'A');
     expect(view.model.get('/items/0/note')).toBe('local note');
@@ -1724,6 +1782,39 @@ function fieldView(
     },
   };
 }
+
+test('a rejected checkbox edit restores the displayed selection', async (t) => {
+  const view = fieldView(false, { component: 'CheckBox', label: 'Done' });
+  t.after(view.dispose);
+  await view.settle();
+  view.model.set('/pad', 'x'.repeat(4 * 1024 * 1024 - 16));
+  const input = view.container.querySelector<HTMLInputElement>(
+    'input[type=checkbox]',
+  )!;
+  input.click();
+  input.blur();
+  await view.settle();
+  expect(input.checked).toBe(false);
+  expect(view.errors).toContain(
+    new core.SessionFault('CapacityExceeded').message,
+  );
+  await view.submit(false);
+});
+
+test('a rejected time edit restores the displayed confirmed time', async (t) => {
+  const initial = '2026-12-21T14:20:00Z';
+  const view = clockView(initial);
+  t.after(view.dispose);
+  await view.settle();
+  view.model.set('/pad', 'x'.repeat(4 * 1024 * 1024 - 32));
+  await view.change('time', '15:30');
+  view.field('time').blur();
+  expect(view.field('time').value).toBe('14:20');
+  expect(view.errors).toContain(
+    new core.SessionFault('CapacityExceeded').message,
+  );
+  await view.submit(initial);
+});
 
 // Chromium can keep a partial segment without changing the DOM value.
 function simulatePartialInput(input: HTMLInputElement) {
