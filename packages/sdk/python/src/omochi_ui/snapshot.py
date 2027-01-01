@@ -444,6 +444,8 @@ def _calls(value: Any, catalog: str, *, action: bool = False) -> None:
         if "@path" in value or "@call" in value:
             if not _wire_expression(value):
                 raise ValueError("invalid expression")
+            if "@path" in value:
+                _check_binding_path(value["@path"])
         elif any(k.startswith("@") and not k.startswith("@@") for k in value):
             raise ValueError("invalid expression")
         if "@call" in value and value.get("catalogId", catalog) != catalog:
@@ -751,18 +753,20 @@ def _common(node: dict[str, Any], catalog: str) -> None:
             _calls(node.get(key), catalog)
 
 
-def _check_binding_path(path: str) -> None:
-    parts = [part for part in _pointer_parts("/" + path.lstrip("/")) if part]
-    if (
-        len(path.encode()) > 8192
-        or len(parts) > 127
-        or any(
-            len(part.encode()) > 1024
-            or part in ("__proto__", "constructor", "prototype")
-            for part in parts
-        )
-    ):
+def _valid_binding_segment(part: str) -> bool:
+    return (
+        part not in ("__proto__", "constructor", "prototype")
+        and len(part.encode()) <= 1024
+    )
+
+
+def _check_binding_path(path: str) -> list[str]:
+    if len(path.encode()) > 8192:
         raise ValueError("invalid data binding path")
+    parts = [part for part in _pointer_parts("/" + path.lstrip("/")) if part]
+    if len(parts) > 127 or not all(map(_valid_binding_segment, parts)):
+        raise ValueError("invalid data binding path")
+    return parts
 
 
 def _validate_scoped_calls(
@@ -862,6 +866,66 @@ def _validate_scoped_calls(
     for name, value in node.items():
         if name != "@metadata":
             visit(value, name == "action")
+
+
+def _validate_template_paths(nodes: dict[str, dict[str, Any]], data: Any) -> None:
+    if not isinstance(data, dict) or not any(
+        isinstance(node.get("children"), dict) for node in nodes.values()
+    ):
+        return
+    pending: list[tuple[str, list[str]]] = [("root", [])]
+    visited = 0
+    while pending:
+        visited += 1
+        if visited > 10000:
+            raise ValueError("template expansion exceeds limit")
+        key, base = pending.pop()
+        node = nodes.get(key)
+        if node is None:
+            continue
+        children = node.get("children", ())
+        pending.extend(
+            (node[k], base) for k in ("child", "trigger", "content") if k in node
+        )
+        pending.extend((tab["child"], base) for tab in node.get("tabs", ()))
+        if not isinstance(children, dict):
+            pending.extend((child, base) for child in children)
+            continue
+        path = children["path"]
+        resolved = [] if path == "." else _check_binding_path(path)
+        if not path.startswith("/"):
+            resolved = base + resolved
+        if len(resolved) > 127:
+            raise ValueError("invalid resolved template path")
+        rows = data
+        for segment in resolved:
+            if isinstance(rows, dict):
+                rows = rows.get(segment)
+            elif (
+                isinstance(rows, list)
+                and len(segment) <= 6
+                and _is_array_index(segment)
+            ):
+                index = int(segment)
+                rows = rows[index] if index < len(rows) else None
+            else:
+                rows = None
+                break
+        keys = (
+            map(str, range(len(rows)))
+            if isinstance(rows, list)
+            else rows
+            if isinstance(rows, dict)
+            else ()
+        )
+        for segment in keys:
+            if not segment:
+                continue
+            if len(resolved) >= 127 or not _valid_binding_segment(segment):
+                raise ValueError("invalid resolved template path")
+            if len(pending) + visited >= 10000:
+                raise ValueError("template expansion exceeds limit")
+            pending.append((children["componentId"], [*resolved, segment]))
 
 
 def _validate_basic_tree(
@@ -967,7 +1031,9 @@ def _components(
             replacement["component"] = previous["component"]
         components[key] = replacement
     if modern and surface.create["createSurface"]["catalogId"] == BASIC_V1:
-        _validate_basic_tree(surface.components | components)
+        candidate = surface.components | components
+        _validate_basic_tree(candidate)
+        _validate_template_paths(candidate, surface.data)
     return components
 
 
@@ -1021,6 +1087,8 @@ class A2uiSnapshot:
                 if "dataModel" in create:
                     surface.data = create.pop("dataModel")
                     surface.has_data = True
+                    if create["catalogId"] == BASIC_V1:
+                        _validate_template_paths(surface.components, surface.data)
             self._surfaces[surface_id] = surface
         elif kind == "updateComponents":
             self._surface(surface_id).components.update(
@@ -1037,7 +1105,11 @@ class A2uiSnapshot:
                 update.get("value"),
                 modern,
             )
-            surface.data = _clone(candidate, 3, finite=True) if modern else candidate
+            if modern:
+                candidate = _clone(candidate, 3, finite=True)
+                if surface.create["createSurface"]["catalogId"] == BASIC_V1:
+                    _validate_template_paths(surface.components, candidate)
+            surface.data = candidate
             surface.has_data = True
         else:
             self._surfaces.pop(surface_id, None)

@@ -420,6 +420,36 @@ fn invalid_call_preserves_unsent_data() {
 }
 
 #[test]
+fn snapshot_validates_resolved_template_row_keys() {
+    let cases: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/snapshot.json"
+    ))
+    .unwrap();
+    let nodes = json!({"version": "1.0", "updateComponents": {"surfaceId": "main", "components": [
+        {"id":"root", "component":"Column", "children":{"path":"/rows", "componentId":"inner"}},
+        {"id":"inner", "component":"Column", "children":{"path":"items", "componentId":"leaf"}},
+        {"id":"leaf", "component":"Text", "text":"Leaf"}
+    ]}});
+    for case in cases["templatePathKeyLengths"].as_array().unwrap() {
+        let key = "あ".repeat(case["length"].as_u64().unwrap() as usize);
+        let model = json!({"version":"1.0", "updateDataModel": {"surfaceId":"main", "path":"/",
+            "value":{"rows":{(key):{"items":[{}]}}}
+        }});
+        for (initial, update) in [(&nodes, &model), (&model, &nodes)] {
+            let mut snapshot = omochi_ui::A2uiSnapshot::new();
+            snapshot.apply(&cases["messages"][0]).unwrap();
+            snapshot.apply(initial).unwrap();
+            let before = snapshot.messages();
+            let result = snapshot.apply(update);
+            assert_eq!(result.is_ok(), case["accepted"], "{case}: {result:?}");
+            if result.is_err() {
+                assert_eq!(snapshot.messages(), before);
+            }
+        }
+    }
+}
+
+#[test]
 fn v1_replay() {
     use omochi_ui::{A2uiSnapshot, SnapshotCursor};
     let case: Value = serde_json::from_str(include_str!(

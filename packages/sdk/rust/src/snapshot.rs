@@ -594,6 +594,9 @@ fn calls(value: &Value, catalog: &Value, action: bool) -> bool {
                 } else {
                     o.keys().all(|k| !k.starts_with('@') || k.starts_with("@@"))
                 })
+                && o.get("@path")
+                    .and_then(Value::as_str)
+                    .is_none_or(|path| check_binding_path(path).is_ok())
                 && (!o.contains_key("@call") || o.get("catalogId").is_none_or(|id| id == catalog))
                 && (if o.contains_key("@call") {
                     value["args"].as_object().unwrap_or(o)
@@ -1502,24 +1505,105 @@ fn ordinary_children(node: &Map<String, Value>) -> impl Iterator<Item = &str> {
         .filter_map(Value::as_str)
 }
 
-// Revisit boolean consumers once the enclosing template paths are known.
-fn check_binding_path(path: &str) -> std::result::Result<(), &'static str> {
+fn valid_binding_segment(part: &str) -> bool {
+    part.len() <= 1024 && !matches!(part, "__proto__" | "constructor" | "prototype")
+}
+
+fn check_binding_path(path: &str) -> std::result::Result<Vec<String>, &'static str> {
     let invalid = "invalid data binding path";
     if path.len() > 8192 {
         return Err(invalid);
     }
-    let mut parts = path.split('/').filter(|part| !part.is_empty());
-    if parts.clone().count() > 127
-        || parts.any(|part| {
-            let part = part.replace("~1", "/").replace("~0", "~");
-            part.len() > 1024 || matches!(part.as_str(), "__proto__" | "constructor" | "prototype")
-        })
-    {
+    let parts: Vec<_> = path
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .map(|part| part.replace("~1", "/").replace("~0", "~"))
+        .collect();
+    if parts.len() > 127 || parts.iter().any(|part| !valid_binding_segment(part)) {
         return Err(invalid);
+    }
+    Ok(parts)
+}
+
+fn validate_template_paths(nodes: HashMap<&str, &Value>, data: Option<&Value>) -> Result<()> {
+    let Some(data) = data else { return Ok(()) };
+    if !nodes.values().any(|node| node["children"].is_object()) {
+        return Ok(());
+    }
+    let invalid = || Error::Protocol("invalid resolved template path".into());
+    let limit = || Error::Protocol("template expansion exceeds limit".into());
+    let mut pending = vec![("root", Vec::<String>::new())];
+    let mut visited = 0;
+    while let Some((key, base)) = pending.pop() {
+        visited += 1;
+        if visited > 10_000 {
+            return Err(limit());
+        }
+        let Some(node) = nodes.get(key).and_then(|node| node.as_object()) else {
+            continue;
+        };
+        pending.extend(ordinary_children(node).map(|child| (child, base.clone())));
+        let Some(children) = node.get("children").and_then(Value::as_object) else {
+            continue;
+        };
+        let path = children["path"].as_str().unwrap();
+        let child = children["componentId"].as_str().unwrap();
+        let mut resolved = if path.starts_with('/') {
+            Vec::new()
+        } else {
+            base
+        };
+        if path != "." {
+            resolved.extend(
+                check_binding_path(path).map_err(|message| Error::Protocol(message.into()))?,
+            );
+        }
+        if resolved.len() > 127 {
+            return Err(invalid());
+        }
+        let rows = resolved.iter().try_fold(data, |value, part| {
+            if value.is_array() {
+                value.get(
+                    part.parse::<usize>()
+                        .ok()
+                        .filter(|_| is_array_index(part))?,
+                )
+            } else {
+                value.get(part)
+            }
+        });
+        let mut push = |key: &str| -> Result<()> {
+            if !key.is_empty() {
+                if resolved.len() >= 127 || !valid_binding_segment(key) {
+                    return Err(invalid());
+                }
+                if pending.len() + visited >= 10_000 {
+                    return Err(limit());
+                }
+                let mut row = resolved.clone();
+                row.push(key.to_owned());
+                pending.push((child, row));
+            }
+            Ok(())
+        };
+        match rows {
+            Some(Value::Array(rows)) => {
+                for index in 0..rows.len() {
+                    push(&index.to_string())?;
+                }
+            }
+            Some(Value::Object(rows)) => {
+                for key in rows.keys() {
+                    push(key)?;
+                }
+            }
+            _ => {}
+        }
     }
     Ok(())
 }
 
+// Revisit boolean consumers once the enclosing template paths are known.
 fn validate_scoped_calls(
     node: &Map<String, Value>,
     hinted_checks: &[Value],
@@ -1935,6 +2019,9 @@ impl A2uiSnapshot {
                         depth(data, 3)?;
                     }
                     surface.has_data = surface.data.is_some();
+                    if create["catalogId"] == BASIC_V1 {
+                        surface.validate_template_paths(&[], surface.data.as_ref())?;
+                    }
                 }
                 self.surfaces.push((id.to_owned(), surface));
             }
@@ -1945,6 +2032,7 @@ impl A2uiSnapshot {
                     .and_then(Value::as_array)
                     .ok_or_else(invalid)?;
                 let updates = surface.prepare_components(batch, |_, _| Ok(()))?;
+                surface.validate_template_paths(&updates, surface.data.as_ref())?;
                 surface.commit_components(updates);
             }
             "updateDataModel" => {
@@ -1966,6 +2054,7 @@ impl A2uiSnapshot {
                         depth(v, 3)?;
                     }
                 }
+                surface.validate_template_paths(&[], candidate.as_ref())?;
                 surface.data = candidate;
                 surface.has_data = true;
             }
@@ -2034,6 +2123,25 @@ impl A2uiSnapshot {
 }
 
 impl SurfaceSnapshot {
+    fn validate_template_paths(
+        &self,
+        updates: &[(String, Value)],
+        data: Option<&Value>,
+    ) -> Result<()> {
+        if self.create["version"] == "1.0" && self.create["createSurface"]["catalogId"] == BASIC_V1
+        {
+            validate_template_paths(
+                self.components
+                    .iter()
+                    .chain(updates)
+                    .map(|(id, node)| (id.as_str(), node))
+                    .collect(),
+                data,
+            )?;
+        }
+        Ok(())
+    }
+
     fn prepare_components(
         &self,
         batch: &[Value],
