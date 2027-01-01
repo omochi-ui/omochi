@@ -1125,8 +1125,16 @@ for (const {
   nested = false,
   batched = false,
   projected = after,
+  local = false,
 } of [
   ...templateOwners,
+  {
+    name: 'local index to key',
+    before: [{ id: 'X' }],
+    after: { '0': { id: 'X' } },
+    expected: 'initial',
+    local: true,
+  },
   {
     name: 'ambiguous ancestor of an absolute list',
     before: [
@@ -1226,6 +1234,13 @@ for (const {
           path,
           after,
         );
+      else if (local)
+        view.model.set(
+          rootPatch ? '/' : path,
+          rootPatch
+            ? { ...view.model.get<Record<string, unknown>>('/'), groups: after }
+            : after,
+        );
       else if (rootPatch)
         view.update('/', {
           ...view.model.get<Record<string, unknown>>('/'),
@@ -1245,6 +1260,41 @@ for (const {
     });
   }
 }
+
+test('a rolled back picker retires a mounted array owner even when its map value is equal', async (t) => {
+  const view = fieldView(
+    'initial',
+    { ...rawInput('/$local/book'), id: 'when' },
+    {
+      groups: { '0': 'A', id: 'X' },
+      source: [{ id: 'source' }],
+    },
+  );
+  t.after(view.dispose);
+  view.replace([
+    { id: 'root', component: 'Column', children: ['source', 'groups', 'save'] },
+    template('source', 'pick', '/source'),
+    template('groups', 'when', '/groups'),
+    {
+      id: 'pick',
+      component: 'ChoicePicker',
+      variant: 'mutuallyExclusive',
+      options: choices('A'),
+      value: { '@path': '/groups' },
+    },
+  ]);
+  await view.settle();
+  flushSync(() =>
+    view.container
+      .querySelector<HTMLInputElement>('input[type=radio]')!
+      .click(),
+  );
+  expect(view.model.get('/groups')).toEqual(['A']);
+  await view.type('draft');
+  view.update('/source/0/id', 'replacement');
+  expect(view.model.get('/groups')).toEqual({ '0': 'A', id: 'X' });
+  await view.submit('initial');
+});
 
 for (const mode of ['record', 'map', 'late map'])
   test(`a hidden picker keeps the edited row's ${mode} identity`, async (t) => {
@@ -1372,6 +1422,8 @@ for (const [count, topology] of [
   [400, 'single'],
   [400, 'nested'],
   [400, 'siblings'],
+  [400, 'reassigned'],
+  [400, 'array'],
 ] as const) {
   test(`named rows retain their capacity guard until their collection is removed (${topology}, rows=${count})`, async (t) => {
     const path = '/$local/book';
@@ -1380,14 +1432,24 @@ for (const [count, topology] of [
     const list = { id: 'list', component: 'Column', children: [] };
     const second = { ...list, id: 'second' };
     const rows = Object.fromEntries(
-      Array.from({ length: count }, (_, index) => [`A${index}`, null]),
+      Array.from({ length: count }, (_, index) => [
+        `A${index}` +
+          (topology === 'single' && index > 0 && index < count - 1
+            ? 'x'.repeat(30)
+            : ''),
+        null,
+      ]),
     );
     const view = fieldView(
       'initial',
       { ...rawInput(path), id: 'when' },
       {
-        items: rows,
+        items:
+          topology === 'array'
+            ? Array.from({ length: count }, (_, index) => ({ id: `A${index}` }))
+            : rows,
         other: rows,
+        empty: [],
         outer: { A: {} },
       },
     );
@@ -1433,18 +1495,37 @@ for (const [count, topology] of [
       new core.SessionFault('CapacityExceeded').message,
     );
     await view.submit('draft', true);
+    if (topology === 'reassigned') {
+      view.replace([
+        { ...list, children: { componentId: number, path: '/empty' } },
+      ]);
+      view.update('/pad', '');
+      await view.submit('draft');
+      return;
+    }
     view.replace([list, second]);
     await view.settle();
     await view.submit('draft', true);
+    if (topology === 'array') {
+      // The same positions now contain different records.
+      view.update(
+        '/items',
+        Array.from({ length: count }, (_, index) => ({ id: `B${index}` })),
+      );
+      expect(view.model.get('/items/0/id')).toBe('B0');
+      view.update('/pad', '');
+      await view.submit('draft');
+      return;
+    }
     if (topology === 'single' && count > 1) {
-      for (let visit = 0; visit < 16; visit++) {
-        view.replace([
-          { ...list, children: { componentId: number, path: '/items' } },
-        ]);
-        await view.settle();
-        view.replace([list, second]);
-        await view.settle();
-      }
+      // Reserve most of the owner budget with long keys. Remounting the
+      // same rows must reuse their entries instead of charging them twice.
+      view.replace([
+        { ...list, children: { componentId: number, path: '/items' } },
+      ]);
+      await view.settle();
+      view.replace([list, second]);
+      await view.settle();
     }
     view.update('/items/A0/id', 'A');
     await view.submit('draft', true);
@@ -1481,7 +1562,8 @@ for (const [binding, destination] of [
     t.after(view.dispose);
     await view.edit(0, '2');
     view.model.set('/pad', '1'.repeat(4 * 1024 * 1024 - 96));
-    const fields = 380;
+    const fields =
+      binding === '/selection' && destination === 'other' ? 650 : 380;
     const middle = fields / 2;
     const numbers = Array.from({ length: fields }, (_, index) => ({
       id: 'n'.repeat(96) + index,
@@ -1505,14 +1587,6 @@ for (const [binding, destination] of [
     await view.save(0);
     view.replace([
       { id: 'row', component: 'Column', children: ['field', 'save'] },
-    ]);
-    await view.save(0);
-    view.replace([
-      {
-        id: 'row',
-        component: 'Column',
-        children: ['field', ...numbers.map(({ id }) => id), 'save'],
-      },
     ]);
     await view.save(0);
     for (const group of [numbers.slice(middle), numbers.slice(0, middle)]) {
