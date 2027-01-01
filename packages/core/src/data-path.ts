@@ -70,6 +70,15 @@ export function* changedDuplicateRowGroups(
   }
 }
 
+/** An ID distinguishes duplicates only when it identifies each record. */
+export function isAmbiguousRowGroup(
+  identified: boolean,
+  rows: readonly string[],
+  isMap: (row: string) => boolean,
+): boolean {
+  return !identified || rows.some(isMap);
+}
+
 /** A new duplicate of an anonymous row makes every matching position ambiguous. */
 export function* ambiguousRows(
   parent: string,
@@ -82,7 +91,8 @@ export function* ambiguousRows(
     previous,
     next,
   )) {
-    if (!identified || rows.some((row) => collections.has(row))) yield* rows;
+    if (isAmbiguousRowGroup(identified, rows, (row) => collections.has(row)))
+      yield* rows;
   }
 }
 

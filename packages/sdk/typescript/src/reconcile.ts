@@ -3,6 +3,7 @@ import {
   canonicalRow,
   replacedRowValue,
   isArrayIndex,
+  isAmbiguousRowGroup,
   planDataPatch,
   updateOwnedV1Model,
   validateReplayDepth,
@@ -1339,9 +1340,8 @@ function replayTemplateOwners(
         if (checked && siblings.size > 1) {
           const paths = [...siblings].map((i) => parent + '/' + i);
           if (
-            rowId(row) === undefined ||
-            paths.some(
-              (key) => maps.has(key) || key === '/inputs' || key === '/$local',
+            isAmbiguousRowGroup(rowId(row) !== undefined, paths, (key) =>
+              maps.has(key),
             )
           )
             for (const key of paths) collisions.add(key);
