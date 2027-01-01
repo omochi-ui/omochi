@@ -2273,3 +2273,33 @@ fn replacing_a_map_row_revokes_absolute_edits_for_both_pointer_spellings() {
         );
     }
 }
+
+#[test]
+fn editing_a_maximum_length_relative_binding_uses_its_resolved_path() {
+    for relative_bytes in [8191, 8192, 8193] {
+        let prefix = ("x".repeat(1024) + "/").repeat(7);
+        let path = prefix.clone() + &"x".repeat(relative_bytes - prefix.len());
+        let expected = json!("saved");
+        let mut panel = Panel::default();
+        let result = panel.apply(&json!({"version":"1.0","createSurface":{
+            "surfaceId":"main","catalogId":BASIC_CATALOG,
+            "components":[
+                {"id":"root","component":"Column","children":["field","save"]},
+                {"id":"field","component":"TextField","label":"Name","value":{"@path":path}},
+                {"id":"save","component":"Button","child":"label","action":{"event":{
+                    "name":"save","context":{"input":{"@path":path}}}}},
+                {"id":"label","component":"Text","text":"Save"}
+            ]
+        }}));
+        if relative_bytes > 8192 {
+            assert!(result.is_err());
+        } else {
+            result.unwrap();
+            panel.edit("main", "field", expected.clone()).unwrap();
+            assert_eq!(
+                panel.action("main", "save").unwrap()["action"]["context"]["input"],
+                expected
+            );
+        }
+    }
+}

@@ -488,8 +488,7 @@ impl PanelHandle {
         let empty = json!({});
         let confirmed = s.snapshot.data_model(surface).unwrap_or(&empty);
         if let Some(path) = path {
-            let message = json!({"version":s.version,"updateDataModel":{"path":path}});
-            data_path::validate(&message).map_err(|e| e.to_string())?;
+            data_path::validate_resolved(path).map_err(|e| e.to_string())?;
             let revoke = s.revokes_row_callbacks(path, scope)
                 || s.changes_identity(confirmed, path, &value)
                 || (!value.is_null()

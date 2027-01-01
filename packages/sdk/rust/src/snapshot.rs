@@ -181,6 +181,16 @@ pub(crate) fn update_at_pointer(
     remaining: &mut usize,
 ) -> Result<Option<Value>> {
     let parts = pointer_parts(path, modern, false)?;
+    update_at_parts(root, &parts, value, modern, remaining)
+}
+
+fn update_at_parts(
+    root: Option<Cow<'_, Value>>,
+    parts: &[String],
+    value: Option<Value>,
+    modern: bool,
+    remaining: &mut usize,
+) -> Result<Option<Value>> {
     if parts.is_empty() {
         if modern && !value.as_ref().is_some_and(Value::is_object) {
             return Err(Error::Protocol("1.0 requires an object root".into()));
@@ -247,9 +257,11 @@ pub fn overlay_model<'a>(
 ) -> Result<Value> {
     let mut remaining = MAX_GAPS;
     for (path, value) in edits {
-        root = update_at_pointer(
+        let parts = crate::data_path::resolved_v1_parts(path)
+            .map_err(|err| Error::Protocol(err.to_string()))?;
+        root = update_at_parts(
             Some(Cow::Owned(root)),
-            path,
+            &parts,
             (!value.is_null()).then(|| value.clone()),
             true,
             &mut remaining,
