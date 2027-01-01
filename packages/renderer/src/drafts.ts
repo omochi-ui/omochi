@@ -1259,10 +1259,11 @@ class SurfaceDrafts {
     base: unknown,
     edits: Map<string, Draft>,
     reset: Set<Field>,
-    serverWrite?: {
+    transition?: {
       path: string;
       collections: ReadonlySet<string>;
       collisions: ReturnType<typeof invalidatedBranches>[];
+      ownWrite?: string;
     },
   ) {
     const previous = this.edits;
@@ -1275,8 +1276,8 @@ class SurfaceDrafts {
       const before = edits.size;
       const readBefore = (path: string) => live.get(path);
       const readAfter = (path: string) => lookup(projection, path);
-      if (serverWrite) {
-        const paths = new Set([serverWrite.path]);
+      if (transition) {
+        const paths = new Set([transition.path]);
         for (const key of previous.keys())
           if (!edits.has(key) || inactive.has(key) !== this.inactive.has(key))
             paths.add(key);
@@ -1286,17 +1287,20 @@ class SurfaceDrafts {
           projection,
           live,
           false,
-          serverWrite.collections,
+          transition.collections,
         );
         if (collision.rows.size || collision.identifiedGroups.size)
-          serverWrite.collisions.push(collision);
+          transition.collisions.push(collision);
       }
       function expired(path: string, { owners, localIds, maps }: Ownership) {
         const ambiguous = (row: string) =>
-          serverWrite?.collisions.some(({ rows, identifiedGroups }) =>
+          transition?.collisions.some(({ rows, identifiedGroups }) =>
             invalidatedBranch(row, maps, rows, identifiedGroups),
           );
-        if (ambiguous(path) || owners.some(({ row }) => ambiguous(row)))
+        if (
+          path !== transition?.ownWrite &&
+          (ambiguous(path) || owners.some(({ row }) => ambiguous(row)))
+        )
           return true;
         for (const [id, expected] of localIds)
           if (recordId(lookup(optimistic, id)) !== expected) return true;
@@ -1850,8 +1854,12 @@ class SurfaceDrafts {
             rows: new Set<string>(),
             identifiedGroups: new Map<string, ReadonlySet<string>>(),
           };
+    const collisions: ReturnType<typeof invalidatedBranches>[] = [];
     const invalidOwnerBranch = (row: string, maps: ReadonlySet<string>) =>
-      invalidatedBranch(row, maps, rows, identifiedGroups);
+      invalidatedBranch(row, maps, rows, identifiedGroups) ||
+      collisions.some(({ rows, identifiedGroups }) =>
+        invalidatedBranch(row, maps, rows, identifiedGroups),
+      );
     const temporaryId = this.foreignIdentity(target, this.source)
       ? target
       : undefined;
@@ -1911,7 +1919,12 @@ class SurfaceDrafts {
       ),
     );
     const { projection, inactive } = restore
-      ? this.projectRemaining(base.get('/'), edits, fields)
+      ? this.projectRemaining(base.get('/'), edits, fields, {
+          path: target,
+          collections: ownershipCollections,
+          collisions,
+          ownWrite: target,
+        })
       : { projection: undefined, inactive: this.inactive };
     if (nested) {
       // A child may undo the entire branch while unrelated drafts remain.
@@ -1946,6 +1959,7 @@ class SurfaceDrafts {
               ? patch.materialize()
               : undefined,
           discarded ||
+            collisions.length > 0 ||
             !target ||
             Array.isArray(previous) ||
             Array.isArray(value) ||
