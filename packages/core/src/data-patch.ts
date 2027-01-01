@@ -38,6 +38,7 @@ export function planDataPatch(
   present: boolean,
   value?: unknown,
   modern = false,
+  resolved = false,
 ): DataPatchPlan {
   const parts = dataPath(path, modern, resolved);
   if (modern) {
