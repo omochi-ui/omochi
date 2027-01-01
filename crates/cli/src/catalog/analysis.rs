@@ -219,6 +219,7 @@ pub(super) enum Position<'a> {
     Extra(&'a Value),
 }
 
+#[derive(Clone)]
 pub(super) struct Constraints<'a> {
     pub(super) inherited: Option<WireType>,
     layers: Vec<&'a Value>,
@@ -359,14 +360,28 @@ impl<'a> Constraints<'a> {
                 .filter(|(_, branch)| branch.kinds() & kinds != 0)
                 .enumerate()
             {
+                let inherited_branch = if self.direct_call()
+                    && !branch.direct_call()
+                    && branch
+                        .branch_call_names(kinds, true)
+                        .is_some_and(|names| !names.is_empty())
+                {
+                    let mut scoped = branch.clone();
+                    scoped.inherited = Some(WireType::Call);
+                    Some(scoped)
+                } else {
+                    None
+                };
+                let branch = inherited_branch.as_ref().unwrap_or(branch);
                 let mut sites = Sites::new();
                 branch.sites_for(path, &mut sites, kinds)?;
                 let record = out.get(path) == Some(&"expression")
                     && super::expression_fields(
                         schema,
-                        &super::conversion_sites(
+                        &super::conversion_sites_for(
                             &branch.conversions(path, Vec::new(), kinds)?,
                             path,
+                            branch.has_named_calls(kinds),
                         )?,
                         path,
                     );
@@ -692,11 +707,13 @@ impl<'a> Constraints<'a> {
             return None;
         };
         let inherited_call = inherited_call || self.direct_call();
+        let call_only = inherited_call || self.expression(kinds) == Some(Expression::Call);
         if self.layers.iter().any(|layer| {
             !layer.as_object().is_some_and(|fields| {
                 fields.keys().all(|key| {
                     key == *keyword
                         || key == "allOf"
+                        || key == "properties" && call_only
                         || super::annotation_keyword(key)
                         || key == "type" && layer["type"] == "object"
                         || key == "$ref" && matches!(WireType::of(layer), Some(WireType::Call))
@@ -890,7 +907,14 @@ impl<'a> Constraints<'a> {
             let mut failure = None;
             let mut changed = false;
             for group @ (keyword, alternatives) in unions {
-                match select_conversions(alternatives, keyword, path, &layers, kind) {
+                match select_conversions(
+                    alternatives,
+                    keyword,
+                    path,
+                    &layers,
+                    kind,
+                    self.direct_call(),
+                ) {
                     Ok(Some(candidate)) => {
                         layers = candidate;
                         changed = true;
