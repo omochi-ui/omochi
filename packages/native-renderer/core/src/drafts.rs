@@ -1312,7 +1312,7 @@ mod tests {
     #[test]
     fn integer_and_float_identity_and_ambiguous_siblings_match_other_clients() {
         let before = json!({"id":1,"note":"initial"});
-        let drafts = Drafts::default()
+        let (drafts, _) = Drafts::default()
             .edit(&before, "/note", "", vec![], &json!("draft"))
             .unwrap();
         let after = json!({"id":1.0,"note":"initial"});
@@ -1349,7 +1349,7 @@ mod tests {
 
         let before = json!({"items":[{"id":"A"}]});
         let edited = json!([{"id":"A","note":"edited"},{"id":"B"}]);
-        let drafts = Drafts::default()
+        let (drafts, _) = Drafts::default()
             .edit(&before, "/items", "", vec![], &edited)
             .unwrap();
         let (drafts, _) = drafts
@@ -1370,11 +1370,13 @@ mod tests {
     #[test]
     fn deleting_a_source_row_also_discards_transitive_absolute_writes() {
         let before = json!({"selection":"original"});
-        let drafts = Drafts::default()
+        let (drafts, _) = Drafts::default()
             .edit(&before, "/a/0/name", "", vec![], &json!("A"))
             .unwrap()
+            .0
             .edit(&before, "/b/0/name", "/a/0", vec![], &json!("B"))
             .unwrap()
+            .0
             .edit(&before, "/selection", "/b/0", vec![], &json!("edited"))
             .unwrap();
         let (next, _) = drafts
@@ -1402,9 +1404,10 @@ mod tests {
             ),
         ] {
             let before = json!({"groups":[{"id":"A"}],"choices":[slot],"selection":"base"});
-            let edits = Drafts::default()
+            let (edits, _) = Drafts::default()
                 .edit(&before, path, "/groups/0", vec![], &value)
                 .unwrap()
+                .0
                 .edit(
                     &before,
                     "/selection",
@@ -1461,7 +1464,7 @@ mod tests {
                     // input widget. Inject those same edits before compilation.
                     let mut state = panel.handle.0.write().unwrap();
                     let surface = &state.surfaces["main"];
-                    let drafts = surface
+                    let (drafts, _) = surface
                         .drafts
                         .clone()
                         .edit(

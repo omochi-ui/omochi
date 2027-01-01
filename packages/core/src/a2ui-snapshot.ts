@@ -1438,7 +1438,7 @@ export function validateTemplateDataUpdates(
     typeof value === 'number' ||
     typeof value === 'boolean';
   for (const { path, value } of updates) {
-    if (scalar(value) && scalar(readTemplateModel(data, pointerParts(path))))
+    if (scalar(value) && scalar(readTemplateModel(data, v1PointerParts(path))))
       continue;
     data = updateAtPointer(data, path, value !== null, value, true);
     validateTemplatePaths(nodes, data);
