@@ -43,6 +43,7 @@ export interface CheckRule {
   condition: ReadBinding<boolean | { valid: boolean }> | FunctionCall;
   message?: string;
 }
+export type V1CheckRule = CheckRule;
 export interface Checkable {
   checks?: CheckRule[];
   isValid?: boolean;
@@ -250,6 +251,7 @@ export type WireSites = readonly (readonly [
     | 'call'
     | 'nullable-call'
     | 'call-value'
+    | 'check-condition'
     | 'expression-object'
     | 'nullable-expression-object'
     | 'expression-value'

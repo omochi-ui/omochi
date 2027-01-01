@@ -552,7 +552,9 @@ def properties(
         return extra if extra in custom and exact not in custom else exact
 
     binding_sites = {
-        path for path, kind in custom.items() if kind in _STRICT_EXPRESSION_SITES
+        path
+        for path, kind in custom.items()
+        if kind in _STRICT_EXPRESSION_SITES or kind == "check-condition"
     }
 
     def check_bindings(path: str, value: Any) -> None:
@@ -562,6 +564,9 @@ def properties(
             and value.keys() == {"path"}
             and isinstance(value["path"], str)
         )
+        call = isinstance(value, dict) and _is_call(value)
+        if call and custom.get(path + ".~5") == "check-condition":
+            _validate_check_call(value, catalog)
         if kind in _STRICT_EXPRESSION_SITES:
             if not isinstance(value, dict):
                 if not kind.endswith("-value") and not (
@@ -569,11 +574,7 @@ def properties(
                 ):
                     raise DeclarationError("invalid expression value")
             else:
-                if (
-                    "call" in kind
-                    if binding
-                    else "binding" in kind or not _is_call(value)
-                ):
+                if "call" in kind if binding else "binding" in kind or not call:
                     raise DeclarationError("invalid binding or function call")
         if binding and (kind == "expression" or kind in _STRICT_EXPRESSION_SITES):
             return
@@ -582,6 +583,11 @@ def properties(
                 for item in value:
                     check_bindings(path + ".*", item)
             elif isinstance(value, dict):
+                record_path = path + ".~4"
+                if not call and any(
+                    site.startswith(record_path + ".") for site in binding_sites
+                ):
+                    path = record_path
                 for key, item in value.items():
                     check_bindings(field_path(path, key), item)
 
