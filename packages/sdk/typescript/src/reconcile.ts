@@ -1581,6 +1581,7 @@ export class Reconciler {
         inputs.mapBindings = inputs.mapBindings.filter((chain) =>
           retained.has(JSON.stringify(chain)),
         );
+      }
       finishInputs(inputs, changes, previous.data);
       messages.push(...localUpdates);
     }
