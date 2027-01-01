@@ -196,6 +196,21 @@ reason that no Action may be emitted. Local edit null deletes a property.
 Record all enclosing template occurrences at edit time. Each occurrence
 identifies a template, its resolved collection and a position or map key.
 An absolute binding or inner collection does not cancel an outer owner.
+Use the same ownership rules for accepted local writes, server patches,
+pending input callbacks and retained template registrations.
+
+| Captured owner | When a child write preserves the row |
+| --- | --- |
+| Named template map row | The key and collection stay the same. A child can fill its null value, including its first ID. |
+| Vacant array position | A child can populate the position. Retire callbacks and external edits that belonged to the old vacancy. |
+| Ordinary record | The record ID stays the same. Assigning or changing an ID supersedes edits for that record. |
+
+The map exception uses the roles captured by the edit or callback.
+An unrelated edit with an earlier map role cannot give that role to a
+different record. A named map key remains stable if earlier keys are
+removed. A position captured under an array is retired when the collection
+becomes a map.
+
 Invalidate the edit if any owning row is replaced, removed or made
 ambiguous, even while its editor is hidden. Apply the same checks to
 ancestors of the write target. Reassigning the template to another

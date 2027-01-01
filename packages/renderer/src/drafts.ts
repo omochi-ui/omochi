@@ -52,7 +52,7 @@ function overflowBits(
 const fieldLimit = 10000;
 
 export function pointer(path: string) {
-  return dataPath(path, true)
+  return dataPath(path, true, true)
     .map((key) => '/' + key.replaceAll('~', '~0').replaceAll('/', '~1'))
     .join('');
 }
@@ -233,15 +233,15 @@ function overlay(
   }
   let root = base;
   for (const [path, edit] of edits)
-    root = put(root, dataPath(path, true), 0, edit.value);
+    root = put(root, dataPath(path, true, true), 0, edit.value);
   for (const row of restore)
-    root = put(root, dataPath(row, true), 0, lookup(base, row));
+    root = put(root, dataPath(row, true, true), 0, lookup(base, row));
   return root;
 }
 
 function lookup(root: unknown, path: string) {
   let current = root;
-  for (const part of dataPath(path, true)) {
+  for (const part of dataPath(path, true, true)) {
     if (!current || typeof current !== 'object') return undefined;
     if (Object.hasOwn(current, part))
       current = (current as Record<string, unknown>)[part];
@@ -678,7 +678,7 @@ class SurfaceDrafts {
   private constraints = new Set<Binding>();
   private blockedEditors = new Map<string, Editor>();
   private blockedEditorBytes = 0;
-  private overflow?: Uint32Array;
+  private overflow?: { bits: Uint32Array; collection?: string };
 
   private clearBlockedEditor(key: string) {
     const editor = this.blockedEditors.get(key);
@@ -891,7 +891,16 @@ class SurfaceDrafts {
             this.blockedEditors.set(editor.key, retained);
             this.blockedEditorBytes = needed;
           } else {
-            const overflow = (this.overflow ??= new Uint32Array(overflowWords));
+            // Keep one common owner for the bounded fallback. If different
+            // collections contribute, only per-component rebinding can prove
+            // that their combined restrictions are gone.
+            const collection = editor.owners[0]?.binding;
+            const overflow = (this.overflow ??= {
+              bits: new Uint32Array(overflowWords),
+              collection,
+            });
+            if (overflow.collection !== collection)
+              overflow.collection = undefined;
             for (const [target, draft] of targets) {
               const base = pointer(editor.base);
               // A relative binding can only overlap from a prefix of the
@@ -903,8 +912,8 @@ class SurfaceDrafts {
                   : 'disjoint';
               for (const key of ['any', scope])
                 for (const bit of overflowBits(editor.id, target, key))
-                  overflow[bit >>> 5] =
-                    overflow[bit >>> 5]! | (1 << (bit & 31));
+                  overflow.bits[bit >>> 5] =
+                    overflow.bits[bit >>> 5]! | (1 << (bit & 31));
               draft.capacityBlocked = true;
             }
           }
@@ -1135,7 +1144,7 @@ class SurfaceDrafts {
       )
       .map((editor) => editor.key);
     let released = false;
-    const overflow = this.overflow;
+    const overflow = this.overflow?.bits;
     const models = this.surface?.componentsModel;
     if (overflow && models) {
       for (const [path, draft] of edits) {
@@ -1403,6 +1412,7 @@ class SurfaceDrafts {
           value,
           true,
           'literal',
+          true,
         );
     const bytes =
       patch?.byteSize ??
@@ -1469,27 +1479,32 @@ class SurfaceDrafts {
     }
     if (restore && measureJson(projection, 'literal').byteSize > modelLimit)
       throw new SessionFault('CapacityExceeded');
-    this.publish(base, edits, () => {
-      // Web Core leaves holes when extending arrays. Templates skip holes,
-      // so publish the same explicit null rows as wire patches do.
-      apply(
-        restore
-          ? materializeJson(projection, 'literal')
-          : patch?.createsGaps
-            ? patch.materialize()
-            : undefined,
-        discarded ||
-          !target ||
-          Array.isArray(previous) ||
-          Array.isArray(value) ||
-          Array.isArray(this.model.get(parentPath(target))),
-      );
-      for (const [key, editor] of this.blockedEditors)
-        if (covers(target, editor.path) || editor.owners.some(replaced))
-          this.clearBlockedEditor(key);
-      this.liveBytes = restore ? undefined : bytes;
-      this.resetFields(fields);
-    });
+    this.publish(
+      base,
+      edits,
+      () => {
+        // Web Core leaves holes when extending arrays. Templates skip holes,
+        // so publish the same explicit null rows as wire patches do.
+        apply(
+          restore
+            ? materializeJson(projection, 'literal')
+            : patch?.createsGaps
+              ? patch.materialize()
+              : undefined,
+          discarded ||
+            !target ||
+            Array.isArray(previous) ||
+            Array.isArray(value) ||
+            Array.isArray(this.model.get(parentPath(target))),
+        );
+        for (const [key, editor] of this.blockedEditors)
+          if (covers(target, editor.path) || editor.owners.some(replaced))
+            this.clearBlockedEditor(key);
+        this.liveBytes = restore ? undefined : bytes;
+        this.resetFields(fields);
+      },
+      target,
+    );
     return this.model;
   }
 
@@ -1533,7 +1548,7 @@ class SurfaceDrafts {
     for (let row = parentPath(update); row; row = parentPath(row)) {
       const parent = parentPath(row);
       if (
-        dictionary(parent, collections) &&
+        collections.has(parent) &&
         fillsMapRow(
           row,
           update,
@@ -1544,11 +1559,15 @@ class SurfaceDrafts {
       )
         filledNamedRows.add(row);
     }
-    const affected =
-      update.endsWith('/id') && !filledNamedRows.has(parentPath(update))
-        ? affectedIdPath(update, old, this.model, value)
-        : update;
-    const liveTarget = liveCollections.has(affected) ? update : affected;
+    const affected = update.endsWith('/id')
+      ? affectedIdPath(update, old, this.model, value)
+      : update;
+    const firstNamedId = affected !== update && filledNamedRows.has(affected);
+    const liveTarget =
+      liveCollections.has(affected) ||
+      (firstNamedId && liveCollections.has(parentPath(affected)))
+        ? update
+        : affected;
     const invalidated =
       this.base || this.fields.size || this.templateScopes.size
         ? invalidatedBranches(
@@ -1616,7 +1635,10 @@ class SurfaceDrafts {
     );
     const remount = invalidated.size > 0 || liveTarget !== update;
     function affectedFor({ maps }: Ownership) {
-      return affected !== update && maps.has(affected) ? update : affected;
+      return affected !== update &&
+        (maps.has(affected) || (firstNamedId && maps.has(parentPath(affected))))
+        ? update
+        : affected;
     }
     function invalidates(path: string, target: string) {
       for (;;) {
@@ -1706,7 +1728,7 @@ class SurfaceDrafts {
           this.liveBytes = projected.byteSize;
           this.resetFields(fields);
         },
-        filledNamedRows,
+        update,
       );
     } finally {
       release?.();
@@ -1726,34 +1748,61 @@ class SurfaceDrafts {
     base: DataModel | undefined,
     edits: Map<string, Draft>,
     apply: () => void,
-    filledNamedRows?: ReadonlySet<string>,
+    write?: string,
   ) {
     this.writing = true;
     try {
       batchWrite(() => {
         // A server update or a screen transition can roll back a local
         // selection without writing to the collection that displayed it.
-        const displayed = new Map<string, unknown>();
+        const displayed = new Map<string, { value: unknown; map: unknown }>();
+        const collections = this.collections();
         for (const { owners } of this.templateScopes.values())
           for (const { row } of owners)
-            if (!displayed.has(row)) displayed.set(row, this.model.get(row));
+            if (!displayed.has(row)) {
+              const parent = parentPath(row);
+              displayed.set(row, {
+                value: this.model.get(row),
+                map: collections.has(parent)
+                  ? this.model.get(parent)
+                  : undefined,
+              });
+            }
         apply();
         const visible = this.templateVisibility();
         this.retireTemplates(
           this.retiringTemplates((scope) =>
             scope.owners.some(({ row }) => {
-              const previous = displayed.get(row);
+              const previous = displayed.get(row)!;
               const next = this.model.get(row);
+              const keptKey =
+                write !== undefined &&
+                fillsMapRow(row, write, previous.value, next, previous.map);
               return (
                 // A mounted null slot still renders its child templates.
                 next === undefined ||
-                (replacedRowValue(previous, next) &&
-                  !filledNamedRows?.has(row) &&
+                (replacedRowValue(previous.value, next) &&
+                  !keptKey &&
                   !visible(scope))
               );
             }),
           ),
         );
+        const collection = this.overflow?.collection;
+        if (collection !== undefined) {
+          const rows = this.model.get(collection);
+          const empty =
+            !rows ||
+            typeof rows !== 'object' ||
+            (Array.isArray(rows)
+              ? !rows.length
+              : !Object.keys(rows).some(Boolean));
+          if (empty) {
+            for (const [path, draft] of edits)
+              if (draft.capacityBlocked)
+                edits.set(path, { ...draft, capacityBlocked: undefined });
+          }
+        }
         this.base = edits.size ? base : undefined;
         this.installEdits(edits);
         this.version++;

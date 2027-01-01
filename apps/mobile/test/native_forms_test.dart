@@ -3377,6 +3377,82 @@ void _ownershipTests() {
     );
   }
 
+  for (final removed in ['A', 'B']) {
+    testWidgets('a date picker follows its named row after removing $removed', (
+      tester,
+    ) async {
+      const day = '2026-10-20';
+      control(day, {
+        'component': 'DateTimeInput',
+        'enableDate': true,
+        'enableTime': false,
+      });
+      data['groups'] = {'A': {}, 'B': {}};
+      component('root')['children'] = ['pickerList', 'save', 'cancel'];
+      components.add({
+        'id': 'pickerList',
+        'component': 'List',
+        'children': {'componentId': 'field', 'path': '/groups'},
+      });
+      await mount(tester);
+      await tester.tap(find.byIcon(modern.Icons.calendar_today).at(1));
+      await tester.pumpAndSettle();
+      update('/groups/$removed', null);
+      await tester.pumpAndSettle();
+      if (removed == 'A') {
+        await tester.tap(find.text('21'));
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+      } else {
+        expect(find.text('21'), findsNothing);
+      }
+      await save(tester);
+      expect(saved()['input'], removed == 'A' ? '2026-10-21' : day);
+    });
+  }
+
+  testWidgets('an old map edit cannot preserve an unrelated new record', (
+    tester,
+  ) async {
+    control('original', {});
+    data['groups'] = {'A': null, 'B': {}};
+    component('root')['children'] = ['mapList', 'save', 'cancel'];
+    component('field')['value'] = {'@path': '/groups/A/n'};
+    component('save')['action']['event']['context'] = {
+      'input': {'@path': '/groups/A'},
+    };
+    components.addAll([
+      {
+        'id': 'mapList',
+        'component': 'Column',
+        'children': {'componentId': 'note', 'path': '/groups'},
+      },
+      {
+        'id': 'note',
+        'component': 'TextField',
+        'label': 'Note',
+        'value': {'@path': 'note'},
+      },
+    ]);
+    await mount(tester);
+    await edit(tester, index: 1, value: 'memoB');
+    replace({
+      'id': 'mapList',
+      'component': 'Column',
+      'children': ['field'],
+    });
+    await tester.pumpAndSettle();
+    await edit(tester, value: 'old');
+    update('/groups/A/id', 1);
+    await tester.pumpAndSettle();
+    await save(tester);
+    expect(saved()['input'], {'id': 1});
+    expect(
+      hub.contextForSurface(counterId).dataModel.get('/groups/B/note'),
+      'memoB',
+    );
+  });
+
   for (final child in ['name', 'id']) {
     testWidgets('a named null row keeps its external edit ($child)', (
       tester,

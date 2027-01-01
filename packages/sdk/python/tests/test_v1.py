@@ -884,6 +884,48 @@ class WireTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         snapshot.apply(message)
 
+    def test_template_path_key_lengths(self) -> None:
+        case = fixture("snapshot")
+        nodes = {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "main",
+                "components": [
+                    {
+                        "id": "root",
+                        "component": "Column",
+                        "children": {"path": "/rows", "componentId": "inner"},
+                    },
+                    {
+                        "id": "inner",
+                        "component": "Column",
+                        "children": {"path": "items", "componentId": "leaf"},
+                    },
+                    {"id": "leaf", "component": "Text", "text": "Leaf"},
+                ],
+            },
+        }
+        for entry in case["templatePathKeyLengths"]:
+            data = {"rows": {"あ" * entry["length"]: {"items": [{}]}}}
+            model = {
+                "version": "1.0",
+                "updateDataModel": {"surfaceId": "main", "path": "/", "value": data},
+            }
+            for initial, update in ((nodes, model), (model, nodes)):
+                with self.subTest(entry=entry, kind=next(reversed(update))):
+                    snapshot = A2uiSnapshot()
+                    snapshot.apply(case["messages"][0])
+                    snapshot.apply(initial)
+                    before = snapshot.messages()
+                    if entry["accepted"]:
+                        snapshot.apply(update)
+                    else:
+                        with self.assertRaisesRegex(
+                            ValueError, "resolved template path"
+                        ):
+                            snapshot.apply(update)
+                        self.assertEqual(snapshot.messages(), before)
+
     def test_replay(self) -> None:
         snapshot = A2uiSnapshot()
         case = fixture("snapshot")

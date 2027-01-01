@@ -683,6 +683,48 @@ test('snapshot measures binding paths before normalizing relative paths', () => 
   }
 });
 
+test('snapshot validates row keys reached by template expansion before committing', () => {
+  const { messages, templatePathKeyLengths } = fixture('snapshot');
+  const components = [
+    {
+      id: 'root',
+      component: 'Column',
+      children: { path: '/rows', componentId: 'inner' },
+    },
+    {
+      id: 'inner',
+      component: 'Column',
+      children: { path: 'items', componentId: 'leaf' },
+    },
+    { id: 'leaf', component: 'Text', text: 'Leaf' },
+  ];
+  for (const { length, accepted } of templatePathKeyLengths) {
+    const data = { rows: { ['あ'.repeat(length)]: { items: [{}] } } };
+    const model = {
+      version: '1.0',
+      updateDataModel: { surfaceId: 'main', path: '/', value: data },
+    };
+    const nodes = {
+      version: '1.0',
+      updateComponents: { surfaceId: 'main', components },
+    };
+    for (const [initial, update] of [
+      [nodes, model],
+      [model, nodes],
+    ]) {
+      const snapshot = new A2uiSnapshot();
+      snapshot.apply(messages[0]);
+      snapshot.apply(initial);
+      const before = snapshot.messages();
+      if (accepted) assert.doesNotThrow(() => snapshot.apply(update));
+      else {
+        assert.throws(() => snapshot.apply(update), /resolved template path/);
+        assert.deepEqual(snapshot.messages(), before);
+      }
+    }
+  }
+});
+
 test('1.0 snapshot replay, atomic rejection and generation reuse', () => {
   const { messages, expectedData, contextMap, mergedChecks } =
     fixture('snapshot');

@@ -104,8 +104,13 @@ class DraftInvalidation {
   final Set<String> filledRows;
   final String? firstNamedId;
 
+  bool keepsNamedRow(Set<String> maps) =>
+      firstNamedId != null && maps.contains(_parent(firstNamedId!));
+
   Set<String> forMaps(Set<String> maps) =>
-      record == null || maps.contains(record) ? paths : _recordPaths;
+      record == null || maps.contains(record) || keepsNamedRow(maps)
+      ? paths
+      : _recordPaths;
 }
 
 typedef DraftChange = ({
@@ -242,16 +247,13 @@ DraftInvalidation _invalidated(
     for (final owner in owners) owner.collection,
   };
   bool fillsKnownNamedRow(String row) =>
-      row.isNotEmpty &&
-      rowMaps.contains(_parent(row)) &&
-      fillsNamedRow(before, after, row, path);
+      row.isNotEmpty && fillsNamedRow(before, after, row, path);
   final firstNamedId = path.endsWith('/id') && fillsKnownNamedRow(_parent(path))
       ? _parent(path)
       : null;
   final changedId =
       path.endsWith('/id') &&
       _recordCandidate(_parent(path)) &&
-      firstNamedId == null &&
       (recordId(before.get(path)) != recordId(after.get(path)) ||
           // Reverting a temporary ID removes a local-only record, but
           // earlier edits on an existing anonymous row still belong to it.
@@ -338,7 +340,11 @@ DraftInvalidation _invalidated(
     }
   }
   final record = changedId ? _parent(path) : null;
-  if (record != null && !collections.contains(record)) retired.add(record);
+  if (record != null &&
+      !collections.contains(record) &&
+      !(record == firstNamedId && collections.contains(_parent(record)))) {
+    retired.add(record);
+  }
   return DraftInvalidation.patch(
     invalidated..add(path),
     record,
@@ -997,6 +1003,6 @@ void advanceDraftVersion(
     entry.key({
       ...invalidated.forMaps(site.maps),
       ...invalidated.filledRows.intersection(site.vacantRows),
-    }, invalidated.firstNamedId);
+    }, invalidated.keepsNamedRow(site.maps) ? invalidated.firstNamedId : null);
   }
 }
