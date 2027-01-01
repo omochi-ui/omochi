@@ -645,7 +645,7 @@ test('invalid Basic calls preserve sibling data for a corrected retry', () => {
 
 test('snapshot validates row keys reached by template expansion before committing', () => {
   const { messages, templatePathKeyLengths } = fixture('snapshot');
-  const components = [
+  const components: JsonObject[] = [
     {
       id: 'root',
       component: 'Column',
