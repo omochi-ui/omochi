@@ -815,7 +815,7 @@ test('snapshot validates composed binding depth and the complete expansion budge
 test('render validates template update order before advancing its baseline', () => {
   const { templatePathKeyLengths } = fixture('snapshot');
   const declaration: Declaration = fixture('basic').declaration;
-  const [ordinary] = templatePathKeyLengths.filter(
+  const { length } = templatePathKeyLengths.find(
     ({ accepted }: { accepted: boolean }) => !accepted,
   );
   declaration.root = {
@@ -824,7 +824,8 @@ test('render validates template update order before advancing its baseline', () 
     props: { text: 'before' },
     slots: [],
   };
-  declaration.data = { rows: { ['あ'.repeat(ordinary.length)]: 'tea' } };
+  const oversized = { ['あ'.repeat(length)]: 'tea' };
+  declaration.data = { rows: oversized, other: oversized };
   const r = new Reconciler([], '1.0');
   const snapshot = new A2uiSnapshot();
   for (const message of r.render(declaration)) snapshot.apply(message);
@@ -845,11 +846,19 @@ test('render validates template update order before advancing its baseline', () 
   };
   assert.throws(() => r.render(declaration), /resolved template path/);
   assert.throws(() => r.render(declaration), /resolved template path/);
-  declaration.data = { rows: ['tea'] };
+  declaration.data = { rows: ['tea'], other: oversized };
   const updates = r.render(declaration);
   assert.equal(updates.length, 2);
   assert.ok(updates[0]!.updateDataModel);
   for (const message of updates) snapshot.apply(message);
+  declaration.root.slots![0]!.dataPath = '/other';
+  declaration.data = { rows: oversized, other: ['coffee'] };
+  const transition = r.render(declaration);
+  assert.equal(transition.length, 3);
+  assert.equal((transition[0]!.updateDataModel as JsonObject).path, '/other');
+  assert.ok(transition[1]!.updateComponents);
+  assert.equal((transition[2]!.updateDataModel as JsonObject).path, '/rows');
+  for (const message of transition) snapshot.apply(message);
   assert.deepEqual(r.render(declaration), []);
 });
 

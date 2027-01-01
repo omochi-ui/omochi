@@ -701,30 +701,33 @@ class SurfaceDrafts {
   ) {
     const overflow = this.overflow;
     if (!overflow) return;
-    const replaced = new Map<string, boolean>();
-    function hasNoSurvivingRows(model: DataModel, collection: string) {
-      const known = replaced.get(collection);
-      if (known !== undefined) return known;
+    function hasNoSurvivingRows(
+      model: DataModel,
+      collection: string,
+      owner: string,
+      bits: Uint32Array,
+    ) {
       const rows = model.get(collection);
       const old = previous.get(collection);
-      const absent =
-        !rows ||
-        typeof rows !== 'object' ||
-        (Array.isArray(rows)
-          ? !rows.length || (old != null && !Array.isArray(old))
-          : Array.isArray(old) ||
-            !Object.keys(old ?? rows).some(
-              (key) => key && Object.hasOwn(rows, key),
-            ));
-      replaced.set(collection, absent);
-      return absent;
+      if (!rows || typeof rows !== 'object') return true;
+      if (old != null && Array.isArray(old) !== Array.isArray(rows))
+        return true;
+      const prefix = collection === '/' ? '' : collection;
+      return !Object.keys(old ?? rows).some((key) => {
+        if (!key || !Object.hasOwn(rows, key)) return false;
+        const row =
+          prefix + '/' + key.replaceAll('~', '~0').replaceAll('/', '~1');
+        return overflowBits(owner, row, 'row').every(
+          (bit) => bits[bit >>> 5]! & (1 << (bit & 31)),
+        );
+      });
     }
     const guarded = new Set<string>();
     for (const [key, { path, collections, bytes }] of overflow.owners) {
       if (
         !edits.get(path)?.capacityBlocked ||
         collections.some((collection) =>
-          hasNoSurvivingRows(this.model, collection),
+          hasNoSurvivingRows(this.model, collection, key, overflow.bits),
         )
       ) {
         overflow.owners.delete(key);
@@ -990,6 +993,13 @@ class SurfaceDrafts {
                   draft.capacityBlocked = 'unknown';
                 }
               }
+              // A collection can acquire keys while hidden. Only members
+              // that owned an overflowed constraint can keep its guard.
+              if (overflow.owners.has(owner))
+                for (const { row } of editor.owners)
+                  for (const bit of overflowBits(owner, pointer(row), 'row'))
+                    overflow.bits[bit >>> 5] =
+                      overflow.bits[bit >>> 5]! | (1 << (bit & 31));
               draft.capacityBlocked ??= 'tracked';
             }
           }
