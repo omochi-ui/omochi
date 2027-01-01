@@ -504,8 +504,14 @@ impl PanelHandle {
                     generation = state.next_generation;
                 }
             }
-            drafts = drafts.edit(confirmed, path, scope, s.input_templates(key), &value)?;
-            if replaces_rows {
+            let (edited, filled) =
+                drafts.edit(confirmed, path, scope, s.input_templates(key), &value)?;
+            drafts = edited;
+            if !filled.is_empty() {
+                generation = state.next_generation;
+                reset.extend(filled);
+            }
+            if replaces_rows || !reset.is_empty() {
                 drafts.prune_scopes(confirmed, &s.drafts, &mut reset, s.mounted_rows())?;
                 s.retain_local(&mut local, &drafts, confirmed, &reset, None);
             }

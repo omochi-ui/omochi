@@ -157,6 +157,12 @@ impl Ownership {
             .map(|change| change.path.as_str())
     }
 
+    fn external_to_filled_row(&self, target: &str, filled: &BTreeSet<String>) -> bool {
+        filled
+            .iter()
+            .any(|row| self.vacant_rows.contains(row) && !covers(row, target))
+    }
+
     // A former map and a new record can have simultaneous edits. Apply
     // the ID change to each edit and rule using its original collection.
     fn affected<'a>(&self, path: &'a str, changed_record: Option<&'a RecordChange>) -> &'a str {
@@ -377,6 +383,37 @@ impl Drafts {
                 rows.insert(row.to_owned());
             }
         }
+    }
+
+    fn vacancies_before<'a>(
+        &'a self,
+        before: &'a Value,
+        path: &'a str,
+    ) -> impl Iterator<Item = &'a str> {
+        prefixes(path).filter(move |&row| {
+            row != path
+                && self.vacant_rows.contains(row)
+                && before.pointer(row).is_none_or(Value::is_null)
+                && row
+                    .rsplit_once('/')
+                    .is_some_and(|(parent, _)| before.pointer(parent).is_none_or(Value::is_array))
+        })
+    }
+
+    fn filled_vacancies<'a>(
+        candidates: impl IntoIterator<Item = &'a str>,
+        after: &Value,
+    ) -> BTreeSet<String> {
+        candidates
+            .into_iter()
+            .filter(|&row| {
+                after.pointer(row).is_some_and(|value| !value.is_null())
+                    && row.rsplit_once('/').is_some_and(|(parent, _)| {
+                        after.pointer(parent).is_some_and(Value::is_array)
+                    })
+            })
+            .map(str::to_owned)
+            .collect()
     }
 
     fn ownerships<'a>(
@@ -850,7 +887,7 @@ impl Drafts {
         scope: &str,
         templates: Vec<Template>,
         value: &Value,
-    ) -> Result<Self, String> {
+    ) -> Result<(Self, BTreeSet<String>), String> {
         let path = absolute("", path);
         for (key, entry) in &self.edits {
             if key != &path
@@ -861,11 +898,20 @@ impl Drafts {
             }
         }
         let changed = path.ends_with("/id") && self.id_changed(confirmed, &path, Some(value));
+        let before = self.compose(confirmed.clone())?;
+        let mut visible =
+            overlay_model(before.clone(), [(path.as_str(), value)]).map_err(|e| e.to_string())?;
+        let filled = self.filled_vacancies(&before, &visible, &path);
+        let count = self.edits.len();
         self.edits.retain(|key, edit| {
-            !covers(&path, key) && !(changed && edit.ownership.local_ids.contains(&path))
+            !covers(&path, key)
+                && !(changed && edit.ownership.local_ids.contains(&path))
+                && !edit.ownership.external_to_filled_row(key, &filled)
         });
-        let visible = overlay_model(self.compose(confirmed.clone())?, [(path.as_str(), value)])
-            .map_err(|e| e.to_string())?;
+        if self.edits.len() != count {
+            visible = overlay_model(self.compose(confirmed.clone())?, [(path.as_str(), value)])
+                .map_err(|e| e.to_string())?;
+        }
         let ownership = self.field_ownership(confirmed, scope, &templates, &path);
         let edit = Edit {
             value: value.clone(),
@@ -883,10 +929,13 @@ impl Drafts {
                 !covers(&path, &binding.path)
                     && self.touches(&binding.path)
                     && !(changed && rule.ownership.local_ids.contains(&path))
+                    && !rule
+                        .ownership
+                        .external_to_filled_row(&binding.path, &filled)
             })
             .collect();
         self.check_size()?;
-        Ok(self)
+        Ok((self, filled))
     }
 
     // A child can undo the last difference in a larger local write.
@@ -924,21 +973,7 @@ impl Drafts {
             had_local_id |= ownership.local_ids.contains(&path);
         }
         let mut reset = ambiguous_rows(self, before, after, &path, &edited_maps);
-        let filled_vacancies: BTreeSet<_> = self
-            .vacant_rows
-            .iter()
-            .filter(|row| {
-                row.as_str() != path
-                    && covers(row, &path)
-                    && before.pointer(row).is_none_or(Value::is_null)
-                    && after.pointer(row).is_some_and(|value| !value.is_null())
-                    && row.rsplit_once('/').is_some_and(|(parent, _)| {
-                        before.pointer(parent).is_none_or(Value::is_array)
-                            && after.pointer(parent).is_some_and(Value::is_array)
-                    })
-            })
-            .map(String::as_str)
-            .collect();
+        let filled_vacancies = Self::filled_vacancies(self.vacancies_before(before, &path), after);
         if !path.is_empty() {
             next.vacant_rows = self.vacant_rows.clone();
         }
@@ -1110,18 +1145,14 @@ impl Drafts {
                 }
             }
         }
-        let replaced_external_owner = |ownership: &Ownership, target: &str| {
-            ownership
-                .vacant_rows
-                .iter()
-                .any(|row| filled_vacancies.contains(row.as_str()) && !covers(row, target))
-        };
         for (key, edit) in &self.edits {
             let affected = edit.ownership.affected(&path, changed_record);
             if edit
                 .ownership
                 .invalidated(key, edit.scopes(), &path, affected, &reset)
-                || replaced_external_owner(&edit.ownership, key)
+                || edit
+                    .ownership
+                    .external_to_filled_row(key, &filled_vacancies)
             {
                 continue;
             }
@@ -1192,7 +1223,7 @@ impl Drafts {
             let affected = ownership.affected(&path, changed_record);
             if next.touches(&binding.path)
                 && !ownership.invalidated(&binding.path, binding.scopes(), &path, affected, &reset)
-                && !replaced_external_owner(ownership, &binding.path)
+                && !ownership.external_to_filled_row(&binding.path, &filled_vacancies)
             {
                 next.rules.insert(binding.clone(), rule.clone());
             }

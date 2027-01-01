@@ -1259,6 +1259,42 @@ fn deleting_a_map_key_does_not_retarget_a_sibling_callback() {
 }
 
 #[test]
+fn locally_filling_a_vacant_array_row_retires_its_external_edit() {
+    for (groups, expected) in [
+        (json!([null]), "original"),
+        (json!([{}]), "memo"),
+        (json!({"A":null}), "memo"),
+    ] {
+        let mut panel = Panel::default();
+        panel.apply(&json!({"version":"1.0","createSurface":{
+            "surfaceId":"main","catalogId":BASIC_CATALOG,
+            "dataModel":{"groups":groups,"selection":"original"},
+            "components":[
+                {"id":"root","component":"List","children":{"componentId":"row","path":"/groups"}},
+                {"id":"row","component":"Column","children":["field","note","save"]},
+                {"id":"field","component":"TextField","label":"Name","value":{"@path":"/selection"}},
+                {"id":"note","component":"TextField","label":"Note","value":{"@path":"note"}},
+                {"id":"save","component":"Button","child":"label","action":{"event":{
+                    "name":"save","context":{"input":{"@path":"/selection"},"note":{"@path":"note"}}}}},
+                {"id":"label","component":"Text","text":"Save"}
+            ]
+        }})).unwrap();
+        panel.edit("main", "field", json!("memo")).unwrap();
+        let old_save = panel.tree("main").unwrap().children[0].children[2]
+            .key
+            .clone();
+        panel.edit("main", "note", json!("added")).unwrap();
+        if expected == "original" {
+            assert!(panel.activate_instance("main", &old_save).is_err());
+        }
+        assert_eq!(
+            panel.action("main", "save").unwrap()["action"]["context"],
+            json!({"input":expected,"note":"added"})
+        );
+    }
+}
+
+#[test]
 fn a_map_row_does_not_inherit_an_array_vacancy() {
     let mut panel = Panel::default();
     panel.apply(&json!({"version":"1.0","createSurface":{
