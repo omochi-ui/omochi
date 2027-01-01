@@ -148,20 +148,30 @@ fn is_call(obj: &JsonObject) -> bool {
 }
 
 fn check_bindings(path: &str, value: &Value, roles: &[(&str, &str)]) -> Result<()> {
-    let prefix = format!("{path}.");
     let binding = value
         .as_object()
         .is_some_and(|obj| obj.len() == 1 && value["path"].is_string());
+    let call = value.as_object().is_some_and(is_call);
+    if call
+        && roles
+            .iter()
+            .any(|(site, role)| *role == "check-condition" && *site == format!("{path}.~5"))
+        && value.get("returnType").is_some_and(|hint| {
+            !matches!(hint.as_str(), Some("boolean" | "validationResult" | "any"))
+        })
+    {
+        return Err(Error::Declaration("invalid function return type".into()));
+    }
     if let Some((_, role)) = roles
         .iter()
         .find(|(site, role)| *site == path && strict_expression_site(role))
     {
         match value.as_object() {
-            Some(obj) => {
+            Some(_) => {
                 let invalid = if binding {
                     role.contains("call")
                 } else {
-                    role.contains("binding") || !is_call(obj)
+                    role.contains("binding") || !call
                 };
                 if invalid {
                     return Err(Error::Declaration(
@@ -181,10 +191,13 @@ fn check_bindings(path: &str, value: &Value, roles: &[(&str, &str)]) -> Result<(
     {
         return Ok(());
     }
-    if !roles
-        .iter()
-        .any(|(site, role)| site.starts_with(&prefix) && strict_expression_site(role))
-    {
+    let role_below = |prefix: &str| {
+        roles.iter().any(|(site, role)| {
+            site.starts_with(prefix) && (strict_expression_site(role) || *role == "check-condition")
+        })
+    };
+    let mut prefix = format!("{path}.");
+    if !role_below(&prefix) {
         return Ok(());
     }
     if let Some(items) = value.as_array() {
@@ -192,6 +205,10 @@ fn check_bindings(path: &str, value: &Value, roles: &[(&str, &str)]) -> Result<(
             check_bindings(&format!("{prefix}*"), item, roles)?;
         }
     } else if let Some(fields) = value.as_object() {
+        let record_prefix = format!("{prefix}~4.");
+        if !call && role_below(&record_prefix) {
+            prefix = record_prefix;
+        }
         for (key, item) in fields {
             let exact = format!("{prefix}{}", segment(key));
             let extra = format!("{prefix}~3");

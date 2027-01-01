@@ -25,6 +25,16 @@ export interface Accessibility {
   label?: DynamicString;
   description?: DynamicString;
 }
+export interface V1CheckRule {
+  condition:
+    | (DataBinding & {
+        readonly __value?: (value: never) => boolean | { valid: boolean };
+      })
+    | (Omit<FunctionCall, 'returnType'> & {
+        returnType?: 'boolean' | 'validationResult' | 'any';
+      });
+  message?: string;
+}
 export interface CheckRule {
   condition: DynamicBoolean;
   message: string;
@@ -235,6 +245,7 @@ export type WireSites = readonly (readonly [
     | 'call'
     | 'nullable-call'
     | 'call-value'
+    | 'check-condition'
     | 'expression-object'
     | 'nullable-expression-object'
     | 'expression-value'

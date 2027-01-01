@@ -1,17 +1,23 @@
 import json
 
 from catalog import BINDINGROLES, BindingRolesUI
+from omochi_ui.catalog import V1CheckRule
 from omochi_ui.reconcile import Reconciler
 
 ui = BindingRolesUI("main", BINDINGROLES, lambda *args: "unused")
 label = {"path": "/literal"}
 caption = {"path": "/title"}
+rule: V1CheckRule = {"condition": {"path": "/valid"}, "message": "Check"}
 ui.component(
     "Panel",
     key="a",
     caption=caption,
     label=label,
-    name="add",
+    name={
+        "call": "getIcon",
+        "args": {"icon": {"path": "/icon"}},
+        "returnType": "string",
+    },
     targets=False,
     selection={"path": "/name"},
     source={"path": "/name"},
@@ -25,7 +31,7 @@ ui.component(
     caption={"path": "/name"},
     label=label,
     name={"path": "/icon"},
-    rule={"condition": {"path": "/valid"}, "message": "Check"},
+    rule=rule,
     targets=["a"],
     selection=["abc"],
     choice={"label": "Tea"},
@@ -38,7 +44,7 @@ ui.component(
     layout={"filtered": target, "single": target, "nested": target, "shared": target},
     caption=caption,
     label=label,
-    name={"svgPath": {"path": "/svg"}, "path": {"path": "/title"}},
+    name={"svgPath": {"path": "/svg"}, "args": {"path": "/title"}},
     targets=target,
 )
 messages = Reconciler(version="1.0").render(ui.build(), BINDINGROLES.wire_sites)
