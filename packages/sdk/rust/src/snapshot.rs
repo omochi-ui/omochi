@@ -1503,6 +1503,18 @@ fn ordinary_children(node: &Map<String, Value>) -> impl Iterator<Item = &str> {
 }
 
 // Revisit boolean consumers once the enclosing template paths are known.
+fn check_binding_path(path: &str) -> std::result::Result<(), &'static str> {
+    if path.split('/').any(|part| {
+        matches!(
+            part.replace("~1", "/").replace("~0", "~").as_str(),
+            "__proto__" | "constructor" | "prototype",
+        )
+    }) {
+        return Err("invalid data binding path");
+    }
+    Ok(())
+}
+
 fn validate_scoped_calls(
     node: &Map<String, Value>,
     hinted_checks: &[Value],
@@ -1519,6 +1531,12 @@ fn validate_scoped_calls(
         .is_some_and(|path| merge_path(path, at_root) == ["/"])
     {
         return Err("input cannot replace the model root");
+    }
+    if let Some(path) = node
+        .get("children")
+        .and_then(|children| children["path"].as_str())
+    {
+        check_binding_path(path)?;
     }
     let scope = MergeScope {
         basic: true,
@@ -1585,15 +1603,8 @@ fn validate_scoped_calls(
     while let Some((value, mut within_call)) = pending.pop() {
         match value {
             Value::Object(o) => {
-                if value["@path"].as_str().is_some_and(|path| {
-                    path.split('/').any(|part| {
-                        matches!(
-                            part.replace("~1", "/").replace("~0", "~").as_str(),
-                            "__proto__" | "constructor" | "prototype"
-                        )
-                    })
-                }) {
-                    return Err("invalid data binding path");
+                if let Some(path) = o.get("@path").and_then(Value::as_str) {
+                    check_binding_path(path)?;
                 }
                 if at_root && value["@call"] == "@index" {
                     return Err("@index outside a template");
