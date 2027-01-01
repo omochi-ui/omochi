@@ -747,17 +747,18 @@ function protectInputs(
       inherited.add(path);
   // Only edit-time maps belong in the history. The row scheduler also
   // needs live templates, including siblings that have never been edited.
-  const collections = new Set<string>();
+  const liveMaps = new Set<string>();
   const current = inputPaths(
     components,
     scopes,
     data,
     inherited,
     locals,
-    (_, __, collection) => collections.add(collection),
+    (_, __, collection) => liveMaps.add(collection),
   );
   // Absolute bindings can have different maps at their target and at their owners.
   // A standalone edit can outlive its registration, even on the first update.
+  const collections = new Set(liveMaps);
   const registered = [...maps.values()];
   inputs.mapBindings = registered;
   const removed = retainTemplates(inputs, previous.data, data);
@@ -1024,7 +1025,15 @@ function protectInputs(
     if (coveredByRange(path)) continue;
     protect(path);
   }
-  return { parents, inputs, collections, retiring, removed, registered };
+  return {
+    parents,
+    inputs,
+    collections,
+    retiring,
+    removed,
+    registered,
+    liveMaps,
+  };
 }
 
 // Each occurrence has its own chain. Losing any enclosing row retires
@@ -1538,6 +1547,7 @@ export class Reconciler {
     let previous = this.surfaces.get(surfaceId);
     const messages: A2UIMessage[] = [];
     let inputs = emptyInputs();
+    let liveMaps = new Set<string>();
     if (previous && previous.catalogId !== declaration.catalogId) {
       messages.push(wire.delete());
       previous = undefined;
@@ -1602,8 +1612,10 @@ export class Reconciler {
               removed: new Set<string>(),
               retiring: new Set<string>(),
               registered: [] as MapBinding[][],
+              liveMaps: new Set<string>(),
             };
       inputs = protection.inputs;
+      liveMaps = protection.liveMaps;
       const protectedParents = protection.parents;
       const changes = planChanges(
         previous.data,
@@ -1671,7 +1683,11 @@ export class Reconciler {
         locals,
         components,
         scopes,
-        () => new Set(inputs.mapBindings.map((chain) => chain.at(-1)![2])),
+        () =>
+          new Set([
+            ...liveMaps,
+            ...inputs.mapBindings.map((chain) => chain.at(-1)![2]),
+          ]),
       )
     )
       throw new DeclarationError(

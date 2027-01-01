@@ -876,6 +876,22 @@ fn draft_delivery() {
         result["data"] = data.clone();
         serde_json::from_value(result).unwrap()
     };
+    let mut prospective = Reconciler::with_version([], WireVersion::V1);
+    prospective
+        .render(declaration(
+            &maps["prospectiveWriter"],
+            &maps["prospectiveBefore"],
+        ))
+        .unwrap();
+    assert!(
+        !prospective
+            .render(declaration(
+                &maps["prospectiveRoot"],
+                &maps["prospectiveAfter"]
+            ))
+            .unwrap()
+            .is_empty()
+    );
     let mut reconciler = Reconciler::with_version([], WireVersion::V1);
     reconciler
         .render(declaration(&maps["readOnlyRoot"], &maps["hidden"]))

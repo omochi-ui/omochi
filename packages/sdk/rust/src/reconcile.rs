@@ -235,6 +235,7 @@ struct InputProtection {
     retiring: BTreeSet<String>,
     prerequisites: Option<BTreeSet<String>>,
     registered: BTreeSet<Vec<MapBinding>>,
+    live_maps: BTreeSet<String>,
 }
 
 #[derive(Clone)]
@@ -482,7 +483,9 @@ impl Reconciler {
         }
         if self.version == WireVersion::V1
             && has_unsafe_row_id(&after, &declaration.locals, &components, &scopes, || {
-                registration_paths(&protection.inputs.map_bindings)
+                let mut maps = registration_paths(&protection.inputs.map_bindings);
+                maps.extend(protection.live_maps.iter().cloned());
+                maps
             })?
         {
             return Err(Error::Declaration(
@@ -1042,13 +1045,17 @@ fn protect_inputs(
         locals,
         &mut BTreeMap::new(),
         |_, _, path, _| {
-            protection.collections.insert(path.to_owned());
+            protection.live_maps.insert(path.to_owned());
         },
     )?;
     inputs.index_maps();
-    protection
-        .collections
-        .extend(inputs.collections.iter().cloned());
+    protection.collections.extend(
+        inputs
+            .collections
+            .iter()
+            .chain(&protection.live_maps)
+            .cloned(),
+    );
     protection.retiring = retiring
         .difference(&protection.collections)
         .cloned()
