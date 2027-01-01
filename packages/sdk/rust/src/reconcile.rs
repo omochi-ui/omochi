@@ -444,16 +444,26 @@ impl Reconciler {
                         if replay.map_bindings.is_empty() {
                             break;
                         }
-                        let candidate = crate::snapshot::update_at_pointer(
-                            Some(&applied),
+                        let check = selected.next_if_eq(&index).is_some();
+                        if check {
+                            let candidate = crate::snapshot::update_at_pointer(
+                                Some(&applied),
+                                &change.path,
+                                change.value.clone(),
+                                true,
+                            )?
+                            .expect("a model root cannot be deleted");
+                            replay.retain_templates(&applied, &candidate, true);
+                            applied = std::borrow::Cow::Owned(candidate);
+                            continue;
+                        }
+                        let candidate = crate::snapshot::update_model(
+                            Some(applied),
                             &change.path,
                             change.value.clone(),
                             true,
                         )?
                         .expect("a model root cannot be deleted");
-                        if selected.next_if_eq(&index).is_some() {
-                            replay.retain_templates(&applied, &candidate, true);
-                        }
                         applied = std::borrow::Cow::Owned(candidate);
                     }
                     protection
@@ -1746,17 +1756,16 @@ fn has_unsafe_row_id<'a>(values: impl Iterator<Item = &'a Value>) -> bool {
     let mut pending: Vec<_> = values.collect();
     while let Some(value) = pending.pop() {
         match value {
-            Value::Array(rows) => {
-                if rows.iter().any(|row| {
-                    row_id(row)
-                        .and_then(Value::as_f64)
-                        .is_some_and(|id| id.fract() == 0.0 && id.abs() > 9_007_199_254_740_991.0)
-                }) {
+            Value::Array(rows) => pending.extend(rows),
+            Value::Object(fields) => {
+                if row_id(value)
+                    .and_then(Value::as_f64)
+                    .is_some_and(|id| id.fract() == 0.0 && id.abs() > 9_007_199_254_740_991.0)
+                {
                     return true;
                 }
-                pending.extend(rows);
+                pending.extend(fields.values());
             }
-            Value::Object(fields) => pending.extend(fields.values()),
             _ => {}
         }
     }

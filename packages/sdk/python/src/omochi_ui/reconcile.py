@@ -1258,16 +1258,15 @@ def _has_unsafe_row_id(root: Any) -> bool:
     while pending:
         value = pending.pop()
         if isinstance(value, (list, tuple)):
-            for row in value:
-                identity = row_id(row)
-                if (
-                    isinstance(identity, (int, float))
-                    and abs(identity) > 2**53 - 1
-                    and (isinstance(identity, int) or identity.is_integer())
-                ):
-                    return True
-                pending.append(row)
+            pending.extend(value)
         elif isinstance(value, dict):
+            identity = row_id(value)
+            if (
+                isinstance(identity, (int, float))
+                and abs(identity) > 2**53 - 1
+                and (isinstance(identity, int) or identity.is_integer())
+            ):
+                return True
             pending.extend(value.values())
     return False
 
@@ -1399,7 +1398,7 @@ class Reconciler:
                     # Apply the actual wire prefix, checking ownership only
                     # where a patch can affect an owner or a collision group.
                     replay = _InputHistory(map_bindings=protection.registered)
-                    applied = previous.data
+                    applied = deepcopy(previous.data)
                     selected = set(checkpoints)
                     for index, (path, present, value) in enumerate(
                         changes[: checkpoints[-1] + 1]
@@ -1407,7 +1406,12 @@ class Reconciler:
                         if not replay.map_bindings:
                             break
                         candidate = _update_at_pointer(
-                            applied, path, present, value, True
+                            applied,
+                            path,
+                            present,
+                            value,
+                            True,
+                            owned=index not in selected,
                         )
                         if index in selected:
                             replay.retain_templates(

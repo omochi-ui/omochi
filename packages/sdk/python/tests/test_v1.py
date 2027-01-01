@@ -1039,11 +1039,11 @@ class WireTests(unittest.TestCase):
 
     def test_draft_delivery_rechecks_only_possible_row_collisions(self) -> None:
         from unittest.mock import patch
-        from omochi_ui.reconcile import _InputHistory
+        from omochi_ui.reconcile import _InputHistory, _update_at_pointer
 
         root = node(fixture("draft-delivery")["views"]["nested"]["root"])
         rows = [
-            {"n": 0, "items": [{"name": str(i)}], **({"id": i} if i >= 2 else {})}
+            {"n": 0, "items": [{"name": str(i)}], **({"id": i} if i < 398 else {})}
             for i in range(400)
         ]
         declaration = Declaration("main", STANDARD_CATALOG, root, {"rows": rows})
@@ -1059,10 +1059,18 @@ class WireTests(unittest.TestCase):
                 checkpoints.append(True)
             return retain_templates(history, before, after, before_patch=before_patch)
 
-        with patch.object(_InputHistory, "retain_templates", track):
+        with (
+            patch.object(_InputHistory, "retain_templates", track),
+            patch(
+                "omochi_ui.reconcile._update_at_pointer", wraps=_update_at_pointer
+            ) as replay,
+        ):
             messages = reconciler.render(declaration)
         self.assertEqual(len(messages), 398)
         self.assertEqual(len(checkpoints), 1)
+        self.assertEqual(
+            sum(not call.kwargs["owned"] for call in replay.call_args_list), 1
+        )
 
     def test_draft_delivery(self) -> None:
         cases = fixture("draft-delivery")

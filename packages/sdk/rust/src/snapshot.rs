@@ -161,6 +161,15 @@ pub(crate) fn update_at_pointer(
     value: Option<Value>,
     modern: bool,
 ) -> Result<Option<Value>> {
+    update_model(root.map(std::borrow::Cow::Borrowed), path, value, modern)
+}
+
+pub(crate) fn update_model(
+    root: Option<std::borrow::Cow<'_, Value>>,
+    path: &str,
+    value: Option<Value>,
+    modern: bool,
+) -> Result<Option<Value>> {
     if path.len() > 8192 {
         return Err(Error::Protocol("path too long".into()));
     }
@@ -195,7 +204,7 @@ pub(crate) fn update_at_pointer(
         Ok(index)
     };
     let mut result = match root {
-        Some(existing) if is_container(existing) => existing.clone(),
+        Some(existing) if is_container(&existing) => existing.into_owned(),
         _ if !modern && is_array_index(&parts[0]) => Value::Array(Vec::new()),
         _ => Value::Object(Map::new()),
     };
@@ -210,7 +219,7 @@ pub(crate) fn update_at_pointer(
             };
             if modern && !child.is_some_and(is_container) {
                 if value.is_none() {
-                    return Ok(root.cloned().or_else(|| Some(serde_json::json!({}))));
+                    return Ok(Some(result));
                 }
                 if child.is_some_and(|v| !v.is_null()) {
                     return Err(Error::Protocol("cannot traverse scalar".into()));

@@ -502,7 +502,13 @@ def _set_index(target: list[Any], index: int, value: Any) -> None:
 
 
 def _update_at_pointer(
-    root: Any, path: str, present: bool, value: Any, modern: bool = False
+    root: Any,
+    path: str,
+    present: bool,
+    value: Any,
+    modern: bool = False,
+    *,
+    owned: bool = False,
 ) -> Any:
     if not isinstance(path, str) or len(path.encode()) > 8192:
         raise ValueError("invalid path")
@@ -531,7 +537,7 @@ def _update_at_pointer(
             raise ValueError("array index limit exceeded")
         return position
 
-    result: Any = _clone(root) if root is not _MISSING else None
+    result: Any = None if root is _MISSING else root if owned else _clone(root)
     if not _is_container(result):
         result = [] if _is_array_index(parts[0]) else {}
     current: Any = result

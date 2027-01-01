@@ -23,6 +23,12 @@ def _key(value: Any) -> Any:
         return tuple(_key(v) for v in value)
     if isinstance(value, bool):
         return (bool, value)
+    # Browser models parse every JSON number as a double.
+    if isinstance(value, int) and abs(value) > 2**53 - 1:
+        try:
+            return float(value)
+        except OverflowError:
+            return value
     return value
 
 

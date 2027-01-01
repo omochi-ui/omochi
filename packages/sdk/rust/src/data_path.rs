@@ -48,15 +48,17 @@ pub fn validate(message: &Value) -> io::Result<()> {
     Ok(())
 }
 
-// Match the SDK's JSON equality for integer and floating representations.
+// Fingerprint records using the browser JSON number representation.
 #[doc(hidden)]
 pub fn normalize_json_numbers(value: &mut Value) {
     match value {
-        Value::Number(n) if n.is_f64() => {
+        Value::Number(n) => {
             let f = n.as_f64().unwrap();
             if f.fract() == 0.0 {
                 if let Some(integer) = serde_json::Number::from_i128(f as i128) {
                     *n = integer;
+                } else if let Some(number) = serde_json::Number::from_f64(f) {
+                    *n = number;
                 }
             }
         }
@@ -142,10 +144,13 @@ pub fn ambiguous_rows(
         {
             continue;
         }
-        if indices
-            .iter()
-            .any(|&i| !before.get(i).is_some_and(|old| json_equal(old, &value)))
-        {
+        if indices.iter().any(|&i| {
+            !before.get(i).is_some_and(|old| {
+                let mut prior = old.clone();
+                normalize_json_numbers(&mut prior);
+                prior == value
+            })
+        }) {
             ambiguous.extend(indices.into_iter().map(|i| format!("{parent}/{i}")));
         }
     }

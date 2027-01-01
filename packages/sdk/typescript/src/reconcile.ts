@@ -3,6 +3,7 @@ import {
   replacedRowValue,
   isArrayIndex,
   planDataPatch,
+  updateOwnedV1Model,
   validateReplayDepth,
 } from '@omochi-ui/core/browser';
 import { MERGE_OBJECTS_CAPABILITY } from './expression.js';
@@ -1410,20 +1411,17 @@ function hasUnsafeRowId(root: JsonValue): boolean {
   const pending = [root];
   while (pending.length) {
     const value = pending.pop();
-    if (Array.isArray(value)) {
-      for (const row of value) {
-        const id = rowId(row);
-        if (
-          typeof id === 'number' &&
-          Number.isInteger(id) &&
-          !Number.isSafeInteger(id)
-        )
-          return true;
-        pending.push(row);
-      }
-    } else if (value && typeof value === 'object') {
-      pending.push(...Object.values(value));
+    if (!value || typeof value !== 'object') continue;
+    if (!Array.isArray(value)) {
+      const id = rowId(value);
+      if (
+        typeof id === 'number' &&
+        Number.isInteger(id) &&
+        !Number.isSafeInteger(id)
+      )
+        return true;
     }
+    for (const child of Object.values(value)) pending.push(child);
   }
   return false;
 }
@@ -1588,10 +1586,14 @@ export class Reconciler {
             ...emptyInputs(),
             mapBindings: protection.registered,
           };
-          let applied = previous.data;
+          let applied = clone(previous.data);
           for (let i = 0; i <= checkpoints.at(-1)!; i++) {
             const { path, value } = changes[i]!;
             if (!replay.mapBindings.length) break;
+            if (!selected.has(i)) {
+              applied = updateOwnedV1Model(applied, path, value) as JsonObject;
+              continue;
+            }
             const next = planDataPatch(
               applied,
               path,
@@ -1600,7 +1602,7 @@ export class Reconciler {
               true,
               'literal',
             ).materialize() as JsonObject;
-            if (selected.has(i)) retainTemplates(replay, applied, next, true);
+            retainTemplates(replay, applied, next, true);
             applied = next;
           }
           const retained = new Set(
