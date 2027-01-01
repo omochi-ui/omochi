@@ -41,11 +41,20 @@ export interface Accessibility {
 }
 export const checkResultHints = ['boolean', 'validationResult', 'any'] as const;
 type CheckCall = Omit<FunctionCall, 'returnType'> & {
-  returnType?: (typeof checkResultHints)[number];
   catalogId?: string;
+  path?: never;
+} & (
+    | { returnType?: (typeof checkResultHints)[number] }
+    | { call: 'omochiMergeObjects'; returnType: 'object' }
+  );
+type CheckBinding = ReadBinding<boolean | { valid: boolean }> & {
+  call?: never;
+  args?: never;
+  returnType?: never;
+  catalogId?: never;
 };
 export interface CheckRule {
-  condition: ReadBinding<boolean | { valid: boolean }> | CheckCall;
+  condition: CheckBinding | CheckCall;
   message?: string;
 }
 export type V1CheckRule = CheckRule;

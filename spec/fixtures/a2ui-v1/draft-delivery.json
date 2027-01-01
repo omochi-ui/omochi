@@ -10,6 +10,22 @@
     "client": {"inputs":{"id":9007199254740992},"n":1},
     "patches": [["/n",0]]
   },
+  "mapIdChanges": {
+    "readOnlyRoot": {"key":"root","component":"Column","props":{},"slots":[
+      {"path":"/children","kind":"list","nodes":[
+        {"key":"labels","component":"List","props":{},"slots":[
+          {"path":"/children","kind":"template","dataPath":"/labels","nodes":[
+            {"key":"label","component":"Text","props":{"text":{"path":"."}}}
+          ]}
+        ]}
+      ]}
+    ]},
+    "hidden": {"labels":{"id":9007199254740992},"n":0},
+    "confirmed": {"labels":{"id":9007199254740992},"n":1},
+    "beforeRedirect": {"profile":{"rows":[{"id":123,"name":"Old"}]}},
+    "unsafeRedirect": {"profile":{"rows":[{"id":9007199254740993,"name":"New"}]}},
+    "safeRedirect": {"profile":{"rows":[{"id":124,"name":"New"}]}}
+  },
   "transitions": [
     {
       "source":"siblingMap", "loading":1,

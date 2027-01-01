@@ -90,12 +90,8 @@ impl InputHistory {
     ) -> BTreeSet<String> {
         let mut removed = BTreeSet::new();
         let mapped_paths = |bindings: &BTreeSet<Vec<MapBinding>>| {
-            let mut collections = BTreeSet::from(["/inputs".to_owned(), "/$local".to_owned()]);
-            collections.extend(
-                bindings
-                    .iter()
-                    .filter_map(|chain| chain.last().map(|(_, _, path)| path.clone())),
-            );
+            let mut collections = registration_paths(bindings);
+            collections.extend(["/inputs".to_owned(), "/$local".to_owned()]);
             collections
         };
         let before_maps = mapped_paths(&self.map_bindings);
@@ -475,13 +471,9 @@ impl Reconciler {
                 wire.data("/", Some(Value::Object(initial_data)))?,
             ]);
         }
-        if has_unsafe_row_id(
-            &after,
-            &declaration.locals,
-            &components,
-            &scopes,
-            &protection.collections,
-        )? {
+        if has_unsafe_row_id(&after, &declaration.locals, &components, &scopes, || {
+            registration_paths(&protection.inputs.map_bindings)
+        })? {
             return Err(Error::Declaration(
                 "use a string for an integer row ID outside the safe range".into(),
             ));
@@ -528,7 +520,14 @@ impl Reconciler {
                 &surface.locals,
                 &surface.components,
                 &surface.scopes,
-                &surface.inputs.collections,
+                || {
+                    let mut retained = InputHistory {
+                        map_bindings: surface.inputs.map_bindings.clone(),
+                        ..Default::default()
+                    };
+                    retained.retain_templates(&surface.data, &data, false);
+                    registration_paths(&retained.map_bindings)
+                },
             )
             .unwrap_or(true)
             {
@@ -1789,12 +1788,19 @@ fn array_row(path: &str) -> Option<(&str, usize)> {
     (index <= 10000).then_some((collection, index))
 }
 
+fn registration_paths(bindings: &BTreeSet<Vec<MapBinding>>) -> BTreeSet<String> {
+    bindings
+        .iter()
+        .filter_map(|chain| chain.last().map(|(_, _, path)| path.clone()))
+        .collect()
+}
+
 fn has_unsafe_row_id(
     data: &Value,
     locals: &BTreeMap<String, LocalDeclaration>,
     components: &BTreeMap<String, JsonObject>,
     scopes: &BTreeMap<String, crate::v1::IndexScope>,
-    collections: &BTreeSet<String>,
+    live_maps: impl FnOnce() -> BTreeSet<String>,
 ) -> Result<bool> {
     let child =
         |path: &str, key: &str| format!("{path}/{}", key.replace('~', "~0").replace('/', "~1"));
@@ -1814,7 +1820,6 @@ fn has_unsafe_row_id(
             ),
             Value::Object(fields) => {
                 if !matches!(path.as_str(), "/inputs" | "/$local")
-                    && !collections.contains(&path)
                     && row_id(value)
                         .and_then(Value::as_f64)
                         .is_some_and(|id| id.fract() == 0.0 && id.abs() > 9_007_199_254_740_991.0)
@@ -1825,6 +1830,10 @@ fn has_unsafe_row_id(
             }
             _ => {}
         }
+    }
+    if !unsafe_ids.is_empty() {
+        let maps = live_maps();
+        unsafe_ids.retain(|path| !maps.contains(path));
     }
     if !unsafe_ids.is_empty() {
         input_paths(

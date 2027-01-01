@@ -946,30 +946,41 @@ for (const [child, value] of [
   ['n', 1],
   ['id', 'A'],
 ] as const) {
-  test(`a child write to a named null row keeps its hidden template registration (${child})`, async (t) => {
-    const view = fieldView(
-      { id: 'A', ja: 'initial' },
-      { ...rawInput('/$local/book/ja'), id: 'when' },
-      { groups: { A: null } },
-    );
-    t.after(view.dispose);
-    const root = { id: 'root', component: 'Column' };
-    view.replace([
-      { ...root, children: ['groups'] },
-      template('groups', 'labels', '/groups'),
-      template('labels', 'text', '/$local/book'),
-      { id: 'text', component: 'Text', text: { '@path': '.' } },
-    ]);
-    await view.settle();
-    expect(view.container.textContent).toContain('initial');
-    view.replace([{ ...root, children: [] }]);
-    await view.settle();
-    view.update(`/groups/A/${child}`, value);
-    view.replace([{ ...root, children: ['when', 'save'] }]);
-    await view.type('draft');
-    view.update('/$local/book/id', 'B');
-    await view.submit({ id: 'B', ja: 'draft' });
-  });
+  for (const local of [false, true]) {
+    test(`a child write to a named null row keeps its hidden template registration (${child}, local=${local})`, async (t) => {
+      const view = fieldView(
+        { id: 'A', ja: 'initial' },
+        { ...rawInput('/$local/book/ja'), id: 'when' },
+        { groups: { A: null } },
+      );
+      t.after(view.dispose);
+      const root = { id: 'root', component: 'Column' };
+      view.replace([
+        { ...root, children: ['groups'] },
+        template('groups', 'labels', '/groups'),
+        template('labels', 'text', '/$local/book'),
+        { id: 'text', component: 'Text', text: { '@path': '.' } },
+      ]);
+      await view.settle();
+      expect(view.container.textContent).toContain('initial');
+      const path = `/groups/A/${child}`;
+      if (local) {
+        view.replace([
+          { ...root, children: ['writer'] },
+          { ...rawInput(path), id: 'writer' },
+        ]);
+        await view.type(String(value));
+      } else {
+        view.replace([{ ...root, children: [] }]);
+        await view.settle();
+        view.update(path, value);
+      }
+      view.replace([{ ...root, children: ['when', 'save'] }]);
+      await view.type('draft');
+      view.update('/$local/book/id', 'B');
+      await view.submit({ id: 'B', ja: 'draft' });
+    });
+  }
 }
 
 test('a mounted map keeps its registration when a batch restores its binding', async (t) => {
@@ -1356,46 +1367,53 @@ test('a mounted constraint reports an oversized draft without unmounting the sur
   await view.save(0, '3');
 });
 
-test('a named row keeps its hidden capacity guard when it receives its first ID', async (t) => {
-  const path = '/$local/book';
-  const value = { '@path': path };
-  const number = 'n'.repeat(110);
-  const list = { id: 'list', component: 'Column', children: [] };
-  const view = fieldView(
-    'initial',
-    { ...rawInput(path), id: 'when' },
-    {
-      items: { A: null },
-    },
-  );
-  t.after(view.dispose);
-  view.replace([
-    { id: 'root', component: 'Column', children: ['when', 'list', 'save'] },
-    list,
-    {
-      id: number,
-      component: 'TextField',
-      variant: 'number',
-      label: 'Qty',
-      value,
-    },
-  ]);
-  await view.type('draft');
-  view.model.set('/pad', '1'.repeat(4 * 1024 * 1024 - 96));
-  view.replace([
-    { ...list, children: { componentId: number, path: '/items' } },
-  ]);
-  await view.settle();
-  expect(view.errors).toContain(
-    new core.SessionFault('CapacityExceeded').message,
-  );
-  await view.submit('draft', true);
-  view.replace([list]);
-  await view.settle();
-  await view.submit('draft', true);
-  view.update('/items/A/id', 'A');
-  await view.submit('draft', true);
-});
+for (const count of [1, 400]) {
+  test(`named rows retain their capacity guard until their collection is removed (rows=${count})`, async (t) => {
+    const path = '/$local/book';
+    const value = { '@path': path };
+    const number = 'n'.repeat(110);
+    const list = { id: 'list', component: 'Column', children: [] };
+    const view = fieldView(
+      'initial',
+      { ...rawInput(path), id: 'when' },
+      {
+        items: Object.fromEntries(
+          Array.from({ length: count }, (_, index) => [`A${index}`, null]),
+        ),
+      },
+    );
+    t.after(view.dispose);
+    view.replace([
+      { id: 'root', component: 'Column', children: ['when', 'list', 'save'] },
+      list,
+      {
+        id: number,
+        component: 'TextField',
+        variant: 'number',
+        label: 'Qty',
+        value,
+      },
+    ]);
+    await view.type('draft');
+    view.model.set('/pad', '1'.repeat(4 * 1024 * 1024 - 96));
+    view.replace([
+      { ...list, children: { componentId: number, path: '/items' } },
+    ]);
+    await view.settle();
+    expect(view.errors).toContain(
+      new core.SessionFault('CapacityExceeded').message,
+    );
+    await view.submit('draft', true);
+    view.replace([list]);
+    await view.settle();
+    await view.submit('draft', true);
+    view.update('/items/A0/id', 'A');
+    await view.submit('draft', true);
+    view.update('/items', {});
+    view.update('/pad', '');
+    await view.submit('draft');
+  });
+}
 
 for (const [binding, destination] of [
   ['/selection', '/other'],
@@ -1410,7 +1428,9 @@ for (const [binding, destination] of [
     t.after(view.dispose);
     await view.edit(0, '2');
     view.model.set('/pad', '1'.repeat(4 * 1024 * 1024 - 96));
-    const numbers = Array.from({ length: 650 }, (_, index) => ({
+    const fields = 380;
+    const middle = fields / 2;
+    const numbers = Array.from({ length: fields }, (_, index) => ({
       id: 'n'.repeat(96) + index,
       component: 'TextField',
       variant: 'number',
@@ -1425,6 +1445,10 @@ for (const [binding, destination] of [
       },
       ...numbers,
     ]);
+    await view.settle();
+    expect(view.errors).toContain(
+      new core.SessionFault('CapacityExceeded').message,
+    );
     await view.save(0);
     view.replace([
       { id: 'row', component: 'Column', children: ['field', 'save'] },
@@ -1438,7 +1462,7 @@ for (const [binding, destination] of [
       },
     ]);
     await view.save(0);
-    for (const group of [numbers.slice(325), numbers.slice(0, 325)]) {
+    for (const group of [numbers.slice(middle), numbers.slice(0, middle)]) {
       view.replace(
         group.map((node) => ({ ...node, value: { '@path': destination } })),
       );
@@ -1515,6 +1539,86 @@ for (const staticChildren of [false, true]) {
     }
     view.update('/items/A/name', 'A');
     await view.save(0, 'memo');
+  });
+}
+
+for (const namespace of ['$local', 'inputs', 'records']) {
+  test(`a null ordinary record under /${namespace} changes owners on its first ID`, async (t) => {
+    const path = `/${namespace}/order`;
+    const view = render(
+      [
+        { id: 'root', component: 'Column', children: ['field', 'save'] },
+        { ...rawInput(path + '/name'), id: 'field' },
+        {
+          id: 'save',
+          component: 'Button',
+          child: 'label',
+          action: {
+            event: { name: 'save', context: { input: { '@path': path } } },
+          },
+        },
+        { id: 'label', component: 'Text', text: 'Save' },
+      ],
+      { [namespace]: { order: null } },
+    );
+    t.after(view.dispose);
+    await view.settle();
+    const field = view.container.querySelector('input')!;
+    field.value = 'old';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    await view.settle();
+    view.update(path + '/id', 'B');
+    await view.settle();
+    view.container.querySelector('button')!.click();
+    await Promise.resolve();
+    expect(view.sent.at(-1)).toMatchObject({
+      action: { context: { input: { id: 'B' } } },
+    });
+    expect(view.model.get(path)).toEqual({ id: 'B' });
+  });
+}
+
+const bindingPathLengths = JSON.parse(
+  readFileSync(
+    new URL('../../../spec/fixtures/a2ui-v1/snapshot.json', import.meta.url),
+    'utf8',
+  ),
+).bindingPathLengths;
+for (const { absolute, bytes } of bindingPathLengths.filter(
+  (entry: { accepted: boolean }) => entry.accepted,
+)) {
+  test(`an input and template can resolve a ${bytes}-byte path (absolute=${absolute})`, async (t) => {
+    const prefix = (absolute ? '/' : '') + ('x'.repeat(1024) + '/').repeat(7);
+    const path = prefix + 'x'.repeat(bytes - prefix.length);
+    const keys = path.split('/').filter(Boolean);
+    const field = render(
+      [{ ...rawInput(path), id: 'root' }],
+      keys.reduceRight<Record<string, unknown>>(
+        (data, key) => ({ [key]: data }),
+        {},
+      ),
+    );
+    t.after(field.dispose);
+    await field.settle();
+    const input = field.container.querySelector('input')!;
+    input.value = 'edited';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await field.settle();
+    expect(field.model.get('/' + keys.join('/'))).toBe('edited');
+    const listData = keys.reduceRight<unknown>(
+      (data, key) => ({ [key]: data }),
+      [{}],
+    ) as Record<string, unknown>;
+    const list = render(
+      [
+        template('root', 'label', path),
+        { id: 'label', component: 'Text', text: 'Expanded' },
+      ],
+      listData,
+    );
+    t.after(list.dispose);
+    await list.settle();
+    expect(list.container.textContent).toContain('Expanded');
   });
 }
 

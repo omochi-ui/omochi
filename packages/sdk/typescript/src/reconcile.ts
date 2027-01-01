@@ -1439,7 +1439,7 @@ function hasUnsafeRowId(
   locals: Declaration['locals'],
   components: Map<string, JsonObject>,
   scopes: Map<string, IndexScope>,
-  collections: ReadonlySet<string>,
+  liveMaps: () => ReadonlySet<string>,
 ): boolean {
   const child = (path: string, key: string) =>
     path + '/' + key.replaceAll('~', '~0').replaceAll('/', '~1');
@@ -1450,12 +1450,7 @@ function hasUnsafeRowId(
   while (pending.length) {
     const [path, value] = pending.pop()!;
     if (!value || typeof value !== 'object') continue;
-    if (
-      !Array.isArray(value) &&
-      path !== '/inputs' &&
-      path !== '/$local' &&
-      !collections.has(path)
-    ) {
+    if (!Array.isArray(value) && path !== '/inputs' && path !== '/$local') {
       const id = rowId(value);
       if (
         typeof id === 'number' &&
@@ -1467,6 +1462,7 @@ function hasUnsafeRowId(
     for (const [key, item] of Object.entries(value))
       pending.push([child(path, key), item]);
   }
+  if (unsafe.size) for (const map of liveMaps()) unsafe.delete(map);
   if (unsafe.size)
     inputPaths(
       components,
@@ -1531,7 +1527,6 @@ export class Reconciler {
     let previous = this.surfaces.get(surfaceId);
     const messages: A2UIMessage[] = [];
     let inputs = emptyInputs();
-    let collections: ReadonlySet<string> = inputs.collections;
     if (previous && previous.catalogId !== declaration.catalogId) {
       messages.push(wire.delete());
       previous = undefined;
@@ -1585,7 +1580,6 @@ export class Reconciler {
         locals,
       );
       inputs = protection.inputs;
-      collections = protection.collections;
       const protectedParents = protection.parents;
       const changes = planChanges(previous.data, declaration.data, protection);
       for (const change of changes) {
@@ -1640,7 +1634,13 @@ export class Reconciler {
     }
 
     if (
-      hasUnsafeRowId(declaration.data, locals, components, scopes, collections)
+      hasUnsafeRowId(
+        declaration.data,
+        locals,
+        components,
+        scopes,
+        () => new Set(inputs.mapBindings.map((chain) => chain.at(-1)![2])),
+      )
     )
       throw new DeclarationError(
         'use a string for an integer row ID outside the safe range',
@@ -1686,7 +1686,16 @@ export class Reconciler {
             surface.locals,
             surface.components,
             surface.scopes,
-            surface.inputs.collections,
+            () => {
+              const retained = {
+                ...emptyInputs(),
+                mapBindings: surface.inputs.mapBindings,
+              };
+              retainTemplates(retained, surface.data, data);
+              return new Set(
+                retained.mapBindings.map((chain) => chain.at(-1)![2]),
+              );
+            },
           )
         )
           return;

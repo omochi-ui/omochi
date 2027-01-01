@@ -684,6 +684,48 @@ test('snapshot measures binding paths before normalizing relative paths', () => 
   }
 });
 
+test('snapshot validates row keys reached by template expansion before committing', () => {
+  const { messages, templatePathKeyLengths } = fixture('snapshot');
+  const components = [
+    {
+      id: 'root',
+      component: 'Column',
+      children: { path: '/rows', componentId: 'inner' },
+    },
+    {
+      id: 'inner',
+      component: 'Column',
+      children: { path: 'items', componentId: 'leaf' },
+    },
+    { id: 'leaf', component: 'Text', text: 'Leaf' },
+  ];
+  for (const { length, accepted } of templatePathKeyLengths) {
+    const data = { rows: { ['あ'.repeat(length)]: { items: [{}] } } };
+    const model = {
+      version: '1.0',
+      updateDataModel: { surfaceId: 'main', path: '/', value: data },
+    };
+    const nodes = {
+      version: '1.0',
+      updateComponents: { surfaceId: 'main', components },
+    };
+    for (const [initial, update] of [
+      [nodes, model],
+      [model, nodes],
+    ]) {
+      const snapshot = new A2uiSnapshot();
+      snapshot.apply(messages[0]);
+      snapshot.apply(initial);
+      const before = snapshot.messages();
+      if (accepted) assert.doesNotThrow(() => snapshot.apply(update));
+      else {
+        assert.throws(() => snapshot.apply(update), /resolved template path/);
+        assert.deepEqual(snapshot.messages(), before);
+      }
+    }
+  }
+});
+
 test('1.0 snapshot replay, atomic rejection and generation reuse', () => {
   const { messages, expectedData, contextMap, mergedChecks } =
     fixture('snapshot');
@@ -1250,6 +1292,34 @@ test('drafts survive loading screens and each intermediate row update', () => {
   inputRuntime.render(form);
   inputRuntime.syncData(form.surfaceId, input.client);
   assert.deepEqual(patches(inputRuntime.render(form)), input.patches);
+  const maps = cases.mapIdChanges;
+  const views = readFixture('draft-views');
+  const hiddenRuntime = new Reconciler([], '1.0');
+  const mounted = { ...form, root: maps.readOnlyRoot, data: maps.hidden };
+  hiddenRuntime.render(mounted);
+  const hidden = { ...mounted, root: views.loadingText };
+  hiddenRuntime.render(hidden);
+  hiddenRuntime.syncData(hidden.surfaceId, maps.confirmed);
+  assert.deepEqual(patches(hiddenRuntime.render(hidden)), [['/n', 0]]);
+
+  const redirectRuntime = new Reconciler([], '1.0');
+  const beforeRedirect = {
+    ...form,
+    root: views.mapWithName,
+    data: maps.beforeRedirect,
+  };
+  redirectRuntime.render(beforeRedirect);
+  const unsafe = {
+    ...form,
+    root: views.redirectMap,
+    data: maps.unsafeRedirect,
+  };
+  assert.throws(() => redirectRuntime.render(unsafe), /integer row ID/);
+  assert.deepEqual(redirectRuntime.render(beforeRedirect), []);
+  const safe = { ...unsafe, data: maps.safeRedirect };
+  assert.ok(redirectRuntime.render(safe).length);
+  assert.deepEqual(redirectRuntime.render(safe), []);
+
   for (const c of cases.transitions) {
     const r = new Reconciler([], '1.0');
     const { root, afterRoot = root } =

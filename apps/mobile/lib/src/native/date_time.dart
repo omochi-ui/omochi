@@ -1,5 +1,6 @@
 import 'package:a2ui_core/a2ui_core.dart' as core;
 import 'package:a2ui_flutter/a2ui_flutter.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../form_drafts.dart';
@@ -101,11 +102,18 @@ class _WallTimeInputState extends State<WallTimeInput> {
     final initial = draftBinding(model, base, path, owners: owners);
     var stale = false;
     bool stillCurrent() {
+      final current = widget.node.context;
+      final binding = current?.componentModel.properties['value'];
       if (stale ||
           !mounted ||
           surface.isDisposed ||
           widget.node.disposed ||
-          !identical(owner, widget.node.context) ||
+          current == null ||
+          !identical(current.surface, surface) ||
+          binding is! Map ||
+          binding['@path'] is! String ||
+          current.dataContext.resolvePath(binding['@path'] as String) != path ||
+          !listEquals(owners, draftOwners(current.dataContext)) ||
           model.get(path) != expected) {
         return false;
       }

@@ -36,6 +36,7 @@ export function planDataPatch(
   value?: unknown,
   modern = true,
   keys: JsonKeyPolicy = 'restricted',
+  resolved = false,
 ): DataPatchPlan {
   function original(value: unknown): VirtualNode {
     return {
@@ -45,7 +46,7 @@ export function planDataPatch(
     };
   }
 
-  const parts = dataPath(path, modern);
+  const parts = dataPath(path, modern, resolved);
   if (modern) {
     if (
       !parts.length &&
