@@ -290,10 +290,19 @@ impl Panel {
         if existing.is_none_or(|before| before.generation != generation) {
             drafts.forget_retired_map_rows();
         }
+        // A retired map key can revoke just its dependent widgets without
+        // changing the generation of unrelated callbacks. Seed a fresh view
+        // generation before restoring the unaffected branches below.
+        let view_generation = if removed.is_some() {
+            state.next_generation
+        } else {
+            generation
+        };
         let mut surface = Surface::compile(
             Arc::new(snapshot),
             drafts,
             generation,
+            view_generation,
             local,
             &state.settings,
         )?;
@@ -309,13 +318,14 @@ impl Panel {
                     surface.snapshot,
                     surface.drafts,
                     state.next_generation,
+                    state.next_generation,
                     surface.local,
                     &state.settings,
                 )?;
             }
             surface.inherit_views(old, &reset);
         }
-        if surface.generation == state.next_generation {
+        if surface.generation == state.next_generation || view_generation == state.next_generation {
             state.next_generation += 1;
         }
         let mut items = Vec::new();
@@ -402,6 +412,7 @@ impl Panel {
                 let mut next = Surface::compile(
                     s.snapshot.clone(),
                     s.drafts.clone(),
+                    s.generation,
                     s.generation,
                     s.local.clone(),
                     &settings,
@@ -531,6 +542,7 @@ impl PanelHandle {
         let mut updated = Surface::compile(
             s.snapshot.clone(),
             drafts,
+            generation,
             generation,
             local,
             &state.settings,

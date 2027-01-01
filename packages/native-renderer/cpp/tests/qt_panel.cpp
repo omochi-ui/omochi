@@ -60,6 +60,58 @@ static void check_scalar_editor() {
         "missing resolved multiline placeholder");
 }
 
+static void check_deleted_row_cancels_checkbox_press() {
+  omochi::Panel panel;
+  panel.apply(R"({
+    "version":"1.0","createSurface":{"surfaceId":"main",
+    "catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+    "dataModel":{"groups":{"A":{"ok":false},"B":{"ok":false}}},
+    "components":[
+      {"id":"root","component":"Column","children":["list","first","sibling","save"]},
+      {"id":"list","component":"List","children":{"componentId":"text","path":"/groups"}},
+      {"id":"text","component":"Text","text":"Row"},
+      {"id":"first","component":"CheckBox","label":"A","value":{"@path":"/groups/A/ok"}},
+      {"id":"sibling","component":"CheckBox","label":"B","value":{"@path":"/groups/B/ok"}},
+      {"id":"save","component":"Button","child":"label","action":{"event":{
+        "name":"save","context":{"groups":{"@path":"/groups"}}}}},
+      {"id":"label","component":"Text","text":"Save"}
+    ]}})");
+  omochi::QtPanel view(panel, "main", [](std::string) {});
+  view.show();
+  QApplication::processEvents();
+  auto controls = [&] {
+    return omochi::parse_json(panel.tree_json("main"))["children"];
+  };
+  auto box = [&](const Json::Value &node) {
+    const auto *wrapper =
+        view.findChild<QWidget *>(omochi::qtext(node, "viewKey"));
+    return wrapper ? wrapper->findChild<QCheckBox *>() : nullptr;
+  };
+  const auto before = controls();
+  auto *pressed = box(before[1]);
+  auto *sibling = box(before[2]);
+  check(pressed && sibling, "missing checkboxes");
+  pressed->setFocus();
+  QApplication::processEvents();
+  send_key(QEvent::KeyPress, Qt::Key_Space);
+  check(pressed->isDown(), "Space did not press the checkbox");
+  panel.apply(R"({"version":"1.0","updateDataModel":{
+    "surfaceId":"main","path":"/groups/A","value":null}})");
+  view.refresh();
+
+  const auto after = controls();
+  auto *replacement = box(after[1]);
+  check(replacement && box(after[2]) == sibling, "sibling checkbox remounted");
+  QKeyEvent released(QEvent::KeyRelease, Qt::Key_Space, Qt::NoModifier);
+  QApplication::sendEvent(replacement, &released);
+  const auto groups = omochi::parse_json(
+      panel.action("main", "save"))["action"]["context"]["groups"];
+  check(groups.size() == 1 && groups["B"]["ok"] == false,
+        "releasing Space resurrected the retired row");
+  check(before[1]["viewKey"] != after[1]["viewKey"],
+        "the retired checkbox kept its presentation lifetime");
+}
+
 static void check_daily_time_limit() {
   omochi::Panel panel;
   panel.apply(R"({
@@ -278,6 +330,7 @@ int main(int argc, char **argv) {
   }
   try {
     check_scalar_editor();
+    check_deleted_row_cancels_checkbox_press();
     check_slider_steps();
     check_daily_time_limit();
     check_date_confirmation();

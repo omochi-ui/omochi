@@ -331,6 +331,12 @@ impl Drafts {
         });
     }
 
+    fn retire_collection_owners(&mut self, retired: &BTreeSet<String>) {
+        if !retired.is_empty() {
+            self.retain_collections(|source| !invalidated(retired, &source.scope));
+        }
+    }
+
     pub fn set_collections(
         &mut self,
         mounted: impl Iterator<Item = Vec<Template>>,
@@ -938,6 +944,7 @@ impl Drafts {
                         .external_to_filled_row(&binding.path, &filled)
             })
             .collect();
+        self.retire_collection_owners(&filled);
         self.check_size()?;
         Ok((self, filled))
     }
@@ -995,6 +1002,7 @@ impl Drafts {
                     || (!fills_row(row)
                         && replaced_row_value(before.pointer(row), after.pointer(row))))
         };
+        next.retire_collection_owners(&filled_vacancies);
         // A hidden list can outlive every editor. Keep its original map role
         // only while the confirmed IDs of its enclosing rows still match.
         next.retain_collections(|source| {
@@ -1011,7 +1019,7 @@ impl Drafts {
                 return false;
             }
             prefixes(&source.scope).all(|record| {
-                if reset.contains(record) || filled_vacancies.contains(record) {
+                if reset.contains(record) {
                     return false;
                 }
                 if covers(&path, record) || covers(record, &path) {
@@ -1478,6 +1486,7 @@ mod tests {
                     let next = Surface::compile(
                         surface.snapshot.clone(),
                         drafts,
+                        surface.generation,
                         surface.generation,
                         surface.local.clone(),
                         &state.settings,

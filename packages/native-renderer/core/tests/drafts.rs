@@ -1342,6 +1342,7 @@ fn hidden_absolute_lists_follow_their_displayed_parent() {
                 {"id":"pick","component":"ChoicePicker","label":"Pick","value":{"@path":"/choices"},"variant":"multipleSelection",
                   "options":[{"label":"Red","value":"Red"},{"label":"Blue","value":"Blue"}]},
                 {"id":"field","component":"TextField","label":"Name","value":{"@path":"/labels/ja"}},
+                {"id":"fill","component":"TextField","label":"Fill","value":{"@path":"/groups/0/n"}},
                 {"id":"save","component":"Button","child":"label","action":{"event":{"name":"save","context":{"input":{"@path":"/labels"}}}}},
                 {"id":"label","component":"Text","text":"Save"}
             ]
@@ -1395,11 +1396,21 @@ fn hidden_absolute_lists_follow_their_displayed_parent() {
     panel.apply(&patch("/groups/0/id", json!("Y"))).unwrap();
     assert_eq!(saved(panel), json!({"id":"B","ja":"initial"}));
 
-    let mut panel = Panel::default();
-    panel.apply(&create(&json!([null]))).unwrap();
-    panel.apply(&show(json!([]))).unwrap();
-    panel.apply(&patch("/groups/0/n", json!(1))).unwrap();
-    assert_eq!(saved(panel), json!({"id":"B","ja":"initial"}));
+    for local in [false, true] {
+        let mut panel = Panel::default();
+        panel.apply(&create(&json!([null]))).unwrap();
+        panel.apply(&show(json!(["fill"]))).unwrap();
+        if local {
+            panel.edit("main", "fill", json!("first")).unwrap();
+        } else {
+            panel.apply(&patch("/groups/0/n", json!("first"))).unwrap();
+        }
+        assert_eq!(
+            panel.tree("main").unwrap().children[0].props["value"],
+            "first"
+        );
+        assert_eq!(saved(panel), json!({"id":"B","ja":"initial"}));
+    }
 
     let mut panel = Panel::default();
     let mut surface = create(&json!([]));

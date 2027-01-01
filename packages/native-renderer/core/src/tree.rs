@@ -432,6 +432,7 @@ impl Surface {
         snapshot: Arc<A2uiSnapshot>,
         mut drafts: Drafts,
         generation: u64,
+        view_generation: u64,
         mut local: HashMap<String, LocalEdit>,
         settings: &Settings,
     ) -> Result<Self, String> {
@@ -458,6 +459,7 @@ impl Surface {
         let model = model.map(|root| drafts.compose(root)).transpose()?;
         let mut builder = Builder {
             generation,
+            view_generation,
             drafts: &drafts,
             bindings: BTreeSet::new(),
             blocked: BTreeSet::new(),
@@ -564,6 +566,7 @@ struct Builder<'a> {
     blocked: BTreeSet<String>,
     reads: HashMap<String, HashSet<String>>,
     generation: u64,
+    view_generation: u64,
     defs: &'a HashMap<String, crate::schema::ViewProps>,
     model: Option<&'a Value>,
     settings: &'a Settings,
@@ -619,7 +622,7 @@ impl Builder<'_> {
         let mut node = Node {
             id: id.into(),
             key: self.callback_key(&key, 0),
-            view_generation: self.generation,
+            view_generation: self.view_generation,
             kind: "Missing".into(),
             props: json!({}),
             children: Vec::new(),
