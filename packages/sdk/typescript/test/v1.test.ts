@@ -987,6 +987,70 @@ test('component scheduling checks binding depth and can shrink a middle List fir
   for (const message of accepted) snapshot.apply(message);
 });
 
+test('component scheduling revisits a prefix with no safe continuation', () => {
+  const { blockedPrefixes } = fixture('snapshot').templateComponentOrdering;
+  const { declaration } = fixture('basic');
+  const invalid = { ['あ'.repeat(342)]: null };
+  const child = (prefix: string) =>
+    Object.fromEntries(
+      ['0', '1'].map((bit) => [
+        'c' + bit,
+        blockedPrefixes.includes(prefix + bit) ? invalid : [],
+      ]),
+    );
+  declaration.data = Object.fromEntries(
+    ['0', '1'].map((bit) => [
+      'b' + bit,
+      [{ a0: [child(bit + '0')], a1: [child(bit + '1')] }],
+    ]),
+  );
+  const list = (key: string, path: string, node: Declaration['root']) => ({
+    key,
+    component: 'List',
+    props: {},
+    slots: [
+      {
+        path: '/children',
+        kind: 'template' as const,
+        dataPath: path,
+        nodes: [node],
+      },
+    ],
+  });
+  const tree = (n: number) =>
+    list(
+      'root',
+      '/b' + n,
+      list(
+        'a',
+        'a' + n,
+        list('c', 'c' + n, {
+          key: 'leaf',
+          component: 'Text',
+          props: { text: 'row' },
+        }),
+      ),
+    );
+  const r = new Reconciler([], '1.0');
+  const snapshot = new A2uiSnapshot();
+  declaration.root = tree(0);
+  for (const message of r.render(declaration)) snapshot.apply(message);
+  declaration.root = tree(1);
+  const [batch] = r.render(declaration);
+  const updates = (batch!.updateComponents as JsonObject)
+    .components as JsonObject[];
+  assert.deepEqual(
+    updates.map((node) => (node.children as JsonObject).path),
+    ['a1', 'c1', '/b1'],
+  );
+  for (const node of updates)
+    snapshot.apply({
+      version: '1.0',
+      updateComponents: { surfaceId: 'main', components: [node] },
+    });
+  assert.deepEqual(r.render(declaration), []);
+});
+
 test('1.0 snapshot replay, atomic rejection and generation reuse', () => {
   const { messages, expectedData, contextMap, mergedChecks } =
     fixture('snapshot');
