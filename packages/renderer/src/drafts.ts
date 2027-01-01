@@ -282,7 +282,7 @@ type Draft = Ownership & {
   value: unknown;
   bytes: number;
   editors: Map<string, Editor>;
-  capacityBlocked?: boolean;
+  capacityBlocked?: 'disjoint-scope' | 'overlapping-scope';
 };
 
 function choiceValues(options: { value: string }[]) {
@@ -870,7 +870,11 @@ class SurfaceDrafts {
             for (const [target, draft] of targets) {
               for (const bit of overflowBits(editor.id, target))
                 overflow[bit >>> 5] = overflow[bit >>> 5]! | (1 << (bit & 31));
-              draft.capacityBlocked = true;
+              draft.capacityBlocked =
+                draft.capacityBlocked === 'overlapping-scope' ||
+                overlaps(target, pointer(editor.base))
+                  ? 'overlapping-scope'
+                  : 'disjoint-scope';
             }
           }
           reportCapacity(context, new SessionFault('CapacityExceeded'));
@@ -1120,16 +1124,17 @@ class SurfaceDrafts {
             continue;
           const props = changes.get(id) ?? component.properties;
           const binding = props.value;
-          // Hidden editors can return with another scope. Only a known
-          // absolute rebind or a fixed input proves that this ID let go.
+          // Relative bindings stay below their captured scopes. An
+          // absolute binding can be checked directly against the draft.
           if (
             !('value' in props) ||
             (binding &&
               typeof binding === 'object' &&
               '@path' in binding &&
               (typeof binding['@path'] !== 'string' ||
-                !binding['@path'].startsWith('/') ||
-                overlaps(path, pointer(binding['@path']))))
+                (binding['@path'].startsWith('/')
+                  ? overlaps(path, pointer(binding['@path']))
+                  : draft.capacityBlocked === 'overlapping-scope')))
           ) {
             possible = true;
             break;

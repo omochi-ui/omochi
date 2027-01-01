@@ -1326,48 +1326,50 @@ test('a mounted constraint reports an oversized draft without unmounting the sur
   await view.save(0, '3');
 });
 
-test('rebinding overflowed numeric constraints releases the draft', async (t) => {
-  const view = editableRows({ items: [{}], other: '3' });
-  t.after(view.dispose);
-  await view.edit(0, '2');
-  view.model.set('/pad', '1'.repeat(4 * 1024 * 1024 - 96));
-  const numbers = Array.from({ length: 650 }, (_, index) => ({
-    id: 'n'.repeat(96) + index,
-    component: 'TextField',
-    variant: 'number',
-    label: 'Number',
-    value: { '@path': '/selection' },
-  }));
-  view.replace([
-    {
-      id: 'row',
-      component: 'Column',
-      children: ['field', ...numbers.map(({ id }) => id), 'save'],
-    },
-    ...numbers,
-  ]);
-  await view.save(0);
-  view.replace([
-    { id: 'row', component: 'Column', children: ['field', 'save'] },
-  ]);
-  await view.save(0);
-  view.replace([
-    {
-      id: 'row',
-      component: 'Column',
-      children: ['field', ...numbers.map(({ id }) => id), 'save'],
-    },
-  ]);
-  await view.save(0);
-  for (const group of [numbers.slice(325), numbers.slice(0, 325)]) {
-    view.replace(
-      group.map((node) => ({ ...node, value: { '@path': '/other' } })),
-    );
-    await view.settle();
-  }
-  view.update('/pad', '');
-  await view.save(0, '2');
-});
+for (const destination of ['/other', 'other']) {
+  test(`rebinding overflowed numeric constraints to ${destination} releases the draft`, async (t) => {
+    const view = editableRows({ items: [{}], other: '3' });
+    t.after(view.dispose);
+    await view.edit(0, '2');
+    view.model.set('/pad', '1'.repeat(4 * 1024 * 1024 - 96));
+    const numbers = Array.from({ length: 650 }, (_, index) => ({
+      id: 'n'.repeat(96) + index,
+      component: 'TextField',
+      variant: 'number',
+      label: 'Number',
+      value: { '@path': '/selection' },
+    }));
+    view.replace([
+      {
+        id: 'row',
+        component: 'Column',
+        children: ['field', ...numbers.map(({ id }) => id), 'save'],
+      },
+      ...numbers,
+    ]);
+    await view.save(0);
+    view.replace([
+      { id: 'row', component: 'Column', children: ['field', 'save'] },
+    ]);
+    await view.save(0);
+    view.replace([
+      {
+        id: 'row',
+        component: 'Column',
+        children: ['field', ...numbers.map(({ id }) => id), 'save'],
+      },
+    ]);
+    await view.save(0);
+    for (const group of [numbers.slice(325), numbers.slice(0, 325)]) {
+      view.replace(
+        group.map((node) => ({ ...node, value: { '@path': destination } })),
+      );
+      await view.settle();
+    }
+    view.update('/pad', '');
+    await view.save(0, '2');
+  });
+}
 
 for (const variant of ['shortText', 'number']) {
   test(`a rejected ${variant} edit restores the displayed value before saving`, async (t) => {
