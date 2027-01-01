@@ -370,7 +370,7 @@ test(
     });
     const symbols = [
       ['AccessibilityAttributes', 'Accessibility'],
-      ['CheckRule', 'CheckRule'],
+      ['CheckRule', 'V1CheckRule'],
       ['DataBinding', 'DataBinding'],
       ['DynamicBoolean', 'DynamicBoolean'],
       ['DynamicNumber', 'DynamicNumber'],

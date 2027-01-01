@@ -559,7 +559,18 @@ impl Drafts {
         let mut ownership = Ownership::default();
         for owner in owners {
             for record in prefixes(owner) {
-                if self.vacant_rows.contains(record) {
+                if self.vacant_rows.contains(record)
+                    && (confirmed.pointer(record).is_some_and(Value::is_null)
+                        || !self.edits.iter().any(|(key, edit)| {
+                            !edit.scopes().any(|owner| owner == record)
+                                && ((covers(record, key) && !edit.value.is_null())
+                                    || (covers(key, record)
+                                        && edit
+                                            .value
+                                            .pointer(&record[key.len()..])
+                                            .is_some_and(|value| !value.is_null())))
+                        }))
+                {
                     ownership.vacant_rows.insert(record.to_owned());
                 }
                 if self.collections.contains_key(record) {

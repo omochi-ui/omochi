@@ -1083,11 +1083,12 @@ fn child_updates_distinguish_a_deleted_missing_key_from_a_populated_slot() {
 
 #[test]
 fn filling_a_confirmed_slot_clears_fixed_and_external_edits_alongside_bound_drafts() {
-    for (rows, value) in [
-        (json!([null]), json!("initial")),
-        (json!([null]), json!({"@path":"/selection"})),
-        (json!([]), json!({"@path":"/selection"})),
-        (json!({"A":null}), json!({"@path":"/selection"})),
+    for (rows, value, before_edit) in [
+        (json!([null]), json!("initial"), false),
+        (json!([null]), json!({"@path":"/selection"}), false),
+        (json!([]), json!({"@path":"/selection"}), false),
+        (json!([]), json!({"@path":"/selection"}), true),
+        (json!({"A":null}), json!({"@path":"/selection"}), false),
     ] {
         let mut panel = Panel::default();
         panel
@@ -1109,6 +1110,9 @@ fn filling_a_confirmed_slot_clears_fixed_and_external_edits_alongside_bound_draf
         .unwrap();
         if rows == json!([]) {
             panel.edit("main", "later", json!("later")).unwrap();
+            if before_edit {
+                panel.edit("main", "note", json!("local note")).unwrap();
+            }
         }
         let before = panel.tree("main").unwrap();
         let row = &before.children[0].children[0];
@@ -1123,7 +1127,7 @@ fn filling_a_confirmed_slot_clears_fixed_and_external_edits_alongside_bound_draf
                 json!("memo"),
             )
             .unwrap();
-        if rows == json!([]) {
+        if rows == json!([]) && !before_edit {
             panel.edit("main", "note", json!("local note")).unwrap();
         }
         let tree = panel.tree("main").unwrap();
@@ -1139,7 +1143,11 @@ fn filling_a_confirmed_slot_clears_fixed_and_external_edits_alongside_bound_draf
         assert_eq!(fields[0].props["value"], "local name");
         assert_eq!(
             fields[1].props["value"],
-            if array { "initial" } else { "memo" }
+            if array && !before_edit {
+                "initial"
+            } else {
+                "memo"
+            }
         );
     }
 }
