@@ -2067,7 +2067,7 @@ mod tests {
         wire_sites(&common_ref("Action"), "action", &mut sites).unwrap();
         assert_eq!(sites["action.functionCall"], "call");
         wire_sites(&common_ref("CheckRule"), "rule", &mut sites).unwrap();
-        assert_eq!(sites["rule.condition"], "expression-value");
+        assert_eq!(sites["rule.condition"], "expression-object");
         let mut sites = Sites::new();
         wire_sites(
             &json!({"allOf":[common_ref("Action"),{"properties":{
@@ -2087,6 +2087,36 @@ mod tests {
         )
         .unwrap();
         assert_eq!(sites["rule.condition"], "binding");
+    }
+
+    #[test]
+    fn expression_alternatives_respect_required_keys_and_outer_types() {
+        let binding = common_ref("DataBinding");
+        let call = common_ref("FunctionCall");
+        for branches in [
+            json!([binding, call]),
+            json!([{"anyOf":[binding,
+            {"type":"array","items":{"type":"string"}}]},call]),
+        ] {
+            let mut sites = Sites::new();
+            wire_sites(
+                &json!({"type":"object","anyOf":branches}),
+                "value",
+                &mut sites,
+            )
+            .unwrap();
+            assert_eq!(sites["value"], "expression-object");
+        }
+        let mut sites = Sites::new();
+        wire_sites(
+            &json!({"allOf":[common_ref("DynamicString"),{
+                "type":"object","required":["@path"],"properties":{"@path":{"enum":["/name"]}}
+            }]}),
+            "value",
+            &mut sites,
+        )
+        .unwrap();
+        assert_eq!(sites["value"], "binding");
     }
 
     #[test]

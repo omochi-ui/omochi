@@ -268,13 +268,15 @@ fn strict_expression_site(role: &str) -> bool {
 
 fn check_bindings(path: &str, value: &Value, roles: &[(&str, &str)]) -> Result<()> {
     let prefix = format!("{path}.");
+    let binding = value
+        .as_object()
+        .is_some_and(|obj| obj.len() == 1 && value["path"].is_string());
     if let Some((_, role)) = roles
         .iter()
         .find(|(site, role)| *site == path && strict_expression_site(role))
     {
         match value.as_object() {
             Some(obj) => {
-                let binding = obj.len() == 1 && value["path"].is_string();
                 let invalid = if binding {
                     role.contains("call")
                 } else {
@@ -290,6 +292,13 @@ fn check_bindings(path: &str, value: &Value, roles: &[(&str, &str)]) -> Result<(
                 || (value.is_null() && role.starts_with("nullable-")) => {}
             None => return Err(Error::Declaration("invalid expression value".into())),
         }
+    }
+    if binding
+        && roles.iter().any(|(site, role)| {
+            *site == path && (*role == "expression" || strict_expression_site(role))
+        })
+    {
+        return Ok(());
     }
     if !roles
         .iter()
