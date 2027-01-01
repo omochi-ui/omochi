@@ -15,6 +15,7 @@ import {
   type V1Message,
   type ApplyResult,
   type ClientMessage,
+  type ParsedSurfaceMessage,
   type GatewayService,
   type LiveEvent,
   type LiveSession,
@@ -1046,7 +1047,11 @@ class BrowserSession implements LiveSession {
       this.scheduleRender();
     });
   }
-  private enqueue(run: ServiceRun, message: A2uiMessage, bytes: number): void {
+  private enqueue(
+    run: ServiceRun,
+    message: ParsedSurfaceMessage,
+    bytes: number,
+  ): void {
     if (!this.active(run)) throw cancelled();
     if (
       this.renderCount >= LIMITS.renderQueueCount ||

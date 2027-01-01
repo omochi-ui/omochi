@@ -120,22 +120,31 @@ class DraftInvalidation {
     return expanded ?? common;
   }
 
+  Set<String> forTemplates(Set<String> maps) {
+    final common = retiredRows ?? forMaps(maps);
+    return filledRows.isEmpty ? common : {...common, ...filledRows};
+  }
+
   Set<String> forSite(
     Set<String> maps,
     Set<String> vacantRows, {
     String? ownWrite,
   }) {
     final common = forMaps(maps);
-    if (filledRows.isEmpty || vacantRows.isEmpty) return common;
-    Set<String>? expanded;
+    Set<String>? reset;
+    // An editor can replace its own row. Other callbacks still belong
+    // to the previous row, even when they write to the same path.
+    if (ownWrite != null && common.contains(ownWrite)) {
+      reset = {...common}..remove(ownWrite);
+    }
     for (final row in vacantRows) {
       if (filledRows.contains(row) &&
           !common.contains(row) &&
           (ownWrite == null || !_covers(row, ownWrite))) {
-        (expanded ??= {...common}).add(row);
+        (reset ??= {...common}).add(row);
       }
     }
-    return expanded ?? common;
+    return reset ?? common;
   }
 }
 
@@ -338,7 +347,7 @@ DraftInvalidation _invalidated(
   }
   // Compare enclosing records on the confirmed models, including when the
   // server replaced a whole array. A retained map's id is still a row key.
-  final retired = {...invalidated, ...filledRows};
+  final retired = {...invalidated};
   for (final group
       in collections.map((map) => identifiedGroups[map]).nonNulls.toSet()) {
     retired.addAll(group);
@@ -1070,7 +1079,6 @@ void advanceDraftVersion(
 }) {
   final version = _version(model);
   version.number.value = version.number.peek() + 1;
-  final vacancyWrite = invalidated.filledRows.isEmpty ? null : localWrite;
   // Check each accepted change, even when two patches land before a frame.
   for (final watcher in version.watchers.keys.toList(growable: false)) {
     final site = version.watchers[watcher];
@@ -1080,8 +1088,8 @@ void advanceDraftVersion(
         site.maps,
         site.vacantRows,
         ownWrite:
-            vacancyWrite != null && site.isOwnWrite?.call(vacancyWrite) == true
-            ? vacancyWrite
+            localWrite != null && site.isOwnWrite?.call(localWrite) == true
+            ? localWrite
             : null,
       ),
       invalidated.keepsNamedRow(site.maps) ? invalidated.firstNamedId : null,

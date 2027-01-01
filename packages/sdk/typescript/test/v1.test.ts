@@ -12,6 +12,7 @@ import {
   mergeObjects,
   MERGE_OBJECTS_CAPABILITY,
 } from '../src/index.js';
+import type { DataBinding, FunctionCall } from '../src/catalog.js';
 import { Reconciler } from '../src/reconcile.js';
 import { componentId, expression } from '../src/v1.js';
 import type { Declaration, JsonObject, JsonValue } from '../src/types.js';
@@ -433,16 +434,22 @@ test('check call arguments encode local references recursively', () => {
   const ui = new UI('main', BASIC_CATALOG);
   const name = ui.local('name', 'Tea');
   const ok = ui.local('ok', true);
+  const path: DataBinding = { path: '/$local/name' };
+  const format: FunctionCall = {
+    call: 'formatString',
+    args: { value: name.bind().path },
+    returnType: 'string',
+  };
   ui.textField('name', {
     label: 'Name',
     checks: [
-      {
+      ...[name.value(), name.bind(), path, format].map((value) => ({
         condition: {
           call: 'required',
-          args: { value: name.value() },
-          returnType: 'validationResult',
+          args: { value },
+          returnType: 'validationResult' as const,
         },
-      },
+      })),
       {
         condition: {
           call: 'omochiMergeObjects',
@@ -457,12 +464,12 @@ test('check call arguments encode local references recursively', () => {
   );
   const update = messages[1]!.updateComponents as { components: JsonObject[] };
   assert.deepEqual(update.components[0]!['@checks'], [
-    {
-      condition: {
-        '@call': 'required',
-        args: { value: { '@path': '/$local/name' } },
-      },
-    },
+    ...[
+      { '@path': '/$local/name' },
+      { '@path': '/$local/name' },
+      { '@path': '/$local/name' },
+      { '@call': 'formatString', args: { value: '/$local/name' } },
+    ].map((value) => ({ condition: { '@call': 'required', args: { value } } })),
     {
       condition: {
         '@call': 'omochiMergeObjects',
@@ -878,6 +885,78 @@ test('render validates template update order before advancing its baseline', () 
   assert.equal((transition[2]!.updateDataModel as JsonObject).path, '/rows');
   for (const message of transition) snapshot.apply(message);
   assert.deepEqual(r.render(declaration), []);
+  declaration.root.slots![0]!.dataPath = '/rows';
+  declaration.data = { rows: ['tea'], other: oversized };
+  const reverse = r.render(declaration);
+  assert.equal((reverse[0]!.updateDataModel as JsonObject).path, '/rows');
+  assert.ok(reverse[1]!.updateComponents);
+  assert.equal((reverse[2]!.updateDataModel as JsonObject).path, '/other');
+  for (const message of reverse) snapshot.apply(message);
+  assert.deepEqual(r.render(declaration), []);
+});
+
+test('render orders component prefixes and template capacity', () => {
+  const { outer, inner, maxChildren, oldRow, newRow } =
+    fixture('snapshot').templateTransition;
+  const declaration: Declaration = fixture('basic').declaration;
+  const leaf = { key: 'leaf', component: 'Text', props: { text: 'row' } };
+  const list = (key: string, node: Declaration['root'], dataPath: string) => ({
+    key,
+    component: 'List',
+    props: {},
+    slots: [
+      { kind: 'template' as const, path: '/children', nodes: [node], dataPath },
+    ],
+  });
+  const nested = list('inner', leaf, '/few');
+  const root = list('root', nested, '/many');
+  declaration.root = root;
+  declaration.data = {
+    many: Array(outer).fill(null),
+    few: Array(inner).fill(null),
+  };
+  const reconciler = new Reconciler([], '1.0');
+  const snapshot = new A2uiSnapshot();
+  for (const message of reconciler.render(declaration)) snapshot.apply(message);
+  root.slots[0]!.dataPath = '/few';
+  nested.slots[0]!.dataPath = '/many';
+  const [batch] = reconciler.render(declaration);
+  const updates = (batch!.updateComponents as JsonObject)
+    .components as JsonObject[];
+  assert.equal(updates[0]!.id, 'root');
+  for (const node of updates)
+    snapshot.apply({
+      version: '1.0',
+      updateComponents: {
+        surfaceId: declaration.surfaceId,
+        components: [node],
+      },
+    });
+  const children = Array(maxChildren + 1).fill('leaf');
+  declaration.root = {
+    key: 'root',
+    component: 'Column',
+    props: { children },
+    slots: [{ path: '/children/0', kind: 'single', nodes: [leaf] }],
+  };
+  for (const candidate of [reconciler, new Reconciler([], '1.0')])
+    assert.throws(() => candidate.render(declaration), /expansion limit/);
+  children.pop();
+  for (const message of reconciler.render(declaration)) snapshot.apply(message);
+
+  declaration.root = list('root', leaf, '/rows');
+  const rows = Object.fromEntries(
+    Array.from({ length: maxChildren - 1 }, (_, i) => [`row${i}`, 1]),
+  );
+  declaration.data = { rows: { ...rows, [oldRow]: 1 } };
+  for (const message of reconciler.render(declaration)) snapshot.apply(message);
+  declaration.data = { rows: { ...rows, [newRow]: 1 } };
+  const changes = reconciler.render(declaration);
+  assert.deepEqual(
+    changes.map((message) => (message.updateDataModel as JsonObject).path),
+    [`/rows/${oldRow}`, `/rows/${newRow}`],
+  );
+  for (const message of changes) snapshot.apply(message);
 });
 
 test('1.0 snapshot replay, atomic rejection and generation reuse', () => {
@@ -1462,6 +1541,59 @@ test('drafts survive loading screens and each intermediate row update', () => {
   assert.ok(prospective.render(prospect).length);
   prospective.syncData(prospect.surfaceId, maps.prospectiveConfirmed);
   assert.deepEqual(patches(prospective.render(prospect)), [['/n', 0]]);
+  const vacancies = cases.rowVacancies;
+  const root = cases.views.absolute.root;
+  for (const hidden of [false, true]) {
+    const reconciler = new Reconciler([], '1.0');
+    const before = { ...form, root, data: vacancies.named };
+    reconciler.render(before);
+    const target = hidden ? { ...before, root: views.loadingText } : before;
+    if (hidden) reconciler.render(target);
+    assert.deepEqual(
+      patches(reconciler.render({ ...target, data: vacancies.namedFilled })),
+      [['/rows/A/id', 'A']],
+    );
+  }
+
+  for (const synchronized of [false, true]) {
+    const reconciler = new Reconciler([], '1.0');
+    const before = { ...form, root, data: vacancies.array };
+    reconciler.render(before);
+    const hidden = { ...before, root: views.loadingText };
+    reconciler.render(hidden);
+    const filled = { ...hidden, data: vacancies.arrayFilled };
+    if (synchronized) reconciler.syncData(filled.surfaceId, filled.data);
+    else reconciler.render(filled);
+    assert.ok(
+      reconciler.render({ ...filled, data: vacancies.arrayReplaced }).length,
+    );
+  }
+
+  const switched = new Reconciler([], '1.0');
+  const writer = {
+    ...form,
+    root: maps.prospectiveWriter,
+    data: maps.prospectiveBefore,
+  };
+  switched.render(writer);
+  assert.throws(
+    () => switched.render({ ...prospect, data: vacancies.collectionChanged }),
+    /integer row ID/,
+  );
+  assert.deepEqual(switched.render(writer), []);
+
+  const parent = new Reconciler([], '1.0');
+  const parentWriter = structuredClone(writer);
+  parentWriter.data = vacancies.parentBefore;
+  parentWriter.root.props.value.path = '/parent/rows/0/name';
+  const parentView = structuredClone(prospect);
+  parentView.data = parentWriter.data;
+  parentView.root.slots[0].dataPath = '/parent/rows';
+  parent.render(parentWriter);
+  parent.render(parentView);
+  parent.syncData(parentView.surfaceId, vacancies.parentConfirmed);
+  assert.deepEqual(parent.render(parentView), []);
+
   const hiddenRuntime = new Reconciler([], '1.0');
   const mounted = { ...form, root: maps.readOnlyRoot, data: maps.hidden };
   hiddenRuntime.render(mounted);

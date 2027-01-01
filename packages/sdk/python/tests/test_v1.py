@@ -1038,6 +1038,78 @@ class WireTests(unittest.TestCase):
         for message in transition:
             snapshot.apply(message)
         self.assertEqual(reconciler.render(declaration), [])
+        declaration.root.slots[0].data_path = "/rows"
+        declaration.data = {"rows": ["tea"], "other": oversized}
+        reverse = reconciler.render(declaration)
+        self.assertEqual(reverse[0]["updateDataModel"]["path"], "/rows")
+        self.assertIn("updateComponents", reverse[1])
+        self.assertEqual(reverse[2]["updateDataModel"]["path"], "/other")
+        for message in reverse:
+            snapshot.apply(message)
+        self.assertEqual(reconciler.render(declaration), [])
+
+    def test_render_orders_component_prefixes_and_template_capacity(self) -> None:
+        case = fixture("snapshot")["templateTransition"]
+        leaf = Node("leaf", "Text", {"text": "row"})
+        inner = Node(
+            "inner", "List", {}, [Slot("/children", "template", [leaf], "/few")]
+        )
+        root = Node(
+            "root", "List", {}, [Slot("/children", "template", [inner], "/many")]
+        )
+        declaration = Declaration(
+            "main",
+            STANDARD_CATALOG,
+            root,
+            {
+                "many": [None] * case["outer"],
+                "few": [None] * case["inner"],
+            },
+        )
+        reconciler = Reconciler(version="1.0")
+        snapshot = A2uiSnapshot()
+        for message in reconciler.render(declaration):
+            snapshot.apply(message)
+        root.slots[0].data_path = "/few"
+        inner.slots[0].data_path = "/many"
+        (batch,) = reconciler.render(declaration)
+        updates = batch["updateComponents"]["components"]
+        self.assertEqual(updates[0]["id"], "root")
+        for node in updates:
+            snapshot.apply(
+                {
+                    "version": "1.0",
+                    "updateComponents": {"surfaceId": "main", "components": [node]},
+                }
+            )
+        declaration.root = Node(
+            "root",
+            "Column",
+            {"children": ["leaf"] * (case["maxChildren"] + 1)},
+            [Slot("/children/0", "single", [leaf])],
+        )
+        for candidate in (reconciler, Reconciler(version="1.0")):
+            with self.assertRaisesRegex(DeclarationError, "expansion limit"):
+                candidate.render(declaration)
+        declaration.root.props["children"].pop()
+        for message in reconciler.render(declaration):
+            snapshot.apply(message)
+
+        declaration.root = Node(
+            "root", "List", {}, [Slot("/children", "template", [leaf], "/rows")]
+        )
+        rows = {f"row{k}": 1 for k in range(case["maxChildren"] - 1)}
+        declaration.data = {"rows": {**rows, case["oldRow"]: 1}}
+        for message in reconciler.render(declaration):
+            snapshot.apply(message)
+        declaration.data = {"rows": {**rows, case["newRow"]: 1}}
+        changes = reconciler.render(declaration)
+        self.assertEqual(
+            [message["updateDataModel"]["path"] for message in changes],
+            [f"/rows/{case['oldRow']}", f"/rows/{case['newRow']}"],
+        )
+        for message in changes:
+            snapshot.apply(message)
 
     def test_replay(self) -> None:
         snapshot = A2uiSnapshot()
@@ -1339,6 +1411,63 @@ class WireTests(unittest.TestCase):
         safe = replace(redirect, data=cases["safeRedirect"])
         self.assertTrue(r.render(safe))
         self.assertEqual(r.render(safe), [])
+
+    def test_row_ownership_for_vacancies_and_prospective_rows(self) -> None:
+        delivery = fixture("draft-delivery")
+        cases, maps = delivery["rowVacancies"], delivery["mapIdChanges"]
+        root = node(delivery["views"]["absolute"]["root"])
+        for hidden in (False, True):
+            reconciler = Reconciler(version="1.0")
+            before = Declaration("main", STANDARD_CATALOG, root, cases["named"])
+            reconciler.render(before)
+            target = replace(before, root=node("loadingText")) if hidden else before
+            if hidden:
+                reconciler.render(target)
+            changes = reconciler.render(replace(target, data=cases["namedFilled"]))
+            self.assertEqual(
+                [m["updateDataModel"] for m in changes],
+                [{"surfaceId": "main", "path": "/rows/A/id", "value": "A"}],
+            )
+
+        for synchronized in (False, True):
+            reconciler = Reconciler(version="1.0")
+            before = Declaration("main", STANDARD_CATALOG, root, cases["array"])
+            reconciler.render(before)
+            hidden = replace(before, root=node("loadingText"))
+            reconciler.render(hidden)
+            filled = replace(hidden, data=cases["arrayFilled"])
+            if synchronized:
+                reconciler.sync_data("main", filled.data)
+            else:
+                reconciler.render(filled)
+            self.assertTrue(
+                reconciler.render(replace(filled, data=cases["arrayReplaced"]))
+            )
+
+        reconciler = Reconciler(version="1.0")
+        writer = Declaration(
+            "main",
+            STANDARD_CATALOG,
+            node(maps["prospectiveWriter"]),
+            maps["prospectiveBefore"],
+        )
+        reconciler.render(writer)
+        rejected = replace(
+            writer, root=node(maps["prospectiveRoot"]), data=cases["collectionChanged"]
+        )
+        with self.assertRaisesRegex(DeclarationError, "integer row ID"):
+            reconciler.render(rejected)
+        self.assertEqual(reconciler.render(writer), [])
+
+        writer = replace(writer, data=cases["parentBefore"])
+        writer.root.props["value"]["path"] = "/parent/rows/0/name"
+        view = replace(writer, root=node(maps["prospectiveRoot"]))
+        view.root.slots[0].data_path = "/parent/rows"
+        reconciler = Reconciler(version="1.0")
+        reconciler.render(writer)
+        reconciler.render(view)
+        reconciler.sync_data("main", cases["parentConfirmed"])
+        self.assertEqual(reconciler.render(view), [])
 
     def test_replays_python_tuple_rows_after_sync(self) -> None:
         root = node(fixture("draft-delivery")["views"]["nested"]["root"])

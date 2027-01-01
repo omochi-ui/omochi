@@ -3799,6 +3799,7 @@ void _ownershipTests() {
     _HideMap hide = _HideMap.never,
     _ParentUpdate? parent,
     Json? transition,
+    bool localFill = false,
     bool shared = false,
     String? rebind,
   }) {
@@ -3907,6 +3908,13 @@ void _ownershipTests() {
         component('save')['action']['event']['context'] = {
           'input': {'@path': orders},
         };
+        if (localFill) {
+          components.add({
+            ...component('field'),
+            'id': 'fill',
+            'value': {'@path': transition!['path']},
+          });
+        }
         if (reconnect) {
           data['memo'] = '';
           components.add({
@@ -3953,7 +3961,11 @@ void _ownershipTests() {
         if (rebind != null) await edit(tester, value: 'first');
         if (!hideFirst) await edit(tester, value: '名前');
         if (hideBoth) {
-          component('root')['children'] = [if (reconnect) 'memo', 'save'];
+          component('root')['children'] = [
+            if (reconnect) 'memo',
+            if (localFill) 'fill',
+            'save',
+          ];
           replace(component('root'));
           update('/progress', 1);
           await tester.pumpAndSettle();
@@ -3971,7 +3983,18 @@ void _ownershipTests() {
           expect(displayed(tester), 'memo');
           update('/memo', 'memo');
         } else if (transition != null) {
-          update(transition['path'] ?? '/groups', transition['after']);
+          if (localFill) {
+            await edit(tester, value: 'X');
+            expect(
+              hub
+                  .contextForSurface(counterId)
+                  .dataModel
+                  .get(transition['path']),
+              'X',
+            );
+          } else {
+            update(transition['path'] ?? '/groups', transition['after']);
+          }
           await tester.pumpAndSettle();
           if (selection) {
             expect(hub.contextForSurface(counterId).dataModel.get('/groups'), [
@@ -4065,16 +4088,19 @@ void _ownershipTests() {
       'expected': 'initial',
     },
   );
-  checkMapOwnership(
-    'child write fills a vacancy',
-    hide: _HideMap.withField,
-    transition: {
-      'before': [null],
-      'path': '/groups/0/n',
-      'after': 1,
-      'expected': 'initial',
-    },
-  );
+  for (final localFill in [false, true]) {
+    checkMapOwnership(
+      'child write fills a vacancy (local: $localFill)',
+      localFill: localFill,
+      hide: _HideMap.withField,
+      transition: {
+        'before': [null],
+        'path': '/groups/0/n',
+        'after': 1,
+        'expected': 'initial',
+      },
+    );
+  }
   checkMapOwnership(
     'ancestor array replacement',
     hide: _HideMap.withField,

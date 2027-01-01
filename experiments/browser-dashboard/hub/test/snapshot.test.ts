@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from '@omochi-ui/core/testing';
-import { jsonBytes, type A2uiMessage } from '@omochi-ui/core/browser';
+import {
+  jsonBytes,
+  parseSurfaceMessage,
+  SessionFault,
+  type A2uiMessage,
+  type ParsedSurfaceMessage,
+  type V1Message,
+} from '@omochi-ui/core/browser';
 import { A2uiSnapshot } from '../../../../packages/core/src/a2ui-snapshot.js';
 import { BoundedSnapshot } from '../src/snapshot.js';
 import { BytePool, RenderDeliveryPool, LIMITS } from '../src/budget.js';
@@ -18,6 +25,20 @@ const update = (path: string, value?: unknown): A2uiMessage => ({
     value: value ?? null,
   },
 });
+// Build test messages as if they came from the stream boundary. Some snapshot
+// parity cases use catalog IDs outside the browser transport allowlist.
+class TestSnapshot extends BoundedSnapshot {
+  override apply(message: A2uiMessage | V1Message): void {
+    let parsed: ParsedSurfaceMessage;
+    try {
+      parsed = parseSurfaceMessage(message);
+    } catch {
+      throw new SessionFault('ProtocolError');
+    }
+    super.apply(parsed);
+  }
+}
+
 function setup(
   capacity = LIMITS.snapshots,
   deliveryCapacity = LIMITS.delivery,
@@ -27,7 +48,7 @@ function setup(
   return {
     snapshots,
     delivery,
-    state: new BoundedSnapshot({ snapshots, delivery }),
+    state: new TestSnapshot({ snapshots, delivery }),
   };
 }
 
@@ -164,7 +185,7 @@ test('old+candidate reservation rejects before materialization and preserves old
       return backing.reserve(bytes);
     },
   };
-  const state = new BoundedSnapshot({
+  const state = new TestSnapshot({
     snapshots,
     delivery: new RenderDeliveryPool(),
   });

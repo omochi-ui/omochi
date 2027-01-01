@@ -60,17 +60,23 @@ ComponentProps guardFormBinding(
     owners: owners,
     collections: maps,
   );
-  final initial = capture();
+  var active = capture();
+  late void Function() stopWatching;
   // A replacement can reuse both the row ID and the displayed value.
   // Observe each accepted patch until this binding is rendered again.
   var stale = false;
   var writing = false;
   if (previous == null) node.addCleanup(() => _bindingWatches[node]?.call());
-  _bindingWatches[node] = watchDraftBinding(model, path, initial, owners, (
-    invalidated,
-  ) {
-    if (invalidated) stale = true;
-  }, isWriting: () => writing);
+  void observe() {
+    stopWatching = watchDraftBinding(model, path, active, owners, (
+      invalidated,
+    ) {
+      if (invalidated) stale = true;
+    }, isWriting: () => writing);
+    _bindingWatches[node] = stopWatching;
+  }
+
+  observe();
   var version = draftVersion(model);
   var expected = binding.value;
   final single =
@@ -83,7 +89,12 @@ ComponentProps guardFormBinding(
     ...props,
     'value': core.WritableBinding<Object?>(display, (value) {
       // A platform edit can arrive after a patch but before the next frame.
-      if (stale || node.disposed || context.surface.isDisposed) return;
+      if (stale ||
+          node.disposed ||
+          context.surface.isDisposed ||
+          _bindingWatches[node] != stopWatching) {
+        return;
+      }
       if (draftVersion(model) != version) {
         final target = context.surface.componentsModel
             .get(node.componentId)
@@ -91,7 +102,7 @@ ComponentProps guardFormBinding(
         if (target is! Map ||
             target['@path'] != binding.path ||
             !sameValue(model.get(path), expected) ||
-            !sameDraftRows(initial.rows, capture(initial.maps).rows)) {
+            !sameDraftRows(active.rows, capture(active.maps).rows)) {
           return;
         }
       }
@@ -102,12 +113,22 @@ ComponentProps guardFormBinding(
           final available = choiceValues(props.list('options'));
           value = value.where(available.contains).toList();
         }
-        // The writing binding can continue after populating its own slot.
+        final beforeWrite = draftVersion(model);
         writing = true;
         onEdit(node, path, value);
         // More than one keystroke can belong to the same frame.
         version = draftVersion(model);
-        expected = value;
+        if (version != beforeWrite &&
+            !stale &&
+            !node.disposed &&
+            _bindingWatches[node] == stopWatching) {
+          // The accepted value may have changed the writer's own row.
+          // Observe subsequent patches from that row's new identity.
+          expected = model.get(path);
+          active = capture(active.maps);
+          stopWatching();
+          observe();
+        }
       } on FormatException catch (error) {
         // Use the same error path as a rejected DataModel.set.
         throw core.A2uiDataError(error.message, path: path);

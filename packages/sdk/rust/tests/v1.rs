@@ -606,7 +606,7 @@ fn render_validates_template_update_order_before_advancing_baseline() {
         snapshot.apply(&message).unwrap();
     }
     declaration.root.slots[0].data_path = Some("/other".into());
-    declaration.data.insert("rows".into(), oversized);
+    declaration.data.insert("rows".into(), oversized.clone());
     declaration.data.insert("other".into(), json!(["coffee"]));
     let transition = reconciler.render(declaration.clone()).unwrap();
     assert_eq!(transition.len(), 3);
@@ -616,7 +616,110 @@ fn render_validates_template_update_order_before_advancing_baseline() {
     for message in transition {
         snapshot.apply(&message).unwrap();
     }
+    assert!(reconciler.render(declaration.clone()).unwrap().is_empty());
+    declaration.root.slots[0].data_path = Some("/rows".into());
+    declaration.data.insert("rows".into(), json!(["tea"]));
+    declaration.data.insert("other".into(), oversized);
+    let reverse = reconciler.render(declaration.clone()).unwrap();
+    assert_eq!(reverse[0]["updateDataModel"]["path"], "/rows");
+    assert!(reverse[1].get("updateComponents").is_some());
+    assert_eq!(reverse[2]["updateDataModel"]["path"], "/other");
+    for message in reverse {
+        snapshot.apply(&message).unwrap();
+    }
     assert!(reconciler.render(declaration).unwrap().is_empty());
+}
+
+#[test]
+fn render_orders_component_prefixes_and_template_capacity() {
+    let cases: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/snapshot.json"
+    ))
+    .unwrap();
+    let case = &cases["templateTransition"];
+    let rows = |key: &str| case[key].as_u64().unwrap() as usize;
+    let initial: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let mut declaration: Declaration =
+        serde_json::from_value(initial["declaration"].clone()).unwrap();
+    let leaf = json!({"key":"leaf", "component":"Text", "props":{"text":"row"}});
+    let list = |key: &str, node: Value, path: &str| {
+        json!({"key":key, "component":"List", "props":{}, "slots":[
+            {"path":"/children", "kind":"template", "dataPath":path, "nodes":[node]}
+        ]})
+    };
+    declaration.root =
+        serde_json::from_value(list("root", list("inner", leaf.clone(), "/few"), "/many")).unwrap();
+    let model = |value: Value| value.as_object().unwrap().clone();
+    declaration.data = model(json!({
+        "many": vec![Value::Null; rows("outer")], "few": vec![Value::Null; rows("inner")],
+    }));
+    let mut reconciler = Reconciler::with_version([], WireVersion::V1);
+    let mut snapshot = omochi_ui::A2uiSnapshot::new();
+    for message in reconciler.render(declaration.clone()).unwrap() {
+        snapshot.apply(&message).unwrap();
+    }
+    declaration.root =
+        serde_json::from_value(list("root", list("inner", leaf.clone(), "/many"), "/few")).unwrap();
+    let batch = reconciler.render(declaration.clone()).unwrap();
+    let updates = batch[0]["updateComponents"]["components"]
+        .as_array()
+        .unwrap();
+    assert_eq!(updates[0]["id"], "root");
+    for node in updates {
+        snapshot.apply(&json!({
+            "version":"1.0", "updateComponents":{"surfaceId":declaration.surface_id, "components":[node]},
+        })).unwrap();
+    }
+    let column = |count| {
+        json!({
+            "key":"root", "component":"Column", "props":{"children":vec!["leaf";count]},
+            "slots":[{"path":"/children/0", "kind":"single", "nodes":[leaf]}],
+        })
+    };
+    let max = rows("maxChildren");
+    declaration.root = serde_json::from_value(column(max + 1)).unwrap();
+    let mut fresh = Reconciler::with_version([], WireVersion::V1);
+    for candidate in [&mut reconciler, &mut fresh] {
+        assert!(
+            candidate
+                .render(declaration.clone())
+                .unwrap_err()
+                .to_string()
+                .contains("expansion limit")
+        );
+    }
+    declaration.root = serde_json::from_value(column(max)).unwrap();
+    for message in reconciler.render(declaration.clone()).unwrap() {
+        snapshot.apply(&message).unwrap();
+    }
+
+    declaration.root = serde_json::from_value(list("root", leaf, "/rows")).unwrap();
+    let mut map: serde_json::Map<_, _> = (0..max - 1)
+        .map(|i| (format!("row{i}"), json!(1)))
+        .collect();
+    let old = case["oldRow"].as_str().unwrap();
+    let new = case["newRow"].as_str().unwrap();
+    map.insert(old.to_string(), json!(1));
+    declaration.data = model(json!({"rows":map}));
+    for message in reconciler.render(declaration.clone()).unwrap() {
+        snapshot.apply(&message).unwrap();
+    }
+    map.remove(old);
+    map.insert(new.to_string(), json!(1));
+    declaration.data = model(json!({"rows":map}));
+    let changes = reconciler.render(declaration).unwrap();
+    assert_eq!(
+        changes[0]["updateDataModel"]["path"],
+        format!("/rows/{old}")
+    );
+    assert_eq!(
+        changes[1]["updateDataModel"]["path"],
+        format!("/rows/{new}")
+    );
+    for message in changes {
+        snapshot.apply(&message).unwrap();
+    }
 }
 
 #[test]
@@ -1013,6 +1116,80 @@ fn draft_delivery() {
         prospective.render(prospect).unwrap()[0]["updateDataModel"],
         json!({"surfaceId":"main", "path":"/n", "value":0})
     );
+    let vacancies = &cases["rowVacancies"];
+    let root = &cases["views"]["absolute"]["root"];
+    for hidden in [false, true] {
+        let mut reconciler = Reconciler::with_version([], WireVersion::V1);
+        reconciler
+            .render(declaration(root, &vacancies["named"]))
+            .unwrap();
+        let target = if hidden { &views["loadingText"] } else { root };
+        if hidden {
+            reconciler
+                .render(declaration(target, &vacancies["named"]))
+                .unwrap();
+        }
+        let messages = reconciler
+            .render(declaration(target, &vacancies["namedFilled"]))
+            .unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(
+            messages[0]["updateDataModel"],
+            json!({"surfaceId":"main", "path":"/rows/A/id", "value":"A"})
+        );
+    }
+    for synchronized in [false, true] {
+        let mut reconciler = Reconciler::with_version([], WireVersion::V1);
+        let hidden = &views["loadingText"];
+        reconciler
+            .render(declaration(root, &vacancies["array"]))
+            .unwrap();
+        reconciler
+            .render(declaration(hidden, &vacancies["array"]))
+            .unwrap();
+        if synchronized {
+            reconciler.sync_data(
+                "main",
+                vacancies["arrayFilled"].as_object().unwrap().clone(),
+            );
+        } else {
+            reconciler
+                .render(declaration(hidden, &vacancies["arrayFilled"]))
+                .unwrap();
+        }
+        assert!(
+            !reconciler
+                .render(declaration(hidden, &vacancies["arrayReplaced"]))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    let mut switched = Reconciler::with_version([], WireVersion::V1);
+    let writer = declaration(&maps["prospectiveWriter"], &maps["prospectiveBefore"]);
+    switched.render(writer.clone()).unwrap();
+    let error = switched
+        .render(declaration(
+            &maps["prospectiveRoot"],
+            &vacancies["collectionChanged"],
+        ))
+        .unwrap_err();
+    assert!(error.to_string().contains("integer row ID"));
+    assert!(switched.render(writer).unwrap().is_empty());
+
+    let mut parent = Reconciler::with_version([], WireVersion::V1);
+    let mut parent_writer = declaration(&maps["prospectiveWriter"], &vacancies["parentBefore"]);
+    parent_writer.root.props.get_mut("value").unwrap()["path"] = json!("/parent/rows/0/name");
+    let mut parent_view = declaration(&maps["prospectiveRoot"], &vacancies["parentBefore"]);
+    parent_view.root.slots[0].data_path = Some("/parent/rows".to_owned());
+    parent.render(parent_writer).unwrap();
+    parent.render(parent_view.clone()).unwrap();
+    parent.sync_data(
+        "main",
+        vacancies["parentConfirmed"].as_object().unwrap().clone(),
+    );
+    assert!(parent.render(parent_view).unwrap().is_empty());
+
     let mut reconciler = Reconciler::with_version([], WireVersion::V1);
     reconciler
         .render(declaration(&maps["readOnlyRoot"], &maps["hidden"]))

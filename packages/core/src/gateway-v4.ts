@@ -1,5 +1,8 @@
 import { SessionFault, type ClientMessage } from './browser-session.js';
-import { parseSurfaceMessage, type V1Message } from './a2ui-snapshot.js';
+import {
+  parseSurfaceMessage,
+  type ParsedSurfaceMessage,
+} from './a2ui-snapshot.js';
 import { isV1Client } from './client-frame.js';
 import { dataPath } from './data-path.js';
 import { jsonBytes, jsonEntries, measureJson } from './json-size.js';
@@ -25,7 +28,7 @@ export type ControlFrame =
   | { kind: 'bye'; reason: string };
 export type ServiceFrame =
   | { kind: 'snapshotStart' | 'snapshotEnd' }
-  | { kind: 'message'; message: V1Message };
+  | { kind: 'message'; message: ParsedSurfaceMessage };
 
 export function isU64Decimal(value: unknown, nonzero = true): value is string {
   return (
@@ -125,7 +128,7 @@ export function parseControlFrame(value: unknown): ControlFrame {
   return frame as unknown as ControlFrame;
 }
 
-export function validateServerMessage(value: unknown): V1Message {
+export function validateServerMessage(value: unknown): ParsedSurfaceMessage {
   wireJson(value);
   const frame = record(value);
   const operations = [

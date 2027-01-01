@@ -9,7 +9,8 @@ import {
   updateOwnedV1Model,
   validateReplayDepth,
   validateTemplateDataUpdates,
-  validateTemplatePaths,
+  orderTemplateComponents,
+  templateUpdatesCommute,
 } from '@omochi-ui/core/browser';
 import { MERGE_OBJECTS_CAPABILITY } from './expression.js';
 import {
@@ -112,6 +113,7 @@ interface SurfaceSnapshot {
   inputs: InputHistory;
   data: JsonObject;
   locals: Declaration['locals'];
+  deliveredComponents: Map<string, JsonObject>;
 }
 
 const clone = <T>(value: T): T => structuredClone(value);
@@ -177,6 +179,33 @@ function lookup(data: JsonValue, path: string): JsonValue | undefined {
     else return undefined;
   }
   return value;
+}
+
+function namedRowFill(
+  before: JsonObject,
+  after: JsonObject,
+  row: string,
+  named: boolean,
+) {
+  if (!named || !row || lookup(before, row) !== null) return false;
+  const parent = row.slice(0, row.lastIndexOf('/'));
+  return (
+    object(lookup(before, parent)) &&
+    object(lookup(after, parent)) &&
+    object(lookup(after, row))
+  );
+}
+
+function filledArrayRow(before: JsonObject, after: JsonObject, row: string) {
+  return (
+    lookup(before, row) === null &&
+    lookup(after, row) != null &&
+    Array.isArray(lookup(before, row.slice(0, row.lastIndexOf('/'))))
+  );
+}
+
+function insideRow(binding: string, row: string) {
+  return binding === row || binding.startsWith(row + '/');
 }
 
 function resolve(base: string, path: string): string {
@@ -256,7 +285,14 @@ function sameRecord(
   return prefixes(path).every(
     (key, depth) =>
       (mapDepths?.includes(depth) ?? inputs.collections.has(key)) ||
-      equal(rowId(lookup(before, key)), rowId(lookup(after, key))),
+      equal(rowId(lookup(before, key)), rowId(lookup(after, key))) ||
+      namedRowFill(
+        before,
+        after,
+        key,
+        mapDepths?.includes(depth - 1) ??
+          inputs.collections.has(key.slice(0, key.lastIndexOf('/'))),
+      ),
   );
 }
 
@@ -563,21 +599,22 @@ function ownerMatcher(
 
   // An owner identifies a row. A field value may change within that row,
   // and a pre-existing gap can still contain a local edit.
-  function sameOwner(row: string, maps: number[]) {
+  function sameOwner(row: string, maps: number[], inside: boolean) {
     const prior = lookup(before, row);
     return (
       (prior == null || !replacedRowValue(prior, lookup(after, row))) &&
       sameRecord(inputs, row, before, after, maps) &&
+      (inside || !filledArrayRow(before, after, row)) &&
       (!synchronized || unambiguous(row))
     );
   }
 
-  function* surviving(row: string, maps: number[]) {
+  function* surviving(row: string, maps: number[], inside: boolean) {
     const positions = sparsePositions(row);
     if (positions) {
       const { collection, end, start, length } = positions;
       const stop = Math.max(start, Math.min(end, length));
-      const key = JSON.stringify([collection, maps]);
+      const key = JSON.stringify([collection, maps, inside]);
       const prefix = cache.get(key) ?? {
         cursor: start,
         rows: [] as number[],
@@ -585,7 +622,7 @@ function ownerMatcher(
       cache.set(key, prefix);
       // One missing row represents the unobserved remainder.
       for (; prefix.cursor <= stop; prefix.cursor++) {
-        if (sameOwner(collection + '/' + prefix.cursor, maps))
+        if (sameOwner(collection + '/' + prefix.cursor, maps, inside))
           prefix.rows.push(prefix.cursor);
       }
       for (const i of prefix.rows) {
@@ -594,18 +631,21 @@ function ownerMatcher(
       }
       return;
     }
-    if (sameOwner(row, maps)) yield row;
+    if (sameOwner(row, maps, inside)) yield row;
   }
 
   let projected = 0;
   function sameOwners(
     chain: Owner[],
     depths: MapDepths,
+    binding: string,
     confirmed?: Map<string, Owner[]>,
   ) {
     if (
       !confirmed &&
-      chain.every(({ row }, i) => sameOwner(row, depths.owners[i]!))
+      chain.every(({ row }, i) =>
+        sameOwner(row, depths.owners[i]!, insideRow(binding, row)),
+      )
     )
       return true;
     let prefixes: Owner[][] = [[]];
@@ -620,6 +660,7 @@ function ownerMatcher(
         for (const row of surviving(
           owner.relative ? base + suffix : suffix,
           maps,
+          insideRow(binding, owner.row),
         )) {
           if (!confirmed && i + 1 === chain.length) return true;
           if (confirmed && ++projected > HISTORY_LIMIT) {
@@ -640,6 +681,22 @@ function ownerMatcher(
   }
 
   return { sameOwners, sparsePositions, unambiguous };
+}
+
+function retainedRows(
+  inputs: InputHistory,
+  before: JsonObject,
+  after: JsonObject,
+) {
+  const { unambiguous } = ownerMatcher(inputs, before, after, true);
+  return new Set(
+    [...inputs.rows].filter(
+      (path) =>
+        equal(lookup(before, path), lookup(after, path)) &&
+        sameRecord(inputs, path, before, after) &&
+        unambiguous(path),
+    ),
+  );
 }
 
 function indexMaps(inputs: InputHistory) {
@@ -746,10 +803,8 @@ function protectInputs(
   inputs.paths = new Set([...previous.inputs.paths, ...old.paths]);
   inputs.rows = new Set([...previous.inputs.rows, ...old.created]);
   if (resets.size) retireWrites(inputs, resets);
-  const inherited = new Set<string>();
-  for (const path of inputs.rows)
-    if (equal(lookup(previous.data, path), lookup(data, path)))
-      inherited.add(path);
+  indexMaps(inputs);
+  const inherited = retainedRows(inputs, previous.data, data);
   // Only edit-time maps belong in the history. The row scheduler also
   // needs live templates, including siblings that have never been edited.
   const liveMaps = new Set<string>();
@@ -784,7 +839,6 @@ function protectInputs(
     );
     retainTemplates(inputs, initialData(previous.locals), initialData(locals));
   }
-  indexMaps(inputs);
   for (const key of inputs.collections) collections.add(key);
   for (const key of collections) retiring.delete(key);
   const reads = new Set([...current.paths, ...current.submitted]);
@@ -807,6 +861,12 @@ function protectInputs(
   const rebound = (owner: Owner) => rebinds(source(owner));
   const parents = new Set<string>();
   const { sameOwners } = ownerMatcher(inputs, previous.data, data);
+  pruneOwners(inputs, ({ chain }, path) =>
+    chain.some(
+      ({ row }) =>
+        !insideRow(path, row) && filledArrayRow(previous.data, data, row),
+    ),
+  );
 
   function protectOwners(
     path: string,
@@ -834,7 +894,7 @@ function protectInputs(
       }
       // The addressed gap replaces the endpoint row. Keep outer owners.
       const outer = chain.slice(0, endpoint);
-      if (hidden && !sameOwners(outer, occurrence.maps)) continue;
+      if (hidden && !sameOwners(outer, occurrence.maps, path)) continue;
       retained = true;
       for (const { row } of outer) {
         parents.add(row);
@@ -1020,7 +1080,7 @@ function protectInputs(
     (site, path) =>
       !sameRecord(inputs, path, previous.data, data, site.maps.target) ||
       site.chain.some(rebound) ||
-      !sameOwners(site.chain, site.maps),
+      !sameOwners(site.chain, site.maps, path),
   );
   // The range calculation covers provisional sparse positions. Reuse the
   // visible field's owner and ancestor checks for every other live input.
@@ -1096,7 +1156,16 @@ function retainTemplates(
       if (!base) return true;
       const next = lookup(after, base);
       const prior = lookup(before, base);
-      if (prior !== undefined && replacedRowValue(prior, next)) {
+      if (
+        prior !== undefined &&
+        replacedRowValue(prior, next) &&
+        !namedRowFill(
+          before,
+          after,
+          base,
+          beforeMaps.has(base.slice(0, base.lastIndexOf('/'))),
+        )
+      ) {
         for (const key of prefixes(base)) removed.add(key);
         return false;
       }
@@ -1110,7 +1179,16 @@ function retainTemplates(
           for (const path of prefixes(key)) removed.add(path);
           return false;
         }
-        if (!beforeMaps.has(key) && !equal(rowId(old), rowId(current))) {
+        if (
+          !beforeMaps.has(key) &&
+          !equal(rowId(old), rowId(current)) &&
+          !namedRowFill(
+            before,
+            after,
+            key,
+            beforeMaps.has(key.slice(0, key.lastIndexOf('/'))),
+          )
+        ) {
           for (const path of prefixes(key + '/id')) removed.add(path);
           return false;
         }
@@ -1375,6 +1453,7 @@ function finishInputs(
   inputs: InputHistory,
   changes: DataChange[],
   before: JsonObject,
+  after: JsonObject,
 ) {
   const writes = new Set(changes.map((change) => change.path));
   // A changed record ID retires hidden inputs on the whole record.
@@ -1384,7 +1463,13 @@ function finishInputs(
     if (
       !sameIdentity(inputs, parent, lookup(before, parent), {
         id: value ?? null,
-      })
+      }) &&
+      !namedRowFill(
+        before,
+        after,
+        parent,
+        inputs.collections.has(parent.slice(0, parent.lastIndexOf('/'))),
+      )
     )
       writes.add(parent);
   }
@@ -1513,11 +1598,16 @@ function dataDiff(
     prerequisites?: Set<string>;
   },
   path = '',
+  namedRow = false,
 ): DataChange[] {
   if (equal(before, after)) return [];
   // A record ID change invalidates all its drafts, including map rows.
   const { parents: protectedParents, inputs } = protection;
-  if (protectedParents.has(path) && !sameIdentity(inputs, path, before, after))
+  if (
+    protectedParents.has(path) &&
+    !sameIdentity(inputs, path, before, after) &&
+    !(namedRow && before === null && object(after))
+  )
     throw new DeclarationError('edited row identity changed');
   // Keep array positions stable when patching siblings of a live input.
   if (
@@ -1546,7 +1636,13 @@ function dataDiff(
       }),
     );
   }
-  const creating = before == null && protectedParents.has(path);
+  const creating =
+    before == null &&
+    (protectedParents.has(path) ||
+      (namedRow &&
+        before === null &&
+        object(after) &&
+        rowId(after) !== undefined));
   if (object(after) && (creating || object(before))) {
     const left = before ?? {};
     const right = after;
@@ -1571,6 +1667,7 @@ function dataDiff(
         right[key]!,
         protection,
         childPath,
+        protection.collections.has(path),
       );
     });
   }
@@ -1621,30 +1718,12 @@ function hasUnsafeRowId(
 
 function orderTemplateUpdates(
   messages: A2UIMessage[],
-  components: Map<string, JsonObject>,
+  delivered: Map<string, JsonObject>,
   previous: SurfaceSnapshot | undefined,
+  reorderData = true,
 ) {
-  const updates = messages
-    .filter((message) => 'updateDataModel' in message)
-    .map(
-      (message) => message.updateDataModel as { path: string; value: unknown },
-    );
-  const hasTemplate = (nodes: Map<string, JsonObject>) =>
-    [...nodes.values()].some(
-      (node) =>
-        node.children !== null &&
-        typeof node.children === 'object' &&
-        !Array.isArray(node.children),
-    );
-  if (
-    !hasTemplate(components) &&
-    (!previous || !hasTemplate(previous.components))
-  )
-    return;
-  const componentIndex = messages.findIndex(
-    (message) => 'updateComponents' in message,
-  );
-  const data = previous && {
+  const previousNodes = previous?.deliveredComponents ?? new Map();
+  let data: unknown = previous && {
     ...previous.data,
     $local: Object.fromEntries(
       Object.entries(previous.locals).map(([key, local]) => [
@@ -1653,40 +1732,89 @@ function orderTemplateUpdates(
       ]),
     ),
   };
-  try {
-    validateTemplatePaths(components, data);
-    validateTemplateDataUpdates(components, data, updates);
-  } catch (cause) {
-    if (!previous || componentIndex < 0 || updates.length === 0)
-      throw new DeclarationError(String(cause));
-    // Try the latest point where all preceding patches still work with the
-    // old graph. Any earlier switch must also work with the new graph here.
-    let boundary = 0;
-    let candidate: unknown = data;
-    for (const update of updates) {
-      try {
-        candidate = validateTemplateDataUpdates(
-          previous.components,
+  const componentIndex = messages.findIndex(
+    (message) => 'updateComponents' in message,
+  );
+  const component = messages[componentIndex];
+  let update =
+    component && 'updateComponents' in component ? component : undefined;
+  const start = messages.findIndex((message) => 'updateDataModel' in message);
+  const updates = start < 0 ? [] : messages.slice(start);
+  function patch(message: A2UIMessage) {
+    return message.updateDataModel as { path: string; value: unknown };
+  }
+  const hasTemplates = [delivered, previousNodes].some((nodes) =>
+    [...nodes.values()].some(
+      (node) =>
+        node.children !== null &&
+        typeof node.children === 'object' &&
+        !Array.isArray(node.children),
+    ),
+  );
+  function componentMessage(
+    message: NonNullable<typeof update>,
+    candidate: unknown,
+  ) {
+    const body = message.updateComponents as JsonObject;
+    const definitions = body.components as JsonObject[];
+    return {
+      ...message,
+      updateComponents: {
+        ...body,
+        components: orderTemplateComponents(
+          previousNodes,
           candidate,
-          [update],
-        );
-      } catch {
-        break;
+          definitions,
+        ),
+      },
+    } as A2UIMessage;
+  }
+  try {
+    const ordered = update && componentMessage(update, data);
+    if (hasTemplates)
+      validateTemplateDataUpdates(delivered, data, updates.map(patch));
+    if (ordered) messages[componentIndex] = ordered;
+  } catch (cause) {
+    // An invalid write waits for a commuting data patch or a graph change.
+    const pending = [...updates];
+    const ordered: A2UIMessage[] = [];
+    let nodes = previousNodes;
+    while (pending.length || update) {
+      const index = pending.findIndex((message, i) => {
+        const next = patch(message);
+        if (
+          i &&
+          (!reorderData ||
+            !pending
+              .slice(0, i)
+              .every((earlier) =>
+                templateUpdatesCommute(data, patch(earlier).path, next.path),
+              ))
+        )
+          return false;
+        try {
+          data = validateTemplateDataUpdates(nodes, data, [next]);
+          return true;
+        } catch {
+          return false;
+        }
+      });
+      if (index >= 0) {
+        ordered.push(pending.splice(index, 1)[0]!);
+      } else if (update) {
+        try {
+          ordered.push(componentMessage(update, data));
+        } catch {
+          throw new DeclarationError(String(cause));
+        }
+        update = undefined;
+        nodes = delivered;
+      } else {
+        throw new DeclarationError(String(cause));
       }
-      boundary++;
     }
-    try {
-      validateTemplatePaths(components, candidate);
-      validateTemplateDataUpdates(
-        components,
-        candidate,
-        updates.slice(boundary),
-      );
-    } catch {
-      throw new DeclarationError(String(cause));
-    }
-    const [componentUpdate] = messages.splice(componentIndex, 1);
-    messages.splice(componentIndex + boundary, 0, componentUpdate!);
+    const begin = componentIndex < 0 ? start : componentIndex;
+    messages.splice(begin, messages.length - begin, ...ordered);
   }
 }
 
@@ -1834,10 +1962,12 @@ export class Reconciler {
           retained.has(JSON.stringify(chain)),
         );
       }
-      finishInputs(inputs, changes, previous.data);
+      finishInputs(inputs, changes, previous.data, declaration.data);
       messages.push(...localUpdates);
     }
 
+    const delivered = new Map(previous?.deliveredComponents);
+    for (const [id, component] of components) delivered.set(id, component);
     if (
       hasUnsafeRowId(
         declaration.data,
@@ -1855,8 +1985,15 @@ export class Reconciler {
         'use a string for an integer row ID outside the safe range',
       );
 
-    if (declaration.catalogId === BASIC_V1)
-      orderTemplateUpdates(messages, components, previous);
+    if (declaration.catalogId === BASIC_V1) {
+      // Input ownership was replayed in the planned data order.
+      const canReorder =
+        !previous?.inputs.owners.size &&
+        !previous?.inputs.overflow &&
+        !inputs.owners.size &&
+        !inputs.overflow;
+      orderTemplateUpdates(messages, delivered, previous, canReorder);
+    }
     this.surfaces.set(surfaceId, {
       catalogId: declaration.catalogId,
       components,
@@ -1864,6 +2001,7 @@ export class Reconciler {
       inputs,
       data: clone(declaration.data),
       locals,
+      deliveredComponents: delivered,
     });
     return messages;
   }
@@ -1891,27 +2029,22 @@ export class Reconciler {
     const surface = this.surfaces.get(surfaceId);
     if (surface) {
       try {
+        const retained = {
+          ...emptyInputs(),
+          rows: surface.inputs.rows,
+          collections: surface.inputs.collections,
+          mapBindings: surface.inputs.mapBindings,
+        };
+        retainTemplates(retained, surface.data, data);
         if (
           hasUnsafeRowId(
             data,
             surface.locals,
             surface.components,
             surface.scopes,
-            () => {
-              const retained = {
-                ...emptyInputs(),
-                mapBindings: surface.inputs.mapBindings,
-              };
-              retainTemplates(retained, surface.data, data);
-              return new Set(
-                retained.mapBindings.map((chain) => chain.at(-1)![2]),
-              );
-            },
-            new Set(
-              [...surface.inputs.rows].filter((path) =>
-                equal(lookup(surface.data, path), lookup(data, path)),
-              ),
-            ),
+            () =>
+              new Set(retained.mapBindings.map((chain) => chain.at(-1)![2])),
+            retainedRows(retained, surface.data, data),
           )
         )
           return;
@@ -1934,8 +2067,7 @@ export class Reconciler {
           unambiguous(path) &&
           sameRecord(inputs, path, surface.data, data, maps) &&
           equal(lookup(surface.data, path), lookup(data, path));
-        for (const row of inputs.rows)
-          if (!unchanged(row)) inputs.rows.delete(row);
+        inputs.rows = retainedRows(inputs, surface.data, data);
         for (const path of inputs.paths)
           if (inputs.owners.has(path) || !unchanged(path))
             inputs.paths.delete(path);
@@ -1973,7 +2105,13 @@ export class Reconciler {
         for (const { binding, chain, maps } of selected.values()) {
           if (inputs.overflow) break;
           const projected = new Map<string, Owner[]>();
-          sameOwners(chain, maps, projected);
+          const last = chain.at(-1);
+          sameOwners(
+            chain,
+            maps,
+            last?.relativeField ? last.row + binding : binding,
+            projected,
+          );
           for (const current of projected.values()) {
             const owner = current.at(-1);
             const target = owner?.relativeField ? owner.row + binding : binding;

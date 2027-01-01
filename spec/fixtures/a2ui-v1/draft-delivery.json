@@ -39,6 +39,16 @@
     "unsafeRedirect": {"profile":{"rows":[{"id":9007199254740993,"name":"New"}]}},
     "safeRedirect": {"profile":{"rows":[{"id":124,"name":"New"}]}}
   },
+  "rowVacancies": {
+    "named": {"rows":{"A":null},"selection":"initial"},
+    "namedFilled": {"rows":{"A":{"id":"A"}},"selection":"initial"},
+    "array": {"rows":[null],"selection":"initial"},
+    "arrayFilled": {"rows":[{"label":"A"}],"selection":"initial"},
+    "arrayReplaced": {"rows":[{"label":"A","extra":null}],"selection":"initial"},
+    "parentBefore": {"parent":{"id":1,"rows":[]},"labels":{"id":1}},
+    "parentConfirmed": {"parent":{"id":2,"rows":[]},"labels":{"id":9007199254740992}},
+    "collectionChanged": {"rows":{},"labels":{"id":9007199254740992},"n":0}
+  },
   "transitions": [
     {
       "source":"siblingMap", "loading":1,
