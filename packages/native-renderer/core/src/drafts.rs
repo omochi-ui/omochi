@@ -25,7 +25,7 @@ pub(super) struct Drafts {
 
 #[derive(Clone, Default)]
 struct RetiredMapRows {
-    paths: BTreeSet<String>,
+    revisions: BTreeMap<String, usize>,
     bytes: usize,
 }
 
@@ -585,7 +585,7 @@ impl Drafts {
 
     fn remember_retired_map_row(&mut self, path: &str) -> bool {
         let retired = Arc::make_mut(&mut self.retired_map_rows);
-        if retired.paths.contains(path) {
+        if retired.revisions.contains_key(path) {
             return true;
         }
         let bytes = path.len() + 64;
@@ -594,8 +594,18 @@ impl Drafts {
             return false;
         }
         retired.bytes += bytes;
-        retired.paths.insert(path.to_owned());
+        retired
+            .revisions
+            .insert(path.to_owned(), retired.revisions.len() + 1);
         true
+    }
+
+    pub fn callback_revision<'a>(&self, dependencies: impl Iterator<Item = &'a str>) -> usize {
+        dependencies
+            .flat_map(prefixes)
+            .filter_map(|path| self.retired_map_rows.revisions.get(path).copied())
+            .max()
+            .unwrap_or(0)
     }
 
     pub fn forget_retired_map_rows(&mut self) {
@@ -608,7 +618,7 @@ impl Drafts {
 
     // A removed member can reuse its old structural key when recreated.
     pub fn recreates_named_row(&self, path: &str, present: impl Fn(&str) -> bool) -> bool {
-        prefixes(path).any(|row| self.retired_map_rows.paths.contains(row) && present(row))
+        prefixes(path).any(|row| self.retired_map_rows.revisions.contains_key(row) && present(row))
     }
 
     fn field_ownership(

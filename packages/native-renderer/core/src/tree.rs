@@ -585,6 +585,18 @@ fn enclosing_templates<'a>(
 }
 
 impl Builder<'_> {
+    fn callback_key(&self, key: &str, revision: usize) -> String {
+        let mut public_key = if revision == 0 {
+            format!("@{}{key}", self.generation)
+        } else {
+            format!("@{}.{revision}{key}", self.generation)
+        };
+        while self.defs.contains_key(&public_key) {
+            public_key.push('#');
+        }
+        public_key
+    }
+
     fn visit(
         &mut self,
         id: &str,
@@ -604,13 +616,9 @@ impl Builder<'_> {
         // a producer ID without colliding with another generated sibling key.
         // Only host callbacks carry the generation. Local widget state keeps
         // its structural key until the owning component is replaced.
-        let mut public_key = format!("@{}{key}", self.generation);
-        while self.defs.contains_key(&public_key) {
-            public_key.push('#');
-        }
         let mut node = Node {
             id: id.into(),
-            key: public_key,
+            key: self.callback_key(&key, 0),
             view_generation: self.generation,
             kind: "Missing".into(),
             props: json!({}),
@@ -911,6 +919,28 @@ impl Builder<'_> {
             .and_modify(|alias| *alias = Alias::Ambiguous)
             .or_insert_with(|| Alias::Component(key.clone()));
         if let Some(interaction) = interaction {
+            // Named rows can disappear without moving any sibling callback.
+            // A control can still depend on one through an absolute binding.
+            let revision = self.drafts.callback_revision(
+                std::iter::once(scope)
+                    .chain(enclosing_templates(&self.templates, &key).map(|t| t.scope.as_str()))
+                    .chain(
+                        self.mounts
+                            .targets
+                            .get(&key)
+                            .and_then(|t| t.path.as_deref()),
+                    )
+                    .chain(
+                        self.reads
+                            .get(&key)
+                            .into_iter()
+                            .flatten()
+                            .map(String::as_str),
+                    ),
+            );
+            if revision != 0 {
+                node.key = self.callback_key(&key, revision);
+            }
             self.aliases
                 .insert(node.key.clone(), Alias::Instance(key.clone()));
             self.interactions.insert(key, interaction);

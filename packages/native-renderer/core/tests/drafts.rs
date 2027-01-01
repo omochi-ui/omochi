@@ -1215,32 +1215,47 @@ fn map_first_id_and_temporary_array_id_rollback_have_distinct_callbacks() {
 
 #[test]
 fn deleting_a_map_key_does_not_retarget_a_sibling_callback() {
-    let mut panel = Panel::default();
-    panel
-        .apply(&json!({"version":"1.0","createSurface":{
-            "surfaceId":"main","catalogId":BASIC_CATALOG,
-            "dataModel":{"groups":{"A":{"name":"A"},"B":{"name":"B"}}},
-            "components":[
-                {"id":"root","component":"List","children":{"componentId":"save","path":"/groups"}},
-                {"id":"save","component":"Button","child":"label","action":{"event":{
-                    "name":"save","context":{"name":{"@path":"name"}}}}},
-                {"id":"label","component":"Text","text":"Save"}
-            ]
-        }}))
-        .unwrap();
-    let tree = panel.tree("main").unwrap();
-    let removed = &tree.children[0].key;
-    let survivor = &tree.children[1].key;
-    panel.apply(&patch("/groups/A", Value::Null)).unwrap();
-    assert!(panel.activate_instance("main", removed).is_err());
-    assert_eq!(
-        panel.activate_instance("main", survivor).unwrap().unwrap()["action"]["context"]["name"],
-        "B"
-    );
-    panel
-        .apply(&patch("/groups/A/name", json!("another")))
-        .unwrap();
-    assert!(panel.activate_instance("main", removed).is_err());
+    for removed_value in [json!({"name":"A"}), json!("other"), Value::Null] {
+        let mut panel = Panel::default();
+        panel
+            .apply(&json!({"version":"1.0","createSurface":{
+                "surfaceId":"main","catalogId":BASIC_CATALOG,
+                "dataModel":{"groups":{"A":removed_value,"B":{"name":"B"}}},
+                "components":[
+                    {"id":"root","component":"Column","children":["list","outside","independent"]},
+                    {"id":"list","component":"List","children":{"componentId":"save","path":"/groups"}},
+                    {"id":"outside","component":"TextField","label":"A","value":{"@path":"/groups/A/name"}},
+                    {"id":"independent","component":"TextField","label":"B","value":{"@path":"/groups/B/name"}},
+                    {"id":"save","component":"Button","child":"label","action":{"event":{
+                        "name":"save","context":{"name":{"@path":"name"}}}}},
+                    {"id":"label","component":"Text","text":"Save"}
+                ]
+            }}))
+            .unwrap();
+        let tree = panel.tree("main").unwrap();
+        let removed = &tree.children[0].children[0].key;
+        let survivor = &tree.children[0].children[1].key;
+        let outside = &tree.children[1].key;
+        let independent = &tree.children[2].key;
+        panel.apply(&patch("/groups/A", Value::Null)).unwrap();
+        assert!(panel.activate_instance("main", removed).is_err());
+        assert!(panel.edit_instance("main", outside, json!("late")).is_err());
+        assert_eq!(
+            panel.activate_instance("main", survivor).unwrap().unwrap()["action"]["context"]["name"],
+            "B"
+        );
+        panel
+            .edit_instance("main", independent, json!("updated"))
+            .unwrap();
+        let tree = panel.tree("main").unwrap();
+        assert_ne!(&tree.children[1].key, outside);
+        assert_eq!(&tree.children[2].key, independent);
+        panel
+            .apply(&patch("/groups/A/name", json!("another")))
+            .unwrap();
+        assert!(panel.activate_instance("main", removed).is_err());
+        assert!(panel.edit_instance("main", outside, json!("late")).is_err());
+    }
 }
 
 #[test]

@@ -253,9 +253,17 @@ impl Panel {
                 old.mounted_rows(),
             )?;
         }
+        let removed = invalidation.removed_map_key.as_deref();
+        let is_removed = |path: &str| removed.is_some_and(|row| drafts::covers(row, path));
+        let mut callback_reset: BTreeSet<_> = reset
+            .iter()
+            .chain(&invalidation.local_rows)
+            .filter(|path| !is_removed(path))
+            .cloned()
+            .collect();
         if let Some(old) = existing {
-            let previous = local.len();
-            changed_identity |= old.revokes_callbacks(&invalidation.local_rows);
+            let unrelated = |key: &String| !old.input_scopes(key).any(is_removed);
+            let previous = local.keys().filter(|key| unrelated(key)).count();
             let mut local_reset = invalidation.local_rows;
             local_reset.extend(reset.iter().cloned());
             old.retain_local(
@@ -265,28 +273,19 @@ impl Panel {
                 &local_reset,
                 invalidation.record.as_ref(),
             );
-            changed_identity |= previous != local.len();
+            changed_identity |= previous != local.keys().filter(|key| unrelated(key)).count();
             if invalidation.revokes_identity
                 && let Some(record) = invalidation.record
                 && old.drafts.replaces_record(&record)
             {
+                callback_reset.insert(record.path.clone());
                 reset.insert(record.path);
             }
         }
-        // A callback is bound to the displayed owner. Rolling back a
-        // temporary ID can change it without changing the confirmed row.
-        // The removed map key is absent from the new callback table. Other
-        // keys still address the same rows, even when their indices shift.
-        let only_removed_map_key = invalidation
-            .removed_map_key
-            .as_ref()
-            .is_some_and(|key| reset.len() == 1 && reset.contains(key));
+        // The callback table gives deleted map owners their own revision.
+        // Other ownership changes still invalidate the surface generation.
         let generation = existing
-            .filter(|s| {
-                !rebound
-                    && !changed_identity
-                    && (only_removed_map_key || !s.revokes_callbacks(&reset))
-            })
+            .filter(|s| !rebound && !changed_identity && !s.revokes_callbacks(&callback_reset))
             .map_or(state.next_generation, |s| s.generation);
         if existing.is_none_or(|before| before.generation != generation) {
             drafts.forget_retired_map_rows();
