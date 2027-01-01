@@ -524,8 +524,8 @@ impl PanelHandle {
                 drafts.prune_scopes(confirmed, &s.drafts, &mut reset, s.mounted_rows())?;
                 s.retain_local(&mut local, &drafts, confirmed, &reset, record);
             }
-            if let Some(record) = record.filter(|record| s.drafts.replaces_record(record)) {
-                reset.insert(record.path.clone());
+            if let Some(record) = invalidation.view_record {
+                reset.insert(record);
             }
         } else {
             local.insert(

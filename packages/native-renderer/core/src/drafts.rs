@@ -263,17 +263,14 @@ fn id(value: Option<&Value>) -> Option<&Value> {
     value.filter(|v| v.is_number() || v.is_string())
 }
 
-// A leaf patch or a whole replacement can make anonymous rows identical.
-// Do not keep either one's edits when their identities become ambiguous.
-fn ambiguous_rows(
-    drafts: &Drafts,
+// Include arrays along a leaf path and below a replaced subtree.
+fn affected_arrays<'a>(
+    drafts: &'a Drafts,
     before: &Value,
-    after: &Value,
-    path: &str,
-    edited_maps: &BTreeSet<&str>,
-) -> BTreeSet<String> {
-    let mut ambiguous = BTreeSet::new();
-    let parents: BTreeSet<_> = prefixes(path)
+    path: &'a str,
+    edited_maps: &BTreeSet<&'a str>,
+) -> BTreeSet<&'a str> {
+    prefixes(path)
         .chain(
             drafts
                 .collections
@@ -284,16 +281,29 @@ fn ambiguous_rows(
                 .flat_map(prefixes)
                 .filter(|parent| covers(path, parent)),
         )
-        .collect();
-    for parent in parents {
-        ambiguous.extend(omochi_ui::data_path::ambiguous_rows(
-            parent,
-            before.pointer(parent),
-            after.pointer(parent),
-            |row| !drafts.record_id(row) || edited_maps.contains(row),
-        ));
-    }
-    ambiguous
+        .filter(|parent| before.pointer(parent).is_some_and(Value::is_array))
+        .collect()
+}
+
+// A leaf patch or a whole replacement can make anonymous rows identical.
+fn ambiguous_rows<'a>(
+    drafts: &Drafts,
+    before: &Value,
+    after: &Value,
+    parents: impl IntoIterator<Item = &'a str>,
+    edited_maps: &BTreeSet<&str>,
+) -> BTreeSet<String> {
+    parents
+        .into_iter()
+        .flat_map(|parent| {
+            omochi_ui::data_path::ambiguous_rows(
+                parent,
+                before.pointer(parent),
+                after.pointer(parent),
+                |row| !drafts.record_id(row) || edited_maps.contains(row),
+            )
+        })
+        .collect()
 }
 
 // Keep unrelated members of an edited parent when the server removes
@@ -613,49 +623,94 @@ impl Drafts {
         self.check_size()
     }
 
-    fn inactive(&self, key: &str, edit: &Edit, confirmed: &Value, projected: &Value) -> bool {
-        edit.scopes().flat_map(prefixes).any(|record| {
+    fn inactive<'a>(
+        &self,
+        key: &str,
+        edit: &Edit,
+        confirmed: &Value,
+        displayed: impl Fn(&str) -> Option<&'a Value>,
+    ) -> bool {
+        let loses_record = |record: &str, owns_row: bool| {
             let identity = format!("{record}/id");
-            let change = RecordChange::at(
-                confirmed,
-                &identity,
-                id(projected.pointer(&identity)).is_some(),
-            );
-            change.is_some_and(|change| {
-                !change.keeps_map(|path| edit.ownership.maps.contains(path))
-                    && !covers(key, &identity)
-                    && !edit.ownership.local_ids.contains(&identity)
-                    && !optional_equal(
-                        id(confirmed.pointer(&identity)),
-                        id(projected.pointer(&identity)),
-                    )
-            })
-        })
+            let latest = id(displayed(&identity));
+            if covers(key, &identity) {
+                return false;
+            }
+            if edit.ownership.local_ids.contains(&identity) {
+                return !optional_equal(id(self.current(confirmed, &identity)), latest);
+            }
+            if optional_equal(id(confirmed.pointer(&identity)), latest) {
+                return false;
+            }
+            if !owns_row
+                && !self.provider(&identity).is_some_and(|provider| {
+                    let mut scopes = provider.scopes().peekable();
+                    scopes.peek().is_some()
+                        && !scopes.any(|row| covers(record, row) || covers(row, record))
+                })
+            {
+                return false;
+            }
+            RecordChange::at(confirmed, &identity, latest.is_some())
+                .is_some_and(|change| !change.keeps_map(|path| edit.ownership.maps.contains(path)))
+        };
+        edit.scopes()
+            .flat_map(prefixes)
+            .any(|record| loses_record(record, true))
+            || prefixes(key).any(|record| loses_record(record, false))
     }
 
     pub fn compose(&self, confirmed: Value) -> Result<Value, String> {
         if self.edits.is_empty() {
             return Ok(confirmed);
         }
-        let mut inactive = BTreeSet::new();
-        loop {
-            let projected = overlay_model(
-                confirmed.clone(),
-                self.edits
-                    .iter()
-                    .filter(|(key, _)| !inactive.contains(key.as_str()))
-                    .map(|(p, e)| (p.as_str(), &e.value)),
-            )
-            .map_err(|e| e.to_string())?;
-            let before = inactive.len();
-            inactive.extend(self.edits.iter().filter_map(|(key, edit)| {
-                self.inactive(key, edit, &confirmed, &projected)
+        let mut inactive: BTreeSet<_> = self
+            .edits
+            .iter()
+            .filter_map(|(key, edit)| {
+                self.inactive(key, edit, &confirmed, |path| self.current(&confirmed, path))
                     .then_some(key.as_str())
-            }));
-            if inactive.len() == before {
+            })
+            .collect();
+        let writes = |inactive: &BTreeSet<&str>| {
+            self.edits
+                .iter()
+                .filter(|(key, _)| !inactive.contains(key.as_str()))
+                .map(|(p, e)| (p.as_str(), &e.value))
+                .collect::<Vec<_>>()
+        };
+        if inactive.is_empty() {
+            return overlay_model(
+                confirmed,
+                self.edits.iter().map(|(p, e)| (p.as_str(), &e.value)),
+            )
+            .map_err(|e| e.to_string());
+        }
+        // Hiding one provider can restore the confirmed identity of a
+        // different row. Re-evaluate all masks against the new projection.
+        for _ in 0..=self.edits.len() {
+            let projected =
+                overlay_model(confirmed.clone(), writes(&inactive)).map_err(|e| e.to_string())?;
+            let hidden = self
+                .edits
+                .iter()
+                .filter_map(|(key, edit)| {
+                    self.inactive(key, edit, &confirmed, |path| projected.pointer(path))
+                        .then_some(key.as_str())
+                })
+                .collect();
+            if hidden == inactive {
                 return Ok(projected);
             }
+            inactive = hidden;
         }
+        Err("conflicting temporary row owners".into())
+    }
+
+    fn provider(&self, path: &str) -> Option<&Edit> {
+        std::iter::once(path)
+            .chain(path.rmatch_indices('/').map(|(end, _)| &path[..end]))
+            .find_map(|candidate| self.edits.get(candidate))
     }
 
     // BTreeMap orders a parent before its descendants. Each write is a
@@ -890,7 +945,7 @@ impl Drafts {
             return false;
         }
         let foreign = |key: &str, edit: &Edit| {
-            if self.inactive(key, edit, confirmed, projected) {
+            if self.inactive(key, edit, confirmed, |path| projected.pointer(path)) {
                 return false;
             }
             // Reading the common list preserves each row's identity. A shared
@@ -1016,12 +1071,13 @@ impl Drafts {
         let mut visible =
             overlay_model(before.clone(), [(path.as_str(), value)]).map_err(|e| e.to_string())?;
         let filled = Self::filled_vacancies(vacancies.iter().map(String::as_str), &visible);
+        let maps = maps.iter().map(String::as_str).collect();
         let ambiguous = ambiguous_rows(
             &self,
             &before,
             &visible,
-            &path,
-            &maps.iter().map(String::as_str).collect(),
+            affected_arrays(&self, &before, &path, &maps),
+            &maps,
         );
         let count = self.edits.len();
         self.edits.retain(|key, edit| {
@@ -1069,11 +1125,16 @@ impl Drafts {
             });
         }
         self.check_size()?;
+        let view_record = change
+            .as_ref()
+            .filter(|change| self.replaces_record(change))
+            .map(|c| c.path.clone());
         Ok((
             self,
             Invalidation {
                 paths: reset,
                 record: record.cloned(),
+                view_record,
                 ..Default::default()
             },
         ))
@@ -1113,7 +1174,13 @@ impl Drafts {
             edited_maps.extend(ownership.maps.iter().map(String::as_str));
             had_local_id |= ownership.local_ids.contains(&path);
         }
-        let mut reset = ambiguous_rows(self, before, after, &path, &edited_maps);
+        let mut reset = ambiguous_rows(
+            self,
+            before,
+            after,
+            affected_arrays(self, before, &path, &edited_maps),
+            &edited_maps,
+        );
         let filled_vacancies = Self::filled_vacancies(self.vacancies_before(before, &path), after);
         if !path.is_empty() {
             next.vacant_rows = self.vacant_rows.clone();
@@ -1367,9 +1434,29 @@ impl Drafts {
                 }
             }
         }
-        loop {
+        while !next.edits.is_empty() {
+            if next.edits.len() < self.edits.len() {
+                next.prune_scopes(after, self, &mut reset, mounted.clone())?;
+            }
+            let arrays: BTreeSet<_> = std::iter::once(path.as_str())
+                .chain(
+                    self.edits
+                        .keys()
+                        .filter_map(|key| (!next.edits.contains_key(key)).then_some(key.as_str())),
+                )
+                .flat_map(|key| affected_arrays(self, &live, key, &edited_maps))
+                .collect();
+            if arrays.is_empty() {
+                break;
+            }
             let projected = next.compose(after.clone())?;
-            let ambiguous = ambiguous_rows(self, &live, &projected, &path, &edited_maps);
+            let ambiguous = ambiguous_rows(
+                self,
+                &live,
+                &projected,
+                arrays.iter().copied(),
+                &edited_maps,
+            );
             if ambiguous.is_empty() {
                 break;
             }
@@ -1493,7 +1580,7 @@ mod tests {
             &Drafts::default(),
             &json!({"a":[{"n":1},{"n":2}]}),
             &json!({"a":[{"n":1},{"n":1.0}]}),
-            "/a/1/n",
+            ["/a"],
             &BTreeSet::new(),
         );
         assert_eq!(rows, BTreeSet::from(["/a/0".into(), "/a/1".into()]));

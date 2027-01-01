@@ -1757,14 +1757,16 @@ fn rolling_back_an_id_from_another_list_discards_only_its_dependents() {
         "surfaceId":"main","catalogId":BASIC_CATALOG,
         "dataModel":{"orders":[{"id":"1"}],"groups":[{"id":"A","name":"A"}],"note":"original"},
         "components":[
-            {"id":"root","component":"Column","children":["orders","groups","save"]},
+            {"id":"root","component":"Column","children":["orders","groups","save","standalone"]},
             {"id":"orders","component":"List","children":{"componentId":"identity","path":"/orders"}},
             {"id":"identity","component":"TextField","label":"ID","value":{"@path":"/groups/0/id"}},
             {"id":"groups","component":"List","children":{"componentId":"group","path":"/groups"}},
-            {"id":"group","component":"Column","children":["name","note","early","late"]},
+            {"id":"group","component":"Column","children":["name","note","early","late","flag"]},
             {"id":"early","component":"TextField","label":"Early","value":"initial"},
             {"id":"late","component":"TextField","label":"Late","value":"initial"},
             {"id":"name","component":"TextField","label":"Name","value":{"@path":"name"}},
+            {"id":"flag","component":"CheckBox","label":"Flag","value":{"@path":"ok"}},
+            {"id":"standalone","component":"TextField","label":"Name outside the list","value":{"@path":"/groups/0/name"}},
             {"id":"note","component":"TextField","label":"Note","value":{"@path":"/note"}},
             {"id":"save","component":"Button","child":"label","action":{"event":{
                 "name":"save","context":{"group":{"@path":"/groups/0"},"note":{"@path":"/note"}}}}},
@@ -1780,7 +1782,17 @@ fn rolling_back_an_id_from_another_list_discards_only_its_dependents() {
     };
     panel.edit("main", "note", json!("for A")).unwrap();
     panel.edit("main", "early", json!("for A")).unwrap();
+    panel
+        .edit("main", "standalone", json!("standalone"))
+        .unwrap();
+    let flag = |p: &Panel| p.tree("main").unwrap().children[1].children[0].children[4].view_id();
+    let previous_view = flag(&panel);
     panel.edit("main", "identity", json!("B")).unwrap();
+    assert_ne!(flag(&panel), previous_view);
+    assert_eq!(
+        save(&panel),
+        json!({"group":{"id":"B","name":"A"},"note":"original"})
+    );
     panel.edit("main", "name", json!("for B")).unwrap();
     panel.edit("main", "late", json!("for B")).unwrap();
     panel.apply(&patch("/orders/0/progress", json!(1))).unwrap();
@@ -2464,4 +2476,32 @@ fn local_and_received_collisions_use_the_projected_siblings() {
             "local={local}, name={name}"
         );
     }
+}
+
+#[test]
+fn revoking_a_draft_rechecks_siblings_outside_the_server_write() {
+    let mut panel = Panel::default();
+    panel.apply(&json!({"version":"1.0","createSurface":{
+        "surfaceId":"main","catalogId":BASIC_CATALOG,
+        "dataModel":{"groups":[{"name":"A"},{"name":"B"}],"flags":[{"id":"X"}],"selection":"original"},
+        "components":[
+            {"id":"root","component":"Column","children":["flags","groups","second","save"]},
+            {"id":"flags","component":"List","children":{"path":"/flags","componentId":"first"}},
+            {"id":"groups","component":"List","children":{"path":"/groups","componentId":"field"}},
+            {"id":"first","component":"TextField","label":"First","value":{"@path":"/groups/0/name"}},
+            {"id":"second","component":"TextField","label":"Second","value":{"@path":"/groups/1/name"}},
+            {"id":"field","component":"TextField","label":"Selection","value":{"@path":"/selection"}},
+            {"id":"save","component":"Button","child":"label","action":{"event":{"name":"save","context":{"input":{"@path":"/selection"}}}}},
+            {"id":"label","component":"Text","text":"Save"}
+        ]
+    }})).unwrap();
+    panel.edit("main", "first", json!("C")).unwrap();
+    panel.edit("main", "second", json!("A")).unwrap();
+    let second = &panel.tree("main").unwrap().children[1].children[1].key;
+    panel.edit_instance("main", second, json!("draft")).unwrap();
+    panel.apply(&patch("/flags/0/id", json!("Y"))).unwrap();
+    assert_eq!(
+        panel.action("main", "save").unwrap()["action"]["context"]["input"],
+        "original"
+    );
 }
