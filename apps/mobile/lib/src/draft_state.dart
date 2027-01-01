@@ -23,13 +23,15 @@ typedef DraftOwnership = ({
 Set<String> captureVacantRows(
   core.DataModel confirmed,
   core.DataModel live,
-  Iterable<DraftOwner> owners,
-) => {
+  Iterable<DraftOwner> owners, {
+  Iterable<Set<String>> priorVacancies = const [],
+}) => {
   for (final owner in owners)
     if (live.get(owner.collection) is List &&
         (confirmed.hasPath(owner.row)
             ? confirmed.get(owner.row) == null
-            : live.get(owner.row) == null))
+            : live.get(owner.row) == null ||
+                  priorVacancies.any((rows) => rows.contains(owner.row))))
       owner.row,
 };
 
@@ -408,7 +410,12 @@ class DraftState {
     return (
       maps: maps,
       localIds: localIds,
-      vacantRows: captureVacantRows(confirmed, live, owners),
+      vacantRows: captureVacantRows(
+        confirmed,
+        live,
+        owners,
+        priorVacancies: changes.values.map((change) => change.vacantRows),
+      ),
     );
   }
 

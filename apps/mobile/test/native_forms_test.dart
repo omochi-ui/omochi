@@ -3232,6 +3232,54 @@ void _ownershipTests() {
     },
   );
 
+  testWidgets('filling a vacant row releases its hidden slider bound', (
+    tester,
+  ) async {
+    control(0, {'component': 'Slider', 'min': 0, 'max': 100});
+    data['groups'] = [null];
+    component('root')['children'] = ['field', 'list', 'save', 'cancel'];
+    components.addAll([
+      {
+        'id': 'list',
+        'component': 'List',
+        'children': {'componentId': 'vacantRow', 'path': '/groups'},
+      },
+      {
+        'id': 'vacantRow',
+        'component': 'Column',
+        'children': ['limit', 'note'],
+      },
+      {...component('field'), 'id': 'limit', 'max': 50},
+      {
+        'id': 'note',
+        'component': 'TextField',
+        'label': 'Note',
+        'variant': 'shortText',
+        'value': {'@path': 'note'},
+      },
+    ]);
+    await mount(tester);
+    tester.widget<modern.Slider>(find.byType(modern.Slider).first).onChanged!(
+      80,
+    );
+    await onlyCancel(tester);
+    await tester.enterText(find.byType(modern.TextField), 'local note');
+    await tester.pumpAndSettle();
+    replace({
+      ...component('root'),
+      'children': ['field', 'save', 'cancel'],
+    });
+    await onlyCancel(tester);
+    update('/groups/0/n', 1);
+    await tester.pumpAndSettle();
+    expect(
+      hub.contextForSurface(counterId).dataModel.get('/groups/0/note'),
+      'local note',
+    );
+    await save(tester);
+    expect(saved()['input'], 80);
+  });
+
   testWidgets('restore the first selection alongside its date constraint', (
     tester,
   ) async {
@@ -3276,7 +3324,7 @@ void _ownershipTests() {
       'a hidden choice validates a restored item edit ($restoredValue, large owner: $largeOwner, controls: $count)',
       (tester) async {
         if (count > 1) {
-          await tester.binding.setSurfaceSize(const Size(1200, 12000));
+          await tester.binding.setSurfaceSize(const Size(1200, 30000));
           addTearDown(() => tester.binding.setSurfaceSize(null));
         }
         control(
