@@ -92,7 +92,7 @@ void main() {
     () {
       final live = core.DataModel({
         'groups': [
-          {'id': 'A'},
+          {'id': 'A', 'name': 'initial'},
         ],
         'orders': [
           {'id': 'X'},
@@ -109,7 +109,14 @@ void main() {
       final original = DraftState(live.get('/'))
           .edit(live, '/selection', 'for A', source, owners: groups);
       live.set('/', original.data);
-      final changed = original.state.edit(
+      final name = original.state.edit(
+        live,
+        '/groups/0/name',
+        'standalone',
+        source,
+      );
+      live.set('/', name.data);
+      final changed = name.state.edit(
         live,
         '/groups/0/id',
         'B',
@@ -117,7 +124,7 @@ void main() {
         owners: orders,
       );
       expect(changed.data['groups'], [
-        {'id': 'B'},
+        {'id': 'B', 'name': 'initial'},
       ]);
       expect(changed.data['selection'], 'original');
       expect(changed.state.canRead(orders, '/selection'), isTrue);
@@ -133,11 +140,95 @@ void main() {
         'value': 'Y',
       });
       expect(restored.data['groups'], [
-        {'id': 'A'},
+        {'id': 'A', 'name': 'standalone'},
       ]);
       expect(restored.data['selection'], 'for A');
     },
   );
+
+  test('an inactive identity provider hides its dependent draft', () {
+    final live = core.DataModel({
+      'groups': [
+        {'id': 'A'},
+      ],
+      'orders': [
+        {'id': 'X'},
+      ],
+      'boxes': [
+        {'id': 'Q'},
+      ],
+      'selection': 'original',
+      'selectionBefore': 'original',
+    });
+    addTearDown(live.dispose);
+    var state = DraftState(live.get('/'));
+    void edit(String path, String value, String collection) {
+      final plan = state.edit(
+        live,
+        path,
+        value,
+        source,
+        owners: [
+          (
+            template: collection,
+            collection: '/$collection',
+            row: '/$collection/0',
+          ),
+        ],
+      );
+      live.set('/', plan.data);
+      state = plan.state;
+    }
+
+    edit('/selectionBefore', 'for A', 'groups');
+    edit('/groups/0/id', 'B', 'orders');
+    expect(live.get('/selectionBefore'), 'original');
+    edit('/selection', 'for B', 'groups');
+    edit('/orders/0/id', 'Y', 'boxes');
+    expect(live.get('/groups/0/id'), 'A');
+    expect(live.get('/selectionBefore'), 'for A');
+    expect(live.get('/selection'), 'original');
+    edit('/orders/0/id', 'X', 'boxes');
+    expect(live.get('/groups/0/id'), 'B');
+    expect(live.get('/selection'), 'for B');
+  });
+
+  test('revoking a draft checks projected siblings outside the write path', () {
+    final live = core.DataModel({
+      'groups': [
+        {'name': 'A'},
+        {'name': 'B'},
+      ],
+      'flags': [
+        {'id': 'X'},
+      ],
+      'selection': 'original',
+    });
+    addTearDown(live.dispose);
+    final initial = DraftState(live.get('/')).edit(
+      live,
+      '/groups/0/name',
+      'C',
+      source,
+      owners: [(template: 'flags', collection: '/flags', row: '/flags/0')],
+    );
+    live.set('/', initial.data);
+    final sibling = initial.state.edit(live, '/groups/1/name', 'A', source);
+    live.set('/', sibling.data);
+    final external = sibling.state.edit(
+      live,
+      '/selection',
+      'draft',
+      source,
+      owners: [(template: 'groups', collection: '/groups', row: '/groups/1')],
+    );
+    live.set('/', external.data);
+    final plan = external.state.server(live, {
+      'path': '/flags/0/id',
+      'value': 'Y',
+    });
+    expect(plan.data['selection'], 'original');
+  });
 
   for (final wasMap in [false, true]) {
     test('a sibling becomes identical after hiding a list (map: $wasMap)', () {
