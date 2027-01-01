@@ -1034,6 +1034,37 @@ impl Drafts {
             .retain(|key, _| !key.scopes().any(|scope| covers(parent, scope)));
     }
 
+    fn retire_ambiguous_rows(&mut self, rows: &BTreeSet<String>, own_write: Option<&str>) {
+        self.edits.retain(|key, edit| {
+            own_write == Some(key.as_str())
+                || !invalidated(rows, key) && !edit.scopes().any(|row| invalidated(rows, row))
+        });
+        self.rules.retain(|binding, _| {
+            own_write == Some(binding.path.as_str())
+                || !invalidated(rows, &binding.path)
+                    && !binding.scopes().any(|row| invalidated(rows, row))
+        });
+        self.retire_collection_owners(rows);
+    }
+
+    fn projected_collisions<'a>(
+        &'a self,
+        confirmed: &Value,
+        displayed: &Value,
+        writes: impl IntoIterator<Item = &'a str>,
+        maps: &BTreeSet<&'a str>,
+    ) -> Result<BTreeSet<String>, String> {
+        let arrays: BTreeSet<_> = writes
+            .into_iter()
+            .flat_map(|key| affected_arrays(self, displayed, key, maps))
+            .collect();
+        if arrays.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let projected = self.compose(confirmed.clone())?;
+        Ok(ambiguous_rows(self, displayed, &projected, arrays, maps))
+    }
+
     pub fn edit(
         mut self,
         confirmed: &Value,
@@ -1080,13 +1111,18 @@ impl Drafts {
             &maps,
         );
         let count = self.edits.len();
+        let mut removed = BTreeSet::new();
         self.edits.retain(|key, edit| {
-            !covers(&path, key)
+            let retained = !covers(&path, key)
                 && !(change.is_some() && edit.ownership.local_ids.contains(&path))
                 && !invalidated(&ambiguous, key)
                 && !edit.scopes().any(|row| invalidated(&ambiguous, row))
                 && !edit.ownership.replaced_scopes(record, edit.scopes())
-                && !edit.ownership.external_to_filled_row(key, &filled)
+                && !edit.ownership.external_to_filled_row(key, &filled);
+            if !retained && key != &path {
+                removed.insert(key.clone());
+            }
+            retained
         });
         if self.edits.len() != count {
             visible = overlay_model(self.compose(confirmed.clone())?, [(path.as_str(), value)])
@@ -1117,8 +1153,33 @@ impl Drafts {
                         .external_to_filled_row(&binding.path, &filled)
             })
             .collect();
-        let reset = filled.union(&ambiguous).cloned().collect();
+        let mut reset: BTreeSet<_> = filled.union(&ambiguous).cloned().collect();
         self.retire_collection_owners(&reset);
+        if change.is_some() || !removed.is_empty() {
+            loop {
+                let collision = self.projected_collisions(
+                    confirmed,
+                    &before,
+                    self.edits.keys().chain(&removed).map(String::as_str),
+                    &maps,
+                )?;
+                if collision.is_empty() {
+                    break;
+                }
+                let count = self.edits.len();
+                removed.extend(
+                    self.edits
+                        .keys()
+                        .filter(|key| invalidated(&collision, key))
+                        .cloned(),
+                );
+                self.retire_ambiguous_rows(&collision, Some(&path));
+                reset.extend(collision);
+                if self.edits.len() == count {
+                    break;
+                }
+            }
+        }
         if let Some(record) = &change {
             self.retain_collections(|source, maps| {
                 !record.owns(&source.scope) || record.keeps_map(|path| maps.contains(path))
@@ -1434,43 +1495,6 @@ impl Drafts {
                 }
             }
         }
-        while !next.edits.is_empty() {
-            if next.edits.len() < self.edits.len() {
-                next.prune_scopes(after, self, &mut reset, mounted.clone())?;
-            }
-            let arrays: BTreeSet<_> = std::iter::once(path.as_str())
-                .chain(
-                    self.edits
-                        .keys()
-                        .filter_map(|key| (!next.edits.contains_key(key)).then_some(key.as_str())),
-                )
-                .flat_map(|key| affected_arrays(self, &live, key, &edited_maps))
-                .collect();
-            if arrays.is_empty() {
-                break;
-            }
-            let projected = next.compose(after.clone())?;
-            let ambiguous = ambiguous_rows(
-                self,
-                &live,
-                &projected,
-                arrays.iter().copied(),
-                &edited_maps,
-            );
-            if ambiguous.is_empty() {
-                break;
-            }
-            let count = next.edits.len();
-            next.edits.retain(|key, edit| {
-                !invalidated(&ambiguous, key)
-                    && !edit.scopes().any(|row| invalidated(&ambiguous, row))
-            });
-            next.retire_collection_owners(&ambiguous);
-            reset.extend(ambiguous);
-            if next.edits.len() == count {
-                break;
-            }
-        }
         for (binding, rule) in &self.rules {
             let ownership = &rule.ownership;
             let affected = ownership.affected(&path, changed_record);
@@ -1481,8 +1505,29 @@ impl Drafts {
                 next.rules.insert(binding.clone(), rule.clone());
             }
         }
-        if next.edits.len() < self.edits.len() {
-            next.prune_scopes(after, self, &mut reset, mounted)?;
+        let mut pruned_at = self.edits.len();
+        loop {
+            if next.edits.len() < pruned_at {
+                next.prune_scopes(after, self, &mut reset, mounted.clone())?;
+                pruned_at = next.edits.len();
+            }
+            // A removed draft can expose a collision outside the write,
+            // even when only its hidden collection registration remains.
+            let writes = std::iter::once(path.as_str()).chain(
+                self.edits
+                    .keys()
+                    .filter_map(|key| (!next.edits.contains_key(key)).then_some(key.as_str())),
+            );
+            let ambiguous = next.projected_collisions(after, &live, writes, &edited_maps)?;
+            if ambiguous.is_empty() {
+                break;
+            }
+            let count = next.edits.len();
+            next.retire_ambiguous_rows(&ambiguous, None);
+            reset.extend(ambiguous);
+            if next.edits.len() == count {
+                break;
+            }
         }
         next.check_size()?;
         Ok((next, invalidation(reset)))
