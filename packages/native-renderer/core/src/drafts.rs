@@ -602,6 +602,10 @@ impl Drafts {
         self.retired_map_rows = Arc::default();
     }
 
+    pub fn replaces_record(&self, change: &RecordChange) -> bool {
+        !change.keeps_map(|path| self.collections.contains_key(path))
+    }
+
     // A removed member can reuse its old structural key when recreated.
     pub fn recreates_named_row(&self, path: &str, present: impl Fn(&str) -> bool) -> bool {
         prefixes(path).any(|row| self.retired_map_rows.paths.contains(row) && present(row))
@@ -1060,9 +1064,9 @@ impl Drafts {
             reset.insert(path.clone());
         }
         let revokes_identity = displayed_id_changed
-            && id_change.as_ref().is_some_and(|change| {
-                !change.keeps_map(|record| self.collections.contains_key(record)) || had_local_id
-            });
+            && id_change
+                .as_ref()
+                .is_some_and(|change| self.replaces_record(change) || had_local_id);
         let revokes_identity =
             revokes_identity || self.recreates_named_row(&path, |row| after.pointer(row).is_some());
         let invalidation = |paths| Invalidation {

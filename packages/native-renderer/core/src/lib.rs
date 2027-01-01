@@ -268,6 +268,7 @@ impl Panel {
             changed_identity |= previous != local.len();
             if invalidation.revokes_identity
                 && let Some(record) = invalidation.record
+                && old.drafts.replaces_record(&record)
             {
                 reset.insert(record.path);
             }
