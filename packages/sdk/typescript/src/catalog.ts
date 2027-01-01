@@ -44,6 +44,8 @@ export const checkResultHints = ['boolean', 'validationResult', 'any'] as const;
 type CheckArgument =
   | JsonPrimitive
   | Expr<unknown>
+  | DataBinding
+  | FunctionCall
   | CheckArgument[]
   | { [key: string]: CheckArgument };
 type CheckCall = Omit<FunctionCall, 'args' | 'returnType'> & {
