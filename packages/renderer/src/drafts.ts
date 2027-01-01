@@ -138,34 +138,39 @@ function dictionary(parent: string, collections?: ReadonlySet<string>) {
 
 type ModelRead = (path: string) => unknown;
 
-function changedCollection(row: string, before: ModelRead, after: ModelRead) {
-  const parent = parentPath(row);
-  return Array.isArray(before(parent)) !== Array.isArray(after(parent));
-}
-
 function replacedOwnerRow(
   row: string,
   before: ModelRead,
   after: ModelRead,
   maps: ReadonlySet<string>,
   write?: string,
+  inRow = false,
 ) {
-  if (changedCollection(row, before, after)) return true;
-  const previous = before(row);
   const next = after(row);
   if (next === undefined) return true;
-  const parent = parentPath(row);
-  if (
-    write !== undefined &&
-    maps.has(parent) &&
-    fillsMapRow(row, write, previous, next, before(parent))
-  )
-    return false;
-  return (
-    replacedRowValue(previous, next) ||
-    (!dictionary(row, maps) &&
-      recordId(before(row + '/id')) !== recordId(after(row + '/id')))
-  );
+  for (let record = row; ; record = parentPath(record)) {
+    const previous = before(record);
+    const current = record === row ? next : after(record);
+    const parent = parentPath(record);
+    const fills =
+      write !== undefined &&
+      fillsVacantRow(record, write, previous, current != null);
+    const keepsVacancy =
+      fills &&
+      ((previous === null &&
+        maps.has(parent) &&
+        !Array.isArray(before(parent))) ||
+        (inRow && Array.isArray(before(parent))));
+    if (
+      !keepsVacancy &&
+      ((record === row && replacedRowValue(previous, current)) ||
+        Array.isArray(previous) !== Array.isArray(current) ||
+        (!dictionary(record, maps) &&
+          recordId(before(record + '/id')) !== recordId(after(record + '/id'))))
+    )
+      return true;
+    if (!record) return false;
+  }
 }
 
 function affectedIdPath(
@@ -1158,21 +1163,20 @@ class SurfaceDrafts {
       const before = edits.size;
       const readBefore = (path: string) => live.get(path);
       const readAfter = (path: string) => lookup(projection, path);
-      function expired({ owners, localIds }: Ownership) {
+      function expired({ owners, localIds, maps }: Ownership) {
         for (const id of localIds)
           if (recordId(live.get(id)) !== recordId(lookup(projection, id)))
             return true;
         return owners.some(({ row }) => {
           const next = lookup(projection, row);
           // A child edit can materialize an entire row in a vacant slot.
-          if (
-            missingRow(next, live.get(row) == null) ||
-            changedCollection(row, readBefore, readAfter)
-          )
-            return true;
+          if (missingRow(next, live.get(row) == null)) return true;
           for (let parent = row; ; parent = parentPath(parent)) {
             if (previous.has(parent) && !edits.has(parent))
-              return !equal(live.get(row), next);
+              return (
+                replacedOwnerRow(row, readBefore, readAfter, maps) ||
+                !equal(live.get(row), next)
+              );
             if (!parent) return false;
           }
         });
@@ -1672,23 +1676,31 @@ class SurfaceDrafts {
     let discarded = false;
     const projected = (path: string) =>
       present ? lookup(value, path.slice(target.length)) : undefined;
-    const readBefore = (path: string) => this.model.get(path);
+    const readBefore = (path: string) => lookup(this.model.get('/'), path);
+    let replacement: unknown;
     const readReplacement = (path: string) =>
-      covers(target, path) ? projected(path) : readBefore(path);
+      lookup(
+        (replacement ??= overlay(this.model.get('/'), [
+          [target, { value: present ? value : undefined }],
+        ])),
+        path,
+      );
     const expires = (path: string, owner: Ownership) =>
-      owner.owners.some(({ row }) => {
-        if (covers(target, row)) {
-          return (
-            changedCollection(row, readBefore, readReplacement) ||
-            !equal(readBefore(row), projected(row))
-          );
-        }
-        return (
-          owner.vacantRows.has(row) &&
-          !covers(row, path) &&
-          fillsVacantRow(row, target, this.model.get(row), present)
-        );
-      });
+      owner.owners.some(
+        ({ row }) =>
+          replacedOwnerRow(
+            row,
+            readBefore,
+            readReplacement,
+            owner.maps,
+            target,
+            covers(row, path),
+          ) ||
+          (covers(target, row) && !equal(readBefore(row), projected(row))) ||
+          (owner.vacantRows.has(row) &&
+            !covers(row, path) &&
+            fillsVacantRow(row, target, readBefore(row), present)),
+      );
     for (const [key, draft] of edits) {
       if (expires(key, draft)) {
         edits.delete(key);
@@ -1745,16 +1757,9 @@ class SurfaceDrafts {
       ([, editor]) =>
         covers(target, editor.path) || expires(editor.path, editor),
     );
-    let next: unknown;
-    const readAfter = (path: string) =>
-      lookup(
-        (next ??= restore
-          ? projection
-          : overlay(this.model.get('/'), [
-              [target, { value: present ? value : undefined }],
-            ])),
-        path,
-      );
+    const readAfter = restore
+      ? (path: string) => lookup(projection, path)
+      : readReplacement;
     this.publish(
       base,
       edits,
@@ -1876,35 +1881,24 @@ class SurfaceDrafts {
           if (replacedByChildWrite(row)) invalidated.add(row);
     // A retained List belongs to its confirmed parents, even before the
     // first edit. Check their IDs before apply mutates the live model.
+    const readConfirmed = (path: string) => old.get(path);
+    const readCandidate = (path: string) => lookup(after, path);
     function replacedOwner({ row }: DraftOwner) {
+      if (
+        replacedOwnerRow(
+          row,
+          readConfirmed,
+          readCandidate,
+          liveCollections,
+          update,
+        )
+      )
+        return true;
       for (let record = row; ; record = parentPath(record)) {
         if (
           invalidated.has(record) ||
           collides(record, liveCollections) ||
           replacedByChildWrite(record)
-        )
-          return true;
-        if (covers(update, record)) {
-          if (
-            record === row
-              ? replacedOwnerRow(
-                  row,
-                  (path) => old.get(path),
-                  (path) => lookup(after, path),
-                  liveCollections,
-                  update,
-                )
-              : Array.isArray(old.get(record)) !==
-                Array.isArray(lookup(after, record))
-          )
-            return true;
-        }
-        const id = record + '/id';
-        if (
-          covers(update, id) &&
-          !filledNamedRows.has(record) &&
-          !dictionary(record, liveCollections) &&
-          recordId(old.get(id)) !== recordId(lookup(after, id))
         )
           return true;
         if (!record) return false;
