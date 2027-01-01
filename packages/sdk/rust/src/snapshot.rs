@@ -1704,7 +1704,10 @@ pub(crate) fn template_updates_commute(data: Option<&Value>, left: &str, right: 
     if left == "/" || right == "/" {
         return false;
     }
-    let (Ok(left), Ok(right)) = (pointer_parts(left), pointer_parts(right)) else {
+    let (Ok(left), Ok(right)) = (
+        pointer_parts(left, true, false),
+        pointer_parts(right, true, false),
+    ) else {
         return false;
     };
     left.iter()
