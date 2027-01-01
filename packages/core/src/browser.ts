@@ -37,5 +37,6 @@ export {
   validateReplayDepth,
   validateTemplatePaths,
   validateTemplateDataUpdates,
+  type ParsedSurfaceMessage,
   type V1Message,
 } from './a2ui-snapshot.js';

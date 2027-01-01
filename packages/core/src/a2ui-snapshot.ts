@@ -40,6 +40,11 @@ export type V1Message = { version: '1.0' } & (
 );
 type Message = A2uiMessage | V1Message;
 
+declare const parsedSurfaceMessage: unique symbol;
+export type ParsedSurfaceMessage = Message & {
+  readonly [parsedSurfaceMessage]: true;
+};
+
 function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
@@ -1645,7 +1650,7 @@ const fields = new Map([
   ['deleteSurface', ['surfaceId']],
 ]);
 
-export function parseSurfaceMessage(value: unknown): Message {
+export function parseSurfaceMessage(value: unknown): ParsedSurfaceMessage {
   if (!record(value) || value.version !== '1.0') {
     const parsed = A2uiMessageSchema.safeParse(value);
     if (!parsed.success || parsed.data.version !== 'v0.9')
@@ -1654,7 +1659,7 @@ export function parseSurfaceMessage(value: unknown): Message {
           ? 'unsupported version'
           : (parsed.error.issues[0]?.message ?? 'invalid A2UI v0.9 message'),
       );
-    return value as A2uiMessage;
+    return value as ParsedSurfaceMessage;
   }
   const keys = Object.keys(value).filter((key) => key !== 'version');
   const kind = keys[0]!;
@@ -1707,7 +1712,7 @@ export function parseSurfaceMessage(value: unknown): Message {
       ('path' in payload && typeof payload.path !== 'string'))
   )
     throw new Error('invalid updateDataModel');
-  return value as V1Message;
+  return value as ParsedSurfaceMessage;
 }
 
 interface SurfaceSnapshot {
