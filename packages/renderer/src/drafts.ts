@@ -1515,12 +1515,28 @@ class SurfaceDrafts {
       throw new SessionFault('CapacityExceeded');
     const old = this.base ?? this.model;
     const liveCollections = this.collections();
-    const affected = update.endsWith('/id')
-      ? affectedIdPath(update, old, this.model, value)
-      : update;
     const after = overlay(this.confirmed, [
       [update, { value: value ?? undefined }],
     ]);
+    const filledNamedRows = new Set<string>();
+    for (let row = parentPath(update); row; row = parentPath(row)) {
+      const parent = parentPath(row);
+      if (
+        dictionary(parent, liveCollections) &&
+        fillsMapRow(
+          row,
+          update,
+          old.get(row),
+          lookup(after, row),
+          old.get(parent),
+        )
+      )
+        filledNamedRows.add(row);
+    }
+    const affected =
+      update.endsWith('/id') && !filledNamedRows.has(parentPath(update))
+        ? affectedIdPath(update, old, this.model, value)
+        : update;
     // Old map roles still matter when two confirmed rows become identical.
     const liveTarget = liveCollections.has(affected) ? update : affected;
     const collections = new Set(liveCollections);
@@ -1545,13 +1561,7 @@ class SurfaceDrafts {
     const replacedConfirmedRow = (row: string) =>
       row !== update &&
       covers(row, update) &&
-      !fillsMapRow(
-        row,
-        update,
-        old.get(row),
-        lookup(after, row),
-        old.get(parentPath(row)),
-      ) &&
+      !filledNamedRows.has(row) &&
       replacedRowValue(old.get(row), lookup(after, row));
     const fillsVacancy = (row: string) =>
       row !== update &&
@@ -1587,6 +1597,7 @@ class SurfaceDrafts {
         const id = record + '/id';
         if (
           covers(update, id) &&
+          !filledNamedRows.has(record) &&
           !dictionary(record, liveCollections) &&
           recordId(old.get(id)) !== recordId(lookup(after, id))
         )
@@ -1672,24 +1683,29 @@ class SurfaceDrafts {
           } else remember(edits, base, key, edit.value, edit);
         }
       }
-      this.publish(base, edits, () => {
-        // Core publishes the projected root. Preserve the original path
-        // so expansion can still recognize a replaced map or row.
-        this.installingRoot = {
-          target: liveTarget,
-          remount:
-            !update ||
-            remount ||
-            Array.isArray(old.get(parentPath(update))) ||
-            Array.isArray(value),
-        };
-        apply(root);
-        this.retireTemplates(retired);
-        for (const [key, editor] of this.blockedEditors)
-          if (expired(editor.path, editor)) this.clearBlockedEditor(key);
-        this.liveBytes = projected.byteSize;
-        this.resetFields(fields);
-      });
+      this.publish(
+        base,
+        edits,
+        () => {
+          // Core publishes the projected root. Preserve the original path
+          // so expansion can still recognize a replaced map or row.
+          this.installingRoot = {
+            target: liveTarget,
+            remount:
+              !update ||
+              remount ||
+              Array.isArray(old.get(parentPath(update))) ||
+              Array.isArray(value),
+          };
+          apply(root);
+          this.retireTemplates(retired);
+          for (const [key, editor] of this.blockedEditors)
+            if (expired(editor.path, editor)) this.clearBlockedEditor(key);
+          this.liveBytes = projected.byteSize;
+          this.resetFields(fields);
+        },
+        filledNamedRows,
+      );
     } finally {
       release?.();
     }
@@ -1708,6 +1724,7 @@ class SurfaceDrafts {
     base: DataModel | undefined,
     edits: Map<string, Draft>,
     apply: () => void,
+    filledNamedRows?: ReadonlySet<string>,
   ) {
     this.writing = true;
     try {
@@ -1729,13 +1746,7 @@ class SurfaceDrafts {
                 // A mounted null slot still renders its child templates.
                 next === undefined ||
                 (replacedRowValue(previous, next) &&
-                  !fillsMapRow(
-                    row,
-                    this.installingRoot?.target ?? '',
-                    previous,
-                    next,
-                    this.model.get(parentPath(row)),
-                  ) &&
+                  !filledNamedRows?.has(row) &&
                   !visible(scope))
               );
             }),

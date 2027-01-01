@@ -942,6 +942,36 @@ for (const change of [
   });
 }
 
+for (const [child, value] of [
+  ['n', 1],
+  ['id', 'A'],
+] as const) {
+  test(`a child write to a named null row keeps its hidden template registration (${child})`, async (t) => {
+    const view = fieldView(
+      { id: 'A', ja: 'initial' },
+      { ...rawInput('/$local/book/ja'), id: 'when' },
+      { groups: { A: null } },
+    );
+    t.after(view.dispose);
+    const root = { id: 'root', component: 'Column' };
+    view.replace([
+      { ...root, children: ['groups'] },
+      template('groups', 'labels', '/groups'),
+      template('labels', 'text', '/$local/book'),
+      { id: 'text', component: 'Text', text: { '@path': '.' } },
+    ]);
+    await view.settle();
+    expect(view.container.textContent).toContain('initial');
+    view.replace([{ ...root, children: [] }]);
+    await view.settle();
+    view.update(`/groups/A/${child}`, value);
+    view.replace([{ ...root, children: ['when', 'save'] }]);
+    await view.type('draft');
+    view.update('/$local/book/id', 'B');
+    await view.submit({ id: 'B', ja: 'draft' });
+  });
+}
+
 test('a mounted map keeps its registration when a batch restores its binding', async (t) => {
   const view = fieldView(
     { id: 'A', ja: 'initial' },

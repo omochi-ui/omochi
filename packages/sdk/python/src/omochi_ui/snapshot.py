@@ -484,10 +484,18 @@ def validate_message_surface_id(message: dict[str, Any]) -> None:
                 raise ValueError("Surface ID must be a nonempty string")
 
 
-def _pointer_parts(path: str) -> list[str]:
-    if not path.startswith("/"):
+def _pointer_parts(path: str, *, relative: bool = False) -> list[str]:
+    if path.startswith("/"):
+        path = path[1:]
+    elif not relative:
         raise ValueError(f"data model path must start with '/': {path!r}")
-    return [part.replace("~1", "/").replace("~0", "~") for part in path[1:].split("/")]
+    return [part.replace("~1", "/").replace("~0", "~") for part in path.split("/")]
+
+
+def _bounded_parts(parts: list[str]) -> list[str]:
+    if len(parts) > 127 or any(len(part.encode()) > 1024 for part in parts):
+        raise ValueError("path limit exceeded")
+    return parts
 
 
 def _is_container(value: Any) -> bool:
@@ -522,9 +530,7 @@ def _update_at_pointer(
     if path in ("", "/"):
         return _clone(value) if present else _MISSING
 
-    parts = _pointer_parts(path)
-    if len(parts) > 127 or any(len(part.encode()) > 1024 for part in parts):
-        raise ValueError("path limit exceeded")
+    parts = _bounded_parts(_pointer_parts(path))
     budget = 100000
 
     def index_of(key: str) -> int:
@@ -758,17 +764,16 @@ def _common(node: dict[str, Any], catalog: str) -> None:
 
 
 def _check_binding_path(path: str) -> None:
-    parts = [part for part in _pointer_parts("/" + path.lstrip("/")) if part]
-    if (
-        len(path.encode()) > 8192
-        or len(parts) > 127
-        or any(
-            len(part.encode()) > 1024
-            or part in ("__proto__", "constructor", "prototype")
-            for part in parts
+    try:
+        if len(path.encode()) > 8192:
+            raise ValueError("path too long")
+        parts = _bounded_parts(
+            [part for part in _pointer_parts(path, relative=True) if part]
         )
-    ):
-        raise ValueError("invalid data binding path")
+        if any(part in ("__proto__", "constructor", "prototype") for part in parts):
+            raise ValueError("unsafe data model path")
+    except ValueError as error:
+        raise ValueError("invalid data binding path") from error
 
 
 def _validate_scoped_calls(

@@ -254,6 +254,12 @@
       ]
     }
   },
+  "bindingPathLengths": [
+    { "absolute": false, "bytes": 8192, "accepted": true },
+    { "absolute": false, "bytes": 8193, "accepted": false },
+    { "absolute": true, "bytes": 8192, "accepted": true },
+    { "absolute": true, "bytes": 8193, "accepted": false }
+  ],
   "invalidComponents": [
     {"id":"root","component":"TextField","label":"Input","value":{"@path":"/inputs/constructor"}},
     {"id":"root","component":"TextField","label":"Input","value":{"@path":"/$local/prototype"}},

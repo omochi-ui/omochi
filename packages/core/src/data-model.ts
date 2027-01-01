@@ -3,23 +3,24 @@ export const MAX_PATH_INDICES = 100000;
 // deletion through a missing parent creates no containers.
 export const MAX_V1_PATH_SEGMENTS = 127;
 
-export function pointerParts(path: string): string[] {
+export function pointerParts(path: string, relative = false): string[] {
   if (path === '' || path === '/') return [];
-  if (!path.startsWith('/'))
+  const absolute = path.startsWith('/');
+  if (!absolute && !relative)
     throw new Error(
       `data model path must start with "/": ${JSON.stringify(path)}`,
     );
   return path
-    .slice(1)
+    .slice(absolute ? 1 : 0)
     .split('/')
     .map((part) => part.replaceAll('~1', '/').replaceAll('~0', '~'));
 }
 
 /** Bound the original pointer before skipping empty 1.0 segments. */
-export function v1PointerParts(path: string): string[] {
+export function v1PointerParts(path: string, relative = false): string[] {
   const encoder = new TextEncoder();
   if (encoder.encode(path).length > 8192) throw new Error('path too long');
-  const parts = pointerParts(path).filter(Boolean);
+  const parts = pointerParts(path, relative).filter(Boolean);
   if (
     parts.length > MAX_V1_PATH_SEGMENTS ||
     parts.some((key) => encoder.encode(key).length > 1024)

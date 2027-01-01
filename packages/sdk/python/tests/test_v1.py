@@ -861,6 +861,27 @@ class WireTests(unittest.TestCase):
                     snapshot.apply(patch)
                 self.assertEqual(snapshot.messages(), before)
 
+    def test_binding_path_lengths(self) -> None:
+        case = fixture("snapshot")
+        for entry in case["bindingPathLengths"]:
+            with self.subTest(entry=entry):
+                snapshot = A2uiSnapshot()
+                snapshot.apply(case["messages"][0])
+                prefix = ("/" if entry["absolute"] else "") + ("x" * 1024 + "/") * 7
+                path = prefix + "x" * (entry["bytes"] - len(prefix))
+                message = {
+                    "version": "1.0",
+                    "updateComponents": {
+                        "surfaceId": "main",
+                        "components": [{"id": "root", "component": "Text", "text": {"@path": path}}],
+                    },
+                }
+                if entry["accepted"]:
+                    snapshot.apply(message)
+                else:
+                    with self.assertRaises(ValueError):
+                        snapshot.apply(message)
+
     def test_replay(self) -> None:
         snapshot = A2uiSnapshot()
         case = fixture("snapshot")
