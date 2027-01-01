@@ -5,8 +5,18 @@ import {
 import { validCheckPattern } from './validation-pattern.js';
 import { identifier } from './xid.js';
 import { isCalendarDate, isClockTime, isDateTime } from './clock-format.js';
-import { isArrayIndex, updateAtPointer, v1PointerParts } from './data-model.js';
-import { MAX_REPLAY_DEPTH, REPLAY_BODY_DEPTH, PROHIBITED_KEYS } from './data-path.js';
+import {
+  fitsV1PathSegment,
+  isArrayIndex,
+  MAX_V1_PATH_SEGMENTS,
+  updateAtPointer,
+  v1PointerParts,
+} from './data-model.js';
+import {
+  MAX_REPLAY_DEPTH,
+  REPLAY_BODY_DEPTH,
+  PROHIBITED_KEYS,
+} from './data-path.js';
 import {
   A2uiMessageSchema,
   type A2uiMessage,
@@ -1310,12 +1320,11 @@ function basicChildren(
   if (Array.isArray(node.tabs)) for (const tab of node.tabs) visit(tab.child);
 }
 
-const pathEncoder = new TextEncoder();
 function validBindingSegment(part: string): boolean {
-  return !PROHIBITED_KEYS.has(part) && pathEncoder.encode(part).length <= 1024;
+  return !PROHIBITED_KEYS.has(part) && fitsV1PathSegment(part);
 }
 function checkBindingPath(path: string): string[] {
-  const parts = v1PointerParts(path, true);
+  const parts = v1PointerParts(path, 'binding');
   if (parts.some((part) => PROHIBITED_KEYS.has(part)))
     throw new Error('invalid data binding path');
   return parts;
@@ -1344,7 +1353,7 @@ function validateTemplatePaths(
       }
       const parts = path === '.' ? [] : checkBindingPath(path);
       const resolved = path.startsWith('/') ? parts : [...base, ...parts];
-      if (resolved.length > 127)
+      if (resolved.length > MAX_V1_PATH_SEGMENTS)
         throw new Error('invalid resolved template path');
       let rows: unknown = data;
       for (const key of resolved) {
@@ -1362,7 +1371,10 @@ function validateTemplatePaths(
       for (const key of keys) {
         const segment = String(key);
         if (!segment) continue;
-        if (resolved.length >= 127 || !validBindingSegment(segment))
+        if (
+          resolved.length >= MAX_V1_PATH_SEGMENTS ||
+          !validBindingSegment(segment)
+        )
           throw new Error('invalid resolved template path');
         if (pending.length + visited >= 10000)
           throw new Error('template expansion exceeds limit');

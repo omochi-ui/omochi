@@ -39,7 +39,7 @@ export function planDataPatch(
   value?: unknown,
   modern = false,
 ): DataPatchPlan {
-  const parts = dataPath(path, modern);
+  const parts = dataPath(path, modern, resolved);
   if (modern) {
     if (
       !parts.length &&

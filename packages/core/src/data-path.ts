@@ -19,10 +19,16 @@ export const PROHIBITED_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 /** 1.0 ignores empty segments but still bounds the original wire string. */
-export function dataPath(path: string, modern = false): readonly string[] {
+export function dataPath(
+  path: string,
+  modern = false,
+  resolved = false,
+): readonly string[] {
   let parts: string[];
   try {
-    parts = modern ? v1PointerParts(path) : pointerParts(path);
+    parts = modern
+      ? v1PointerParts(path, resolved ? 'resolved' : 'wire')
+      : pointerParts(path);
   } catch {
     throw new SessionFault('ProtocolError');
   }
