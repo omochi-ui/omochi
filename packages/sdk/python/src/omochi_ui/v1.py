@@ -8,9 +8,10 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime
 from graphlib import CycleError, TopologicalSorter
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 from ._xid import IDENTIFIER
+from .catalog import _CheckReturn
 from .errors import DeclarationError, ProtocolError
 from .expression import encode_input
 
@@ -535,6 +536,13 @@ def _validate_hints(
         hint == "void" or (catalog == BASIC_V1 and name == "openUrl")
     ):
         raise DeclarationError("void call outside Action.functionCall")
+    if (
+        role == "condition"
+        and "returnType" in value
+        and hint not in get_args(_CheckReturn)
+        and not (name == "omochiMergeObjects" and hint == "object")
+    ):
+        raise DeclarationError("invalid function return type")
     if name == "omochiMergeObjects":
         if args.keys() != {"objects"} or not isinstance(args["objects"], list):
             raise DeclarationError("invalid merge objects arguments")
@@ -1205,7 +1213,7 @@ def properties(
         )
         call = isinstance(value, dict) and _is_call(value)
         if call and custom.get(path + ".~5") == "check-condition":
-            _validate_check_call(value, catalog)
+            _validate_hints(value, catalog, IndexScope(), "condition")
         if kind in _STRICT_EXPRESSION_SITES:
             if not isinstance(value, dict):
                 if not kind.endswith("-value") and not (
@@ -1227,8 +1235,17 @@ def properties(
                     site.startswith(record_path + ".") for site in binding_sites
                 ):
                     path = record_path
+                name = path + ".~6." + segment(value["call"]) if call else None
+                selected = (
+                    name
+                    if name
+                    and any(site.startswith(name + ".") for site in binding_sites)
+                    else None
+                )
                 for key, item in value.items():
                     check_bindings(field_path(path, key), item)
+                    if selected:
+                        check_bindings(field_path(selected, key), item)
 
     def encode(path: str, value: Any) -> Any:
         kind = custom.get(path)
@@ -1264,8 +1281,10 @@ def properties(
                 == "fields"
             )
             check_bindings(path, value)
-            check = path == "@checks.*.condition" or (
-                path == "checks.*.condition" and "checks" not in custom
+            check = (
+                custom.get(path + ".~5") == "check-condition"
+                or path == "@checks.*.condition"
+                or (path == "checks.*.condition" and "checks" not in custom)
             )
             role: _Role = "value"
             if action:

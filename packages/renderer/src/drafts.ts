@@ -32,10 +32,14 @@ const overflowWords = 1024;
 
 // The fallback only answers whether an ID might still guard a draft.
 // Collisions keep a restriction in force until its rebind can be verified.
-function overflowBits(id: string, path: string): [number, number] {
+function overflowBits(
+  id: string,
+  path: string,
+  scope: string,
+): [number, number] {
   let first = 2166136261;
   let second = 5381;
-  for (const value of [id, '\u0000', path]) {
+  for (const value of [id, '\u0000', path, '\u0000', scope]) {
     for (let i = 0; i < value.length; i++) {
       const ch = value.charCodeAt(i);
       first = Math.imul(first ^ ch, 16777619);
@@ -65,6 +69,24 @@ export function inputPath(context: DataContext, value: unknown) {
 
 function parentPath(path: string) {
   return path.slice(0, path.lastIndexOf('/'));
+}
+
+function fillsMapRow(
+  row: string,
+  write: string,
+  before: unknown,
+  after: unknown,
+  collection: unknown,
+) {
+  return (
+    row !== write &&
+    covers(row, write) &&
+    before === null &&
+    after != null &&
+    collection != null &&
+    typeof collection === 'object' &&
+    !Array.isArray(collection)
+  );
 }
 
 function covers(parent: string, path: string) {
@@ -282,7 +304,7 @@ type Draft = Ownership & {
   value: unknown;
   bytes: number;
   editors: Map<string, Editor>;
-  capacityBlocked?: 'disjoint-scope' | 'overlapping-scope';
+  capacityBlocked?: boolean;
 };
 
 function choiceValues(options: { value: string }[]) {
@@ -315,18 +337,21 @@ function saveRule({ type, properties }: Rule) {
   };
 }
 
-// Re-read the declaration and resolve relative bounds in the editor's row.
-// The editor can be unmounted by the time a confirmation screen submits.
-function reportCapacity(context: DataContext, error: SessionFault) {
+function reportEditorError(context: DataContext, error: SessionFault) {
   const surface = context.surface;
   if (surface)
     void surface.dispatchError({
-      code: 'CAPACITY_EXCEEDED',
+      code:
+        error.code === 'CapacityExceeded'
+          ? 'CAPACITY_EXCEEDED'
+          : 'VALIDATION_FAILED',
       surfaceId: surface.id,
       message: error.message,
     });
 }
 
+// Re-read the declaration and resolve relative bounds in the editor's row.
+// The editor can be unmounted by the time a confirmation screen submits.
 function validInput(context: DataContext, editor: Binding) {
   const { path } = editor;
   const surface = context.surface;
@@ -868,16 +893,22 @@ class SurfaceDrafts {
           } else {
             const overflow = (this.overflow ??= new Uint32Array(overflowWords));
             for (const [target, draft] of targets) {
-              for (const bit of overflowBits(editor.id, target))
-                overflow[bit >>> 5] = overflow[bit >>> 5]! | (1 << (bit & 31));
-              draft.capacityBlocked =
-                draft.capacityBlocked === 'overlapping-scope' ||
-                overlaps(target, pointer(editor.base))
-                  ? 'overlapping-scope'
-                  : 'disjoint-scope';
+              const base = pointer(editor.base);
+              // A relative binding can only overlap from a prefix of the
+              // draft or from inside it. Deeper bases can share one marker.
+              const scope = covers(target, base)
+                ? 'descendant'
+                : covers(base, target)
+                  ? base
+                  : 'disjoint';
+              for (const key of ['any', scope])
+                for (const bit of overflowBits(editor.id, target, key))
+                  overflow[bit >>> 5] =
+                    overflow[bit >>> 5]! | (1 << (bit & 31));
+              draft.capacityBlocked = true;
             }
           }
-          reportCapacity(context, new SessionFault('CapacityExceeded'));
+          reportEditorError(context, new SessionFault('CapacityExceeded'));
         } else {
           for (const [, draft] of targets) {
             draft.editors.set(editor.key, retained);
@@ -905,14 +936,9 @@ class SurfaceDrafts {
             : value;
         set.call(context, path, next);
       } catch (error) {
-        if (
-          !rejected ||
-          !(error instanceof SessionFault) ||
-          error.code !== 'CapacityExceeded'
-        )
-          throw error;
-        rejected(context.dataModel.get(context.resolvePath(path)));
-        reportCapacity(context, error);
+        rejected?.(context.dataModel.get(context.resolvePath(path)));
+        if (!rejected || !(error instanceof SessionFault)) throw error;
+        reportEditorError(context, error);
       } finally {
         this.source = [];
       }
@@ -1114,27 +1140,44 @@ class SurfaceDrafts {
     if (overflow && models) {
       for (const [path, draft] of edits) {
         if (!draft.capacityBlocked) continue;
+        const ancestors: string[] = [];
+        for (let base = path; base;) {
+          base = parentPath(base);
+          ancestors.push(base);
+        }
+        const mayGuard = (id: string, scope: string) =>
+          overflowBits(id, path, scope).every(
+            (bit) => overflow[bit >>> 5]! & (1 << (bit & 31)),
+          );
         let possible = false;
         for (const [id, component] of models.entries) {
-          if (
-            !overflowBits(id, path).every(
-              (bit) => overflow[bit >>> 5]! & (1 << (bit & 31)),
-            )
-          )
-            continue;
+          if (!mayGuard(id, 'any')) continue;
           const props = changes.get(id) ?? component.properties;
+          if (!('value' in props)) {
+            // A hidden declaration without its old input still owns it.
+            possible = true;
+            break;
+          }
           const binding = props.value;
-          // Relative bindings stay below their captured scopes. An
-          // absolute binding can be checked directly against the draft.
+          if (!binding || typeof binding !== 'object' || !('@path' in binding))
+            continue;
+          const next = binding['@path'];
           if (
-            !('value' in props) ||
-            (binding &&
-              typeof binding === 'object' &&
-              '@path' in binding &&
-              (typeof binding['@path'] !== 'string' ||
-                (binding['@path'].startsWith('/')
-                  ? overlaps(path, pointer(binding['@path']))
-                  : draft.capacityBlocked === 'overlapping-scope')))
+            typeof next !== 'string' ||
+            (next.startsWith('/')
+              ? overlaps(path, pointer(next))
+              : mayGuard(id, 'descendant') ||
+                ancestors.some(
+                  (base) =>
+                    mayGuard(id, base) &&
+                    overlaps(
+                      path,
+                      inputPath(
+                        new DataContext(this.model, base || '/'),
+                        binding,
+                      )!,
+                    ),
+                ))
           ) {
             possible = true;
             break;
@@ -1502,6 +1545,13 @@ class SurfaceDrafts {
     const replacedConfirmedRow = (row: string) =>
       row !== update &&
       covers(row, update) &&
+      !fillsMapRow(
+        row,
+        update,
+        old.get(row),
+        lookup(after, row),
+        old.get(parentPath(row)),
+      ) &&
       replacedRowValue(old.get(row), lookup(after, row));
     const fillsVacancy = (row: string) =>
       row !== update &&
@@ -1678,7 +1728,15 @@ class SurfaceDrafts {
               return (
                 // A mounted null slot still renders its child templates.
                 next === undefined ||
-                (replacedRowValue(previous, next) && !visible(scope))
+                (replacedRowValue(previous, next) &&
+                  !fillsMapRow(
+                    row,
+                    this.installingRoot?.target ?? '',
+                    previous,
+                    next,
+                    this.model.get(parentPath(row)),
+                  ) &&
+                  !visible(scope))
               );
             }),
           ),
