@@ -45,6 +45,7 @@ pub(super) enum WireType {
     Call,
     Dynamic(Kinds),
     DynamicValue,
+    CheckCondition,
     Fields,
     Record(&'static [(&'static str, WireType)]),
 }
@@ -70,7 +71,9 @@ impl WireType {
                     Record(&[("userMessage", Dynamic(STRING)), ("context", Fields)]),
                 ),
             ]),
-            "CheckRule" if reference.starts_with(COMMON_1) => Record(&[("condition", Dynamic(0))]),
+            "CheckRule" if reference.starts_with(COMMON_1) => {
+                Record(&[("condition", CheckCondition)])
+            }
             "CheckRule" => Record(&[("condition", Dynamic(BOOLEAN))]),
             "AccessibilityAttributes" => Record(&[
                 ("label", Dynamic(STRING)),
@@ -125,7 +128,10 @@ impl WireType {
                     let role = match member {
                         Self::Binding => Some("binding"),
                         Self::Call => Some("call"),
-                        Self::Dynamic(0) => Some("expression-object"),
+                        Self::CheckCondition => {
+                            add_site(out, format!("{field}.~5"), "check-condition")?;
+                            Some("expression-object")
+                        }
                         Self::Dynamic(_) => Some("expression-value"),
                         _ => None,
                     };
@@ -334,16 +340,32 @@ impl<'a> Constraints<'a> {
         // for the same child. Keep the union of those admissible forms.
         for (_, branches) in &self.alternatives {
             let mut merged = Sites::new();
-            for (_, branch) in branches.iter() {
+            for (schema, branch) in branches.iter() {
                 if branch.kinds() & kinds == 0 {
                     continue;
                 }
                 let mut sites = Sites::new();
                 branch.sites_for(path, &mut sites, kinds)?;
+                let record = out.get(path) == Some(&"expression")
+                    && super::expression_fields(
+                        schema,
+                        &super::conversion_sites(
+                            &branch.conversions(path, Vec::new(), kinds)?,
+                            path,
+                        )?,
+                        path,
+                    );
                 for (site, role) in sites {
-                    if site == path || !is_expression_site(role) {
+                    if site == path || !(is_expression_site(role) || role == "check-condition") {
                         continue;
                     }
+                    // These constraints belong only to the literal record.
+                    // A function's own argument constraints use the ordinary paths.
+                    let site = if record {
+                        format!("{path}.~4{}", &site[path.len()..])
+                    } else {
+                        site
+                    };
                     merged
                         .entry(site)
                         .and_modify(|old| *old = union_site(old, role))
@@ -355,9 +377,9 @@ impl<'a> Constraints<'a> {
                     if is_expression_site(existing) {
                         *existing = union_site(existing, role);
                     }
-                } else if out.get(path) == Some(&"expression") {
-                    // A disjoint literal record can share recursive encoding
-                    // with a binding. Its fields still need shape validation.
+                } else if out.get(path).is_some_and(|role| is_expression_site(role)) {
+                    // The enclosing expression encodes its descendants.
+                    // Keep the validators of the branch that owns them.
                     out.insert(site, role);
                 }
             }
@@ -428,6 +450,11 @@ impl<'a> Constraints<'a> {
             .next()
             .is_some_and(|(name, _)| name.starts_with(&prefix))
         {
+            return Ok(());
+        }
+        // The outer shape already selects which set of child roles applies.
+        // Projecting same-named fields across both branches would mix them.
+        if has_site(out, &format!("{prefix}~4")) {
             return Ok(());
         }
         let mut names = BTreeSet::new();
@@ -596,7 +623,7 @@ impl<'a> Constraints<'a> {
         let direct = self.wire_types().filter_map(|wire| match wire {
             WireType::Binding => Some(FIRST_KEY),
             WireType::Call => Some(SECOND_KEY),
-            WireType::Dynamic(_) if kind == OBJECT => Some(BOTH_KEYS),
+            WireType::Dynamic(_) | WireType::CheckCondition if kind == OBJECT => Some(BOTH_KEYS),
             _ => None,
         });
         let groups = self.alternatives.iter().filter_map(|(_, branches)| {
@@ -610,7 +637,18 @@ impl<'a> Constraints<'a> {
             }
             (roles != 0).then_some(roles)
         });
-        match direct.chain(groups).reduce(|a, b| a & b)? {
+        let roles = direct.chain(groups).reduce(|a, b| a & b)?;
+        let masks = self.required_masks(["@path", "@call"], None);
+        let required = if masks.is_empty() {
+            0
+        } else if masks.iter().all(|mask| mask & FIRST_KEY != 0) {
+            FIRST_KEY
+        } else if masks.iter().all(|mask| mask & SECOND_KEY != 0) {
+            SECOND_KEY
+        } else {
+            BOTH_KEYS
+        };
+        match roles & required {
             FIRST_KEY => Some(Expression::Binding),
             SECOND_KEY => Some(Expression::Call),
             BOTH_KEYS => Some(Expression::BindingOrCall),
@@ -670,6 +708,7 @@ impl<'a> Constraints<'a> {
         // A constraint on a named field can be outside the union of the
         // objects defining it. Inspect the projected layers at this position,
         // not the original alternative from an enclosing object.
+        let expression = self.expression(OBJECT);
         for (keyword, choices) in &self.alternatives {
             let projected: Rc<[_]> = choices
                 .iter()
@@ -680,6 +719,15 @@ impl<'a> Constraints<'a> {
                         OBJECT
                     };
                     branch.kinds() & container != 0
+                        && !(container == OBJECT
+                            && expression.is_some()
+                            && branch.layers.iter().any(|layer| {
+                                layer["required"].as_array().is_some_and(|keys| {
+                                    keys.iter().filter_map(Value::as_str).any(|key| {
+                                        !matches!(key, "@path" | "@call" | "args" | "catalogId")
+                                    })
+                                })
+                            }))
                 })
                 .map(|(schema, branch)| (*schema, branch.child(position)))
                 .collect();
@@ -793,11 +841,7 @@ impl Type {
         }
         if let Some(reference) = schema["$ref"].as_str() {
             if reference.starts_with(COMMON_1) && common_name(reference) == Some("CheckRule") {
-                return Ok(Self::Named([
-                    "ExpressionFields<Omit<CheckRule, \"condition\"> & { condition: DataBinding | FunctionCall }>",
-                    "dict[str, Any]",
-                    "Value",
-                ]));
+                return Ok(Self::Named(["V1CheckRule", "V1CheckRule", "Value"]));
             }
             return Ok(Self::Named(
                 common_name(reference)
@@ -1090,7 +1134,7 @@ impl Property {
         // roles requiring a different conversion would silently be skipped.
         let mut inherited = BTreeSet::new();
         for (site, role) in &sites {
-            if *role == "literal" {
+            if matches!(*role, "literal" | "check-condition") {
                 continue;
             }
             for (at, _) in site.match_indices('.') {

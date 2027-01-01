@@ -124,7 +124,9 @@
       "action": { "functionCall": { "call": "openUrl", "args": { "url": "https://example.com/a b" }, "returnType": "void" } }
     }, "slots": [{ "kind": "single", "path": "/child", "nodes": [
       { "key": "ok", "component": "Text", "props": { "text": "Open" } }
-    ] }] }
+    ] }] },
+    {"key":"root","component":"Button","props":{"action":{"functionCall":{"call":"openUrl","args":{"url":{"call":"myCheck","args":{"value":"x"},"returnType":null}},"returnType":"void"}}},"slots":[{"kind":"single","path":"/child","nodes":[{"key":"label","component":"Text","props":{"text":"Open"}}]}]},
+    {"key":"root","component":"Button","props":{"action":{"functionCall":{"call":"openUrl","args":{"url":{"call":"myCheck","args":{"value":"x"},"returnType":true}},"returnType":"void"}}},"slots":[{"kind":"single","path":"/child","nodes":[{"key":"label","component":"Text","props":{"text":"Open"}}]}]}
   ],
   "graph": {
     "initial": [
@@ -158,7 +160,7 @@
   },
   "indexScope": {
     "initial": [
-      { "id": "root", "component": "Column", "children": ["list", "nested", "label", "alternate", "outer", "inner"] },
+      { "id": "root", "component": "Column", "children": ["list", "nested", "label", "alternate", "outer", "inner", "providerList"] },
       { "id": "outer", "component": "List", "children": { "path": "/s/valid", "componentId": "inner" } },
       { "id": "inner", "component": "List", "children": { "path": "r/valid", "componentId": "flag" } },
       { "id": "flag", "component": "CheckBox", "label": "Flag", "value": false, "@checks": [
@@ -170,7 +172,9 @@
       { "id": "nested", "component": "List", "children": { "path": "/orders/items", "componentId": "both" } },
       { "@checks": [{"condition": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "r"}, {"@path": "/r"}]}}}], "id": "save", "component": "Button", "child": "label", "action": { "event": { "name": "save", "context": { "independent":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/form"},{"name":{"@path":"form/name"}}]}}, "input":{"@call":"omochiMergeObjects","args":{"objects":[{"pos":{"@call":"@index","args":{"offset":{"@path":"offset"}}}},{"size":{"@call":"length","args":{"value":{"@path":"offset"},"min":1}}}]}} } } } },
       { "id": "label", "component": "Text", "text": "Save", "@metadata": { "extensions": { "data": { "@call": "@index" } } } },
-      { "id": "other", "component": "Text", "text": { "@call": "formatNumber", "args": { "value": { "@call": "@index" } } } }
+      { "id": "other", "component": "Text", "text": { "@call": "formatNumber", "args": { "value": { "@call": "@index" } } } },
+      {"id":"providerList","component":"List","children":{"path":"/x/valid","componentId":"providerButton"}},
+      {"id":"providerButton","component":"Button","child":"label","@checks":[{"condition":{"@call":"and","args":{"values":[{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/a"},{"@path":"/b"}]}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/c"},{"@path":"/d"}]}},{"@call":"required","args":{"value":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/x"},{"@path":"/a"}]}}}},{"@call":"required","args":{"value":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/x"},{"@path":"/c"}]}}}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/b"},{"@path":"/e"}]}}]}}}],"action":{"event":{"name":"save","context":{}}}}
     ],
     "invalid": [
       { "id": "flag", "component": "CheckBox", "label":"Flag", "value":false, "@checks":[{"condition":{"@call":"omochiMergeObjects","args":{"objects":[{"valid":{"@path":"flag"},"pos":{"@call":"@index","args":{"offset":{"@path":"flag"}}}}]}}}] },
@@ -185,7 +189,9 @@
       { "id": "list", "component": "List", "children": { "path": "/r/valid", "componentId": "shared" } },
       { "id": "list", "component": "List", "children": ["save"] },
       { "id": "root", "component": "Row", "children": ["save", "list"] },
-      { "id": "root", "component": "Tabs", "tabs": [{ "title": "Other", "child": "other" }] }
+      { "id": "root", "component": "Tabs", "tabs": [{ "title": "Other", "child": "other" }] },
+      {"id":"providerButton","component":"Button","child":"label","@checks":[{"condition":{"@call":"and","args":{"values":[{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/a"},{"@path":"/b"}]}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/c"},{"@path":"/d"}]}},{"@call":"required","args":{"value":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/x"},{"@path":"/a"}]}}}},{"@call":"required","args":{"value":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/x"},{"@path":"/c"}]}}}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/b"},{"@path":"/d"}]}}]}}}],"action":{"event":{"name":"save","context":{}}}},
+      {"id":"providerButton","component":"Button","child":"label","@checks":[{"condition":{"@call":"and","args":{"values":[{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/a"},{"@path":"/b"}]}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/c"},{"@path":"/d"}]}},{"@call":"required","args":{"value":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/x"},{"@path":"/a"}]}}}},{"@call":"required","args":{"value":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/x"},{"@path":"/c"}]}}}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/b"},{"@path":"/e"}]}}]}}}],"action":{"functionCall":{"@call":"openUrl","args":{"url":{"@path":"constructor/url"}}}}}
     ],
     "corrected": [
       { "id": "list", "component": "List", "children": ["save"] },
@@ -361,7 +367,8 @@
     { "id": "root", "component": "ChoicePicker", "options": [], "value": [], "variant": "single" },
     { "id": "root", "component": "ChoicePicker", "options": [], "value": [], "displayStyle": "list" },
     { "id": "root", "component": "Slider", "value": 1, "max": 2, "steps": 0 },
-    { "id": "root", "component": "Slider", "value": 1, "max": 2, "steps": 1.5 }
+    { "id": "root", "component": "Slider", "value": 1, "max": 2, "steps": 1.5 },
+    {"id":"root","component":"Slider","min":0,"max":10,"value":{"@path":"/"}}
   ],
   "expectedData": {
     "items": [

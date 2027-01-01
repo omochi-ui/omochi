@@ -4,7 +4,7 @@
     "id": "x61",
     "caption": { "@path": "/title" },
     "label": { "path": "/literal" },
-    "name": "add",
+    "name": { "@call": "getIcon", "args": { "icon": { "@path": "/icon" } } },
     "targets": false,
     "selection": { "@path": "/name" },
     "source": { "@path": "/name" },
@@ -35,7 +35,7 @@
     },
     "caption": { "@path": "/title" },
     "label": { "path": "/literal" },
-    "name": { "svgPath": { "@path": "/svg" }, "path": { "@path": "/title" } },
+    "name": { "svgPath": { "@path": "/svg" }, "args": { "@path": "/title" } },
     "targets": { "componentId": "x61", "path": "/rows" }
   }
 ]
