@@ -991,7 +991,8 @@ def _validate_template_data_updates(
 def _template_updates_commute(data: Any, left: str, right: str) -> bool:
     if "/" in (left, right):
         return False
-    left_parts, right_parts = _pointer_parts(left), _pointer_parts(right)
+    left_parts = [part for part in _pointer_parts(left) if part]
+    right_parts = [part for part in _pointer_parts(right) if part]
     for at, (a, b) in enumerate(zip(left_parts, right_parts)):
         if a != b:
             return isinstance(_read_template_model(data, left_parts[:at]), dict)
