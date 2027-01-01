@@ -193,42 +193,60 @@ void main() {
     expect(live.get('/selection'), 'for B');
   });
 
-  test('revoking a draft checks projected siblings outside the write path', () {
-    final live = core.DataModel({
-      'groups': [
-        {'name': 'A'},
-        {'name': 'B'},
-      ],
-      'flags': [
-        {'id': 'X'},
-      ],
-      'selection': 'original',
-    });
-    addTearDown(live.dispose);
-    final initial = DraftState(live.get('/')).edit(
-      live,
-      '/groups/0/name',
-      'C',
-      source,
-      owners: [(template: 'flags', collection: '/flags', row: '/flags/0')],
+  for (final local in [false, true]) {
+    test(
+      'revoking a draft checks projected siblings outside the write path (local=$local)',
+      () {
+        final live = core.DataModel({
+          'groups': [
+            {'name': 'A'},
+            {'name': 'B'},
+          ],
+          'flags': [
+            {'id': 'X'},
+          ],
+          'boxes': [{}],
+          'selection': 'original',
+        });
+        addTearDown(live.dispose);
+        final initial = DraftState(live.get('/')).edit(
+          live,
+          '/groups/0/name',
+          'C',
+          source,
+          owners: [(template: 'flags', collection: '/flags', row: '/flags/0')],
+        );
+        live.set('/', initial.data);
+        final sibling = initial.state.edit(live, '/groups/1/name', 'A', source);
+        live.set('/', sibling.data);
+        final external = sibling.state.edit(
+          live,
+          '/selection',
+          'draft',
+          source,
+          owners: [
+            (template: 'groups', collection: '/groups', row: '/groups/1'),
+          ],
+        );
+        live.set('/', external.data);
+        final plan = local
+            ? external.state.edit(
+                live,
+                '/flags/0/id',
+                'Y',
+                source,
+                owners: [
+                  (template: 'boxes', collection: '/boxes', row: '/boxes/0'),
+                ],
+              )
+            : external.state.server(live, {
+                'path': '/flags/0/id',
+                'value': 'Y',
+              });
+        expect(plan.data['selection'], 'original');
+      },
     );
-    live.set('/', initial.data);
-    final sibling = initial.state.edit(live, '/groups/1/name', 'A', source);
-    live.set('/', sibling.data);
-    final external = sibling.state.edit(
-      live,
-      '/selection',
-      'draft',
-      source,
-      owners: [(template: 'groups', collection: '/groups', row: '/groups/1')],
-    );
-    live.set('/', external.data);
-    final plan = external.state.server(live, {
-      'path': '/flags/0/id',
-      'value': 'Y',
-    });
-    expect(plan.data['selection'], 'original');
-  });
+  }
 
   for (final wasMap in [false, true]) {
     test('a sibling becomes identical after hiding a list (map: $wasMap)', () {

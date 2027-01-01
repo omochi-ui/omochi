@@ -739,8 +739,9 @@ class DraftState {
     core.DataModel? previous,
     String changedPath = '',
     DraftInvalidation invalidated = const DraftInvalidation(),
-    Set<String>? receivedMaps,
+    Set<String>? projectionMaps,
     Iterable<String> templateRows = const [],
+    String? ownWrite,
   }) {
     // Reproject dormant edits when the provider of a temporary ID is
     // changed or removed. Only confirm edits against the server model.
@@ -775,7 +776,9 @@ class DraftState {
           rebuild = true;
           continue;
         }
-        if (previous != null && receivedMaps != null) {
+        if (previous != null &&
+            projectionMaps != null &&
+            (ownWrite == null || data == null)) {
           final (rows, groups) = _invalidatedRows(
             previous,
             projection,
@@ -786,7 +789,7 @@ class DraftState {
                     inactive.contains(key) != _inactive.contains(key))
                   key,
             },
-            receivedMaps,
+            projectionMaps,
             templateRows,
           );
           if (rows.isNotEmpty || groups.isNotEmpty) {
@@ -807,6 +810,7 @@ class DraftState {
             final count = edits.length;
             edits.removeWhere(
               (key, edit) =>
+                  key != ownWrite &&
                   _losesOwner(key, edit, ambiguity.forMaps(edit.maps)),
             );
             if (count != edits.length) {
@@ -1076,6 +1080,9 @@ class DraftState {
         firstNamedId: firstNamedId,
         identifiedGroups: groups,
       ),
+      projectionMaps: rowMaps,
+      templateRows: boundRows,
+      ownWrite: path,
     );
   }
 
@@ -1260,7 +1267,7 @@ class DraftState {
       previous: live,
       changedPath: path,
       invalidated: reset,
-      receivedMaps: {
+      projectionMaps: {
         ...collections,
         ...changes.values.expand((change) => change.maps),
         ...ruleMaps,
