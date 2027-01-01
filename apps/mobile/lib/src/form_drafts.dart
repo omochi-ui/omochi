@@ -144,6 +144,7 @@ DraftInvalidation _invalidatedRows(
       retiredRows: retired,
       filledRows: plan.invalidated.filledRows,
       firstNamedId: plan.invalidated.firstNamedId,
+      identifiedGroups: plan.invalidated.identifiedGroups,
     );
   } finally {
     next.dispose();
@@ -701,7 +702,7 @@ class FormDrafts {
         edited: canonicalPointer(path),
         invalidated: invalidated,
       );
-      advanceDraftVersion(model);
+      advanceDraftVersion(model, invalidated: invalidated);
     });
   }
 

@@ -59,6 +59,7 @@ void main() {
           {'id': 'common', 'ja': 'B'},
         ],
       });
+      addTearDown(live.dispose);
       final edit = DraftState(live.get('/')).edit(
         live,
         '/items/0/ja',
@@ -69,13 +70,83 @@ void main() {
         },
       );
       live.set('/', edit.data);
-      final plan = edit.state.server(live, {
+      final newRecord = edit.state.edit(live, '/items/1/n', 'memo', source);
+      live.set('/', newRecord.data);
+      final plan = newRecord.state.server(live, {
         'path': '/items/1/ja',
         'value': 'A',
       });
       expect(plan.state.changes.containsKey('/items/0/ja'), !wasMap);
+      expect(plan.state.changes['/items/1/n']?.value, 'memo');
     });
   }
+
+  for (final (initial, key, external) in [
+    ([null], '0', 'original'),
+    ([<String, Object?>{}], '0', 'memo'),
+    ({'A': null}, 'A', 'memo'),
+  ]) {
+    test('a local child write protects only the current owner ($initial)', () {
+      final live = core.DataModel({'groups': initial, 'selection': 'original'});
+      addTearDown(live.dispose);
+      final row = '/groups/$key';
+      final owners = [(template: 'rows', collection: '/groups', row: row)];
+      final owned = DraftState(live.get('/'))
+          .edit(live, '/selection', 'memo', source, owners: owners);
+      live.set('/', owned.data);
+      final note = owned.state.edit(
+        live,
+        '$row/note',
+        'added',
+        source,
+        owners: owners,
+      );
+      live.set('/', note.data);
+      expect(live.get('/selection'), external);
+      expect(live.get('$row/note'), 'added');
+      expect(
+        note.invalidated.filledRows,
+        external == 'original' ? {row} : isEmpty,
+      );
+    });
+  }
+
+  test('retiring a watcher does not interrupt the remaining callbacks', () {
+    final live = core.DataModel({});
+    addTearDown(live.dispose);
+    var calls = 0;
+    late final void Function() stop;
+    stop = watchDraftVersion(live, {}, {}, (_, _) => stop());
+    addTearDown(watchDraftVersion(live, {}, {}, (_, _) => calls++));
+    advanceDraftVersion(live);
+    advanceDraftVersion(live);
+    expect(calls, 2);
+  });
+
+  test('watchers without vacancies share the common invalidation paths', () {
+    final live = core.DataModel({});
+    addTearDown(live.dispose);
+    final paths = {for (var i = 0; i < 10000; i++) '/items/$i'};
+    final changes = DraftInvalidation.patch(
+      paths,
+      null,
+      filledRows: {'/groups/0'},
+    );
+    final seen = <Set<String>>[];
+    for (var i = 0; i < 2; i++) {
+      addTearDown(
+        watchDraftVersion(live, {}, {}, (paths, _) => seen.add(paths)),
+      );
+    }
+    addTearDown(
+      watchDraftVersion(live, {}, {'/groups/0'}, (paths, _) => seen.add(paths)),
+    );
+    advanceDraftVersion(live, invalidated: changes);
+    expect(seen, hasLength(3));
+    expect(seen[0], same(paths));
+    expect(seen[1], same(paths));
+    expect(seen[2], contains('/groups/0'));
+  });
 
   for (final sparse in [false, true]) {
     test(

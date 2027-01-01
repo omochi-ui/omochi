@@ -127,6 +127,14 @@ candidate before publishing or notifying. Reset only the changed local
 key and preserve drafts on other keys. Keep the v0.9 distinction between
 an absent value and an explicit null.
 
+Basic template expansion checks row keys and the composed segment depth of
+relative bindings against the candidate model. Paths may contain up to 127
+decoded segments, including any collection and row prefix. A Basic template
+graph may expand to at most 10,000 component occurrences, including the root,
+repeated references and references without definitions. Reject an oversized
+expansion regardless of the order of map keys. SDK reconciliation validates
+each emitted state in the chosen update order before advancing its diff baseline.
+
 ## Conformance
 
 Run `bun scripts/check-a2ui-v1.mjs /path/to/a2ui` from this repository.

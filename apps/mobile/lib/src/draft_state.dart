@@ -57,13 +57,9 @@ Set<String> captureVacantRows(
 bool fillsDraftVacancy(
   String row,
   String path,
-  core.DataModel before,
-  core.DataModel after,
-) =>
-    row != path &&
-    _covers(row, path) &&
-    before.get(row) == null &&
-    after.get(row) != null;
+  Object? before,
+  bool populated,
+) => row != path && _covers(row, path) && before == null && populated;
 
 // A child write fills the value of a named map row without changing its key.
 bool fillsNamedRow(
@@ -73,11 +69,8 @@ bool fillsNamedRow(
   String path,
 ) =>
     row.isNotEmpty &&
-    row != path &&
-    _covers(row, path) &&
     before.hasPath(row) &&
-    before.get(row) == null &&
-    after.get(row) != null &&
+    fillsDraftVacancy(row, path, before.get(row), after.get(row) != null) &&
     before.get(_parent(row)) is Map;
 
 // After a template is replaced by static children, an earlier edit may
@@ -88,6 +81,7 @@ class DraftInvalidation {
       retiredRows = null,
       filledRows = const {},
       firstNamedId = null,
+      identifiedGroups = const {},
       _recordPaths = paths;
   DraftInvalidation.patch(
     this.paths,
@@ -95,6 +89,7 @@ class DraftInvalidation {
     this.retiredRows,
     this.filledRows = const {},
     this.firstNamedId,
+    this.identifiedGroups = const {},
   }) : _recordPaths = record == null ? paths : {...paths, record};
   final Set<String> paths;
   final String? record;
@@ -103,14 +98,39 @@ class DraftInvalidation {
   final Set<String>? retiredRows;
   final Set<String> filledRows;
   final String? firstNamedId;
+  final Map<String, Set<String>> identifiedGroups;
 
   bool keepsNamedRow(Set<String> maps) =>
       firstNamedId != null && maps.contains(_parent(firstNamedId!));
 
-  Set<String> forMaps(Set<String> maps) =>
-      record == null || maps.contains(record) || keepsNamedRow(maps)
-      ? paths
-      : _recordPaths;
+  Set<String> forMaps(Set<String> maps) {
+    final common =
+        record == null || maps.contains(record) || keepsNamedRow(maps)
+        ? paths
+        : _recordPaths;
+    if (identifiedGroups.isEmpty) return common;
+    Set<String>? expanded;
+    Set<Set<String>>? groups;
+    for (final map in maps) {
+      final group = identifiedGroups[map];
+      if (group != null && (groups ??= {}).add(group)) {
+        (expanded ??= {...common}).addAll(group);
+      }
+    }
+    return expanded ?? common;
+  }
+
+  Set<String> forSite(Set<String> maps, Set<String> vacantRows) {
+    final common = forMaps(maps);
+    if (filledRows.isEmpty || vacantRows.isEmpty) return common;
+    Set<String>? expanded;
+    for (final row in vacantRows) {
+      if (filledRows.contains(row) && !common.contains(row)) {
+        (expanded ??= {...common}).add(row);
+      }
+    }
+    return expanded ?? common;
+  }
 }
 
 typedef DraftChange = ({
@@ -260,8 +280,8 @@ DraftInvalidation _invalidated(
           before.get(_parent(path)) == null &&
               recordId(after.get(path)) == null &&
               recordId(live.get(path)) != null);
-  bool identifiedById(String row) => isRecordPath(row, const [], rowMaps);
   final invalidated = <String>{};
+  final identifiedGroups = <String, Set<String>>{};
   final arrays = <String>{};
   var prefix = '';
   for (final segment in path.split('/').where((s) => s.isNotEmpty)) {
@@ -298,18 +318,25 @@ DraftInvalidation _invalidated(
     for (final entry in groups.entries) {
       final indices = entry.value;
       if (indices.length < 2) continue;
-      final paths = indices.map((i) => '$parent/$i');
-      if (recordId(entry.key['id']) != null && paths.every(identifiedById)) {
-        continue;
-      }
+      final paths = {for (final i in indices) '$parent/$i'};
       if (paths.any((key) => !sameValue(before.get(key), entry.key))) {
-        invalidated.addAll(paths);
+        if (recordId(entry.key['id']) == null) {
+          invalidated.addAll(paths);
+        } else if (paths.any(rowMaps.contains)) {
+          for (final row in paths) {
+            identifiedGroups[row] = paths;
+          }
+        }
       }
     }
   }
   // Compare enclosing records on the confirmed models, including when the
   // server replaced a whole array. A retained map's id is still a row key.
   final retired = {...invalidated, ...filledRows};
+  for (final group
+      in collections.map((map) => identifiedGroups[map]).nonNulls.toSet()) {
+    retired.addAll(group);
+  }
   for (final row in templateRows) {
     if (!overlappingDraftPaths(path, row)) continue;
     if (before.hasPath(row) && missingDraftRow(before, after, row)) {
@@ -351,6 +378,7 @@ DraftInvalidation _invalidated(
     retiredRows: retired,
     filledRows: filledRows,
     firstNamedId: firstNamedId,
+    identifiedGroups: identifiedGroups,
   );
 }
 
@@ -703,37 +731,60 @@ class DraftState {
     final changedId =
         path.endsWith('/id') && recordId(live.get(path)) != recordId(value);
     var rebuild = value == null;
+    final data = patchedModel(live.get('/'), {'path': pointer, 'value': value});
+    final filledRows = <String>{};
+    for (var row = path; row.isNotEmpty;) {
+      row = _parent(row);
+      if (row.isNotEmpty &&
+          live.get(_parent(row)) is List &&
+          fillsDraftVacancy(row, path, live.get(row), value != null)) {
+        filledRows.add(row);
+      }
+    }
     // A choice picker can replace a complete collection. Compare only the
     // actual owning rows, including those whose editors are not mounted.
     core.DataModel? replacement;
     bool replaced(String base) {
       if (!_covers(path, base)) return false;
+      if (value == null) return true;
       final next = replacement ??= core.DataModel({'v': value});
       final row = '/v${base.substring(path.length)}';
-      return !next.hasPath(row) || !sameValue(live.get(base), next.get(row));
+      return !next.hasPath(row) ||
+          !sameValue(live.get(base), next.get(row)) ||
+          base.isNotEmpty &&
+              _covers(path, _parent(base)) &&
+              (live.get(_parent(base)) is List) !=
+                  (next.get(_parent(row)) is List);
     }
 
-    for (final entry in changes.entries) {
-      final key = entry.key;
-      final change = entry.value;
-      if (key != path &&
-          overlappingDraftPaths(path, key) &&
-          (change.source.base != base || !listEquals(change.owners, owners))) {
-        throw core.A2uiDataError(
-          'Conflicting row for a nested input',
-          path: pointer,
-        );
+    final Set<String> invalidated;
+    try {
+      for (final entry in changes.entries) {
+        final key = entry.key;
+        final change = entry.value;
+        if (key != path &&
+            overlappingDraftPaths(path, key) &&
+            (change.source.base != base ||
+                !listEquals(change.owners, owners))) {
+          throw core.A2uiDataError(
+            'Conflicting row for a nested input',
+            path: pointer,
+          );
+        }
+        if (_covers(path, key) ||
+            changedId && change.dependencies.containsKey(path) ||
+            change.owners.any((owner) => replaced(owner.row)) ||
+            change.vacantRows.any(
+              (row) => filledRows.contains(row) && !_covers(row, key),
+            )) {
+          edits.remove(key);
+          if (key != path) rebuild = true;
+        }
       }
-      if (_covers(path, key) ||
-          changedId && change.dependencies.containsKey(path) ||
-          change.owners.any((owner) => replaced(owner.row))) {
-        edits.remove(key);
-        if (key != path) rebuild = true;
-      }
+      invalidated = boundRows.where(replaced).toSet();
+    } finally {
+      replacement?.dispose();
     }
-    final invalidated = boundRows.where(replaced).toSet();
-    replacement?.dispose();
-    final data = patchedModel(live.get('/'), {'path': pointer, 'value': value});
     final prior = changes[path];
     final binding =
         replacesPreviousSource ||
@@ -774,7 +825,11 @@ class DraftState {
       rebuild || reverted ? null : data,
       previous: live,
       changedPath: path,
-      invalidated: DraftInvalidation(invalidated),
+      invalidated: DraftInvalidation.patch(
+        invalidated,
+        null,
+        filledRows: filledRows,
+      ),
     );
   }
 
@@ -845,7 +900,13 @@ class DraftState {
       for (final row in vacantTemplateRows.followedBy(
         watchers?.expand((site) => site.vacantRows) ?? const <String>[],
       ))
-        if (fillsDraftVacancy(row, path, confirmed, server)) row,
+        if (fillsDraftVacancy(
+          row,
+          path,
+          confirmed.get(row),
+          server.get(row) != null,
+        ))
+          row,
     };
     final reset = _invalidated(
       confirmed,
@@ -894,8 +955,8 @@ class DraftState {
                                     fillsDraftVacancy(
                                       owner.row,
                                       path,
-                                      confirmed,
-                                      server,
+                                      confirmed.get(owner.row),
+                                      server.get(owner.row) != null,
                                     ))),
           )) {
         edits.remove(key);
@@ -998,11 +1059,12 @@ void advanceDraftVersion(
   final version = _version(model);
   version.number.value = version.number.peek() + 1;
   // Check each accepted change, even when two patches land before a frame.
-  for (final entry in version.watchers.entries) {
-    final site = entry.value;
-    entry.key({
-      ...invalidated.forMaps(site.maps),
-      ...invalidated.filledRows.intersection(site.vacantRows),
-    }, invalidated.keepsNamedRow(site.maps) ? invalidated.firstNamedId : null);
+  for (final watcher in version.watchers.keys.toList(growable: false)) {
+    final site = version.watchers[watcher];
+    if (site == null) continue;
+    watcher(
+      invalidated.forSite(site.maps, site.vacantRows),
+      invalidated.keepsNamedRow(site.maps) ? invalidated.firstNamedId : null,
+    );
   }
 }

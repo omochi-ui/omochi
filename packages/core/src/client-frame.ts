@@ -1,22 +1,8 @@
 import { A2uiClientMessageSchema } from '@a2ui/web_core/v0_9';
 
 import { validMetadata } from './a2ui-snapshot.js';
-function timestamp(value: unknown): boolean {
-  if (
-    typeof value !== 'string' ||
-    !/^\d{4}-\d\d-\d\d[Tt]\d\d:\d\d:\d\d(?:\.\d+)?(?:[zZ]|[+-]\d\d:\d\d)$/.test(
-      value,
-    )
-  )
-    return false;
-  const day = new Date(value.slice(0, 10));
-  return (
-    Number.isFinite(day.valueOf()) &&
-    day.toISOString().slice(0, 10) === value.slice(0, 10) &&
-    Number(value.slice(11, 13)) < 24 &&
-    Number.isFinite(Date.parse(value))
-  );
-}
+import { isActionTimestamp } from './clock-format.js';
+
 export type ClientFrame =
   | { ok: true; value: unknown }
   | { ok: false; code: 1003 | 1007; reason: string };
@@ -109,10 +95,10 @@ export function isV1Client(
   }
   if (
     (views && !views.has(payload.surfaceId)) ||
-    ['name', 'sourceComponentId', 'timestamp'].some(
-      (key) => typeof payload[key] !== 'string',
-    ) ||
-    !timestamp(payload.timestamp) ||
+    typeof payload.name !== 'string' ||
+    typeof payload.sourceComponentId !== 'string' ||
+    typeof payload.timestamp !== 'string' ||
+    !isActionTimestamp(payload.timestamp) ||
     ('metadata' in payload && !validMetadata(payload.metadata)) ||
     !payload.context ||
     typeof payload.context !== 'object' ||

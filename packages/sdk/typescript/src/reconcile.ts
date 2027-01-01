@@ -6,6 +6,8 @@ import {
   planDataPatch,
   updateOwnedV1Model,
   validateReplayDepth,
+  validateTemplateDataUpdates,
+  validateTemplatePaths,
 } from '@omochi-ui/core/browser';
 import { MERGE_OBJECTS_CAPABILITY } from './expression.js';
 import {
@@ -1624,6 +1626,61 @@ function hasUnsafeRowId(
   return unsafe.size > 0;
 }
 
+function orderTemplateUpdates(
+  messages: A2UIMessage[],
+  components: Map<string, JsonObject>,
+  previous: SurfaceSnapshot | undefined,
+) {
+  const updates = messages
+    .filter((message) => 'updateDataModel' in message)
+    .map(
+      (message) => message.updateDataModel as { path: string; value: unknown },
+    );
+  const hasTemplate = (nodes: Map<string, JsonObject>) =>
+    [...nodes.values()].some(
+      (node) =>
+        node.children !== null &&
+        typeof node.children === 'object' &&
+        !Array.isArray(node.children),
+    );
+  if (
+    !hasTemplate(components) &&
+    (!previous || !hasTemplate(previous.components))
+  )
+    return;
+  const componentIndex = messages.findIndex(
+    (message) => 'updateComponents' in message,
+  );
+  const data = previous && {
+    ...previous.data,
+    $local: Object.fromEntries(
+      Object.entries(previous.locals).map(([key, local]) => [
+        key,
+        local.initial,
+      ]),
+    ),
+  };
+  try {
+    validateTemplatePaths(components, data);
+    validateTemplateDataUpdates(components, data, updates);
+  } catch (cause) {
+    if (!previous || componentIndex < 0 || updates.length === 0)
+      throw new DeclarationError(String(cause));
+    try {
+      const candidate = validateTemplateDataUpdates(
+        previous.components,
+        data,
+        updates,
+      );
+      validateTemplatePaths(components, candidate);
+    } catch {
+      throw new DeclarationError(String(cause));
+    }
+    const [componentUpdate] = messages.splice(componentIndex, 1);
+    messages.push(componentUpdate!);
+  }
+}
+
 export class Reconciler {
   readonly capabilities: Set<string>;
   private readonly surfaces = new Map<string, SurfaceSnapshot>();
@@ -1815,6 +1872,12 @@ export class Reconciler {
         'use a string for an integer row ID outside the safe range',
       );
 
+    if (
+      this.version === '1.0' &&
+      (declaration.catalogId === BASIC_V1 ||
+        declaration.catalogId === BASIC_CATALOG.id)
+    )
+      orderTemplateUpdates(messages, components, previous);
     this.surfaces.set(surfaceId, {
       catalogId: declaration.catalogId,
       components,

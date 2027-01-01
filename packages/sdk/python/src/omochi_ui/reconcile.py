@@ -19,7 +19,12 @@ from .row_order import (
 from .row_order import (
     _key as row_key,
 )
-from .snapshot import _clone, _update_at_pointer
+from .snapshot import (
+    _clone,
+    _update_at_pointer,
+    _validate_template_data_updates,
+    _validate_template_paths,
+)
 from .v1 import BASIC_V1, IndexScope, _is_array_index
 from .wire import (
     PROTOCOL_VERSION,
@@ -1416,6 +1421,54 @@ def _has_unsafe_row_id(
     return bool(unsafe)
 
 
+def _order_template_updates(
+    messages: list[dict[str, Any]],
+    components: dict[str, dict[str, Any]],
+    previous: SurfaceSnapshot | None,
+) -> None:
+    if not any(
+        isinstance(node.get("children"), dict)
+        for nodes in (components, previous.components if previous else {})
+        for node in nodes.values()
+    ):
+        return
+    updates = [
+        message["updateDataModel"]
+        for message in messages
+        if "updateDataModel" in message
+    ]
+    component_index = next(
+        (
+            index
+            for index, message in enumerate(messages)
+            if "updateComponents" in message
+        ),
+        None,
+    )
+    data = (
+        {
+            **previous.data,
+            "$local": {key: local["initial"] for key, local in previous.locals.items()},
+        }
+        if previous
+        else None
+    )
+    try:
+        _validate_template_paths(components, data)
+        _validate_template_data_updates(components, data, updates)
+    except ValueError as exc:
+        if previous is None or component_index is None or not updates:
+            raise DeclarationError(str(exc)) from exc
+        try:
+            candidate = _validate_template_data_updates(
+                previous.components, data, updates
+            )
+            _validate_template_paths(components, candidate)
+        except ValueError:
+            raise DeclarationError(str(exc)) from exc
+        messages.append(messages.pop(component_index))
+
+
 class Reconciler:
     def __init__(
         self, capabilities: set[str] | None = None, *, version: WireVersion = "v0.9"
@@ -1555,6 +1608,11 @@ class Reconciler:
                 "use a string for an integer row ID outside the safe range"
             )
 
+        if self._version == "1.0" and declaration.catalog_id in (
+            STANDARD_CATALOG,
+            BASIC_V1,
+        ):
+            _order_template_updates(messages, components, previous)
         self._surfaces[surface_id] = SurfaceSnapshot(
             catalog_id=declaration.catalog_id,
             components=components,
