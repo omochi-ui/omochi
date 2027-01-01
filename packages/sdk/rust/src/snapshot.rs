@@ -1700,46 +1700,84 @@ pub(crate) fn order_template_components(
     data: Option<&Value>,
     updates: &mut [Value],
 ) -> Result<()> {
-    fn same_edges(before: &Value, after: &Value) -> bool {
-        ordinary_children(before.as_object().unwrap())
+    fn same_traversal(before: &Value, after: &Value) -> Result<bool> {
+        Ok(ordinary_children(before.as_object().unwrap())
             .eq(ordinary_children(after.as_object().unwrap()))
             && before["children"].as_object() == after["children"].as_object()
+            && relative_binding_depth(before)? == relative_binding_depth(after)?)
     }
     fn validate<'a>(
-        nodes: &HashMap<&'a str, &'a Value>,
+        mut candidate: HashMap<&'a str, &'a Value>,
         data: Option<&Value>,
         order: &'a [Value],
     ) -> Result<()> {
-        let mut candidate = nodes.clone();
         let mut pending = false;
         for node in order {
             let id = node["id"].as_str().unwrap();
-            if let Some(previous) = candidate.get(id) {
-                if same_edges(previous, node) {
-                    candidate.insert(id, node);
-                    continue;
-                }
-                // New definitions only grow expansion. Check the staged prefix
-                // before a changed definition can remove mounted edges.
-                if pending {
-                    validate_template_paths(&candidate, data)?;
-                }
+            let previous = candidate.get(id).copied();
+            let changed = match previous {
+                Some(previous) => !same_traversal(previous, node)?,
+                None => false,
+            };
+            // New definitions only grow the traversal. Validate the staged
+            // prefix before a change that can remove mounted paths.
+            if changed && pending {
+                validate_template_paths(&candidate, data)?;
             }
             candidate.insert(id, node);
-            pending = true;
+            if changed {
+                validate_template_paths(&candidate, data)?;
+                pending = false;
+            } else {
+                pending |= previous.is_none();
+            }
         }
         if pending {
             validate_template_paths(&candidate, data)?;
         }
         Ok(())
     }
-    if validate(nodes, data, updates).is_ok() {
+    let Err(cause) = validate(nodes.clone(), data, updates) else {
         return Ok(());
+    };
+    let mut candidate = nodes.clone();
+    let mut remaining: Vec<_> = (0..updates.len()).collect();
+    let mut ordered = Vec::with_capacity(updates.len());
+    // A blocked definition can wait for another distinct ID to release
+    // capacity or shorten a mounted path.
+    let mut retries = 10_000;
+    while !remaining.is_empty() {
+        let mut accepted = None;
+        for (position, &index) in remaining.iter().enumerate() {
+            let node = &updates[index];
+            let id = node["id"].as_str().unwrap();
+            let previous = candidate.insert(id, node);
+            let valid = previous.is_some_and(|old| same_traversal(old, node).unwrap_or(false))
+                || validate_template_paths(&candidate, data).is_ok();
+            if valid {
+                accepted = Some(position);
+                break;
+            }
+            if let Some(previous) = previous {
+                candidate.insert(id, previous);
+            } else {
+                candidate.remove(id);
+            }
+            retries -= 1;
+            if retries == 0 {
+                return Err(cause);
+            }
+        }
+        let Some(position) = accepted else {
+            return Err(cause);
+        };
+        ordered.push(remaining.remove(position));
     }
-    // Flattening normally emits children first. Updating parents first
-    // can remove stale reachability before a child expands.
-    updates.reverse();
-    validate(nodes, data, updates)
+    let mut original: Vec<_> = updates.iter_mut().map(std::mem::take).collect();
+    for (slot, index) in updates.iter_mut().zip(ordered) {
+        *slot = std::mem::take(&mut original[index]);
+    }
+    Ok(())
 }
 
 // Revisit boolean consumers once the enclosing template paths are known.
