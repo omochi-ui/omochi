@@ -1459,14 +1459,23 @@ def _order_template_updates(
     except ValueError as exc:
         if previous is None or component_index is None or not updates:
             raise DeclarationError(str(exc)) from exc
+        # Any earlier switch must also work at the latest old-valid prefix.
+        boundary = 0
+        candidate = data
+        for update in updates:
+            try:
+                candidate = _validate_template_data_updates(
+                    previous.components, candidate, [update]
+                )
+            except ValueError:
+                break
+            boundary += 1
         try:
-            candidate = _validate_template_data_updates(
-                previous.components, data, updates
-            )
             _validate_template_paths(components, candidate)
+            _validate_template_data_updates(components, candidate, updates[boundary:])
         except ValueError:
             raise DeclarationError(str(exc)) from exc
-        messages.append(messages.pop(component_index))
+        messages.insert(component_index + boundary, messages.pop(component_index))
 
 
 class Reconciler:

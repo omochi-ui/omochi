@@ -997,8 +997,9 @@ class WireTests(unittest.TestCase):
         lengths = fixture("snapshot")["templatePathKeyLengths"]
         invalid = next(entry["length"] for entry in lengths if not entry["accepted"])
         root = Node("root", "Text", {"text": "before"})
+        oversized = {"あ" * invalid: "tea"}
         declaration = Declaration(
-            "main", STANDARD_CATALOG, root, {"rows": {"あ" * invalid: "tea"}}
+            "main", STANDARD_CATALOG, root, {"rows": oversized, "other": oversized}
         )
         reconciler = Reconciler(version="1.0")
         snapshot = A2uiSnapshot()
@@ -1020,11 +1021,20 @@ class WireTests(unittest.TestCase):
         for _ in range(2):
             with self.assertRaisesRegex(DeclarationError, "resolved template path"):
                 reconciler.render(declaration)
-        declaration.data = {"rows": ["tea"]}
+        declaration.data = {"rows": ["tea"], "other": oversized}
         updates = reconciler.render(declaration)
         self.assertEqual(len(updates), 2)
         self.assertIn("updateDataModel", updates[0])
         for message in updates:
+            snapshot.apply(message)
+        declaration.root.slots[0].data_path = "/other"
+        declaration.data = {"rows": oversized, "other": ["coffee"]}
+        transition = reconciler.render(declaration)
+        self.assertEqual(len(transition), 3)
+        self.assertEqual(transition[0]["updateDataModel"]["path"], "/other")
+        self.assertIn("updateComponents", transition[1])
+        self.assertEqual(transition[2]["updateDataModel"]["path"], "/rows")
+        for message in transition:
             snapshot.apply(message)
         self.assertEqual(reconciler.render(declaration), [])
 
