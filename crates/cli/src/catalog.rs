@@ -2429,6 +2429,26 @@ mod tests {
     }
 
     #[test]
+    fn named_call_cannot_hide_a_child_conversion() {
+        let call = json!({"allOf": [
+            common_ref("FunctionCall"),
+            {"properties": {"@call": {"enum": ["getText"]}}}
+        ]});
+        for keyword in ["anyOf", "oneOf"] {
+            for branches in [
+                json!([common_ref("Child"), call]),
+                json!([call, common_ref("Child")]),
+            ] {
+                let error =
+                    Property::analyze("content".into(), json!({keyword: branches}), false, false)
+                        .err()
+                        .expect("a child and a named call require incompatible conversions");
+                assert!(error.to_string().contains("ambiguous"), "{error:#}");
+            }
+        }
+    }
+
+    #[test]
     fn only_string_literals_overlap_child_ids() {
         let child = common_ref("ComponentId");
         for keyword in ["anyOf", "oneOf"] {

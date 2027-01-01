@@ -1110,6 +1110,66 @@ class WireTests(unittest.TestCase):
         for message in changes:
             snapshot.apply(message)
 
+    def test_component_order_checks_path_depth_and_middle_shrink(self) -> None:
+        case = fixture("snapshot")["templateComponentOrdering"]
+        leaf = Node("leaf", "Text", {"text": "row"})
+
+        def listing(key: str, path: str) -> Node:
+            child = (
+                leaf if key == "root" else Node(key + "Leaf", "Text", {"text": "row"})
+            )
+            return Node(key, "List", {}, [Slot("/children", "template", [child], path)])
+
+        left, middle, right = (
+            listing("left", "/empty"),
+            listing("middle", "/large"),
+            listing("right", "/empty"),
+        )
+        declaration = Declaration(
+            "main",
+            STANDARD_CATALOG,
+            Node(
+                "root", "Column", {}, [Slot("/children", "list", [left, middle, right])]
+            ),
+            {
+                "empty": [],
+                "large": [None] * case["shrinks"],
+                "grow": [None] * case["grows"],
+            },
+        )
+        r = Reconciler(version="1.0")
+        snapshot = A2uiSnapshot()
+        for message in r.render(declaration):
+            snapshot.apply(message)
+        left.slots[0].data_path = right.slots[0].data_path = "/grow"
+        middle.slots[0].data_path = "/empty"
+        (batch,) = r.render(declaration)
+        components = batch["updateComponents"]["components"]
+        self.assertEqual(components[0]["children"]["path"], "/empty")
+        for node in components:
+            snapshot.apply(
+                {
+                    "version": "1.0",
+                    "updateComponents": {"surfaceId": "main", "components": [node]},
+                }
+            )
+
+        declaration.root = listing("root", "/small")
+        declaration.data = {"small": [{}]}
+        leaf.props["text"] = {"path": "v"}
+        for message in r.render(declaration):
+            snapshot.apply(message)
+        maximum = case["maxRelativeDepth"]
+        leaf.props["text"] = {"path": "/".join(["v"] * (maximum + 1))}
+        for _ in range(2):
+            with self.assertRaisesRegex(
+                DeclarationError, "invalid resolved binding path"
+            ):
+                r.render(declaration)
+        leaf.props["text"] = {"path": "/".join(["v"] * maximum)}
+        (accepted,) = r.render(declaration)
+        snapshot.apply(accepted)
+
     def test_replay(self) -> None:
         snapshot = A2uiSnapshot()
         case = fixture("snapshot")

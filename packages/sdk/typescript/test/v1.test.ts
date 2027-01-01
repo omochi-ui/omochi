@@ -958,6 +958,75 @@ test('render orders component prefixes and template capacity', () => {
   for (const message of changes) snapshot.apply(message);
 });
 
+test('component scheduling checks binding depth and can shrink a middle List first', () => {
+  const { shrinks, grows, maxRelativeDepth } =
+    fixture('snapshot').templateComponentOrdering;
+  const { declaration } = fixture('basic');
+  const leaf = {
+    key: 'leaf',
+    component: 'Text',
+    props: { text: 'row' as JsonValue },
+  };
+  const list = (key: string, dataPath: string) => ({
+    key,
+    component: 'List',
+    props: {},
+    slots: [
+      {
+        path: '/children',
+        kind: 'template' as const,
+        nodes: [key === 'root' ? leaf : { ...leaf, key: key + 'Leaf' }],
+        dataPath,
+      },
+    ],
+  });
+  const lists = [
+    list('left', '/empty'),
+    list('middle', '/large'),
+    list('right', '/empty'),
+  ];
+  declaration.root = {
+    key: 'root',
+    component: 'Column',
+    props: {},
+    slots: [{ path: '/children', kind: 'list', nodes: lists }],
+  };
+  declaration.data = {
+    empty: [],
+    large: Array(shrinks).fill(null),
+    grow: Array(grows).fill(null),
+  };
+  const r = new Reconciler([], '1.0');
+  const snapshot = new A2uiSnapshot();
+  for (const message of r.render(declaration)) snapshot.apply(message);
+  lists[0]!.slots[0]!.dataPath = lists[2]!.slots[0]!.dataPath = '/grow';
+  lists[1]!.slots[0]!.dataPath = '/empty';
+  const [batch] = r.render(declaration);
+  const updates = (batch!.updateComponents as JsonObject)
+    .components as JsonObject[];
+  assert.equal((updates[0]!.children as JsonObject).path, '/empty');
+  for (const node of updates)
+    snapshot.apply({
+      version: '1.0',
+      updateComponents: { surfaceId: 'main', components: [node] },
+    });
+
+  const depth = (count: number) => ({
+    path: Array(count).fill('v').join('/'),
+  });
+  declaration.root = list('root', '/small');
+  declaration.data = { small: [{}] };
+  leaf.props.text = depth(1);
+  for (const message of r.render(declaration)) snapshot.apply(message);
+  leaf.props.text = depth(maxRelativeDepth + 1);
+  for (let attempt = 0; attempt < 2; attempt++)
+    assert.throws(() => r.render(declaration), /invalid resolved binding path/);
+  leaf.props.text = depth(maxRelativeDepth);
+  const accepted = r.render(declaration);
+  assert.equal(accepted.length, 1);
+  for (const message of accepted) snapshot.apply(message);
+});
+
 test('1.0 snapshot replay, atomic rejection and generation reuse', () => {
   const { messages, expectedData, contextMap, mergedChecks } =
     fixture('snapshot');

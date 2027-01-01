@@ -1027,32 +1027,60 @@ def _order_template_components(
             children if isinstance(children, dict) else None,
         )
 
-    def validate(order: list[dict[str, Any]]) -> None:
-        candidate = nodes.copy()
+    def same_traversal(before: dict[str, Any], after: dict[str, Any]) -> bool:
+        return edges(before) == edges(after) and _relative_binding_depth(
+            before
+        ) == _relative_binding_depth(after)
+
+    candidate = nodes.copy()
+    try:
+        # New definitions only grow the traversal. Validate the staged prefix
+        # before a changed definition can remove reached paths.
         pending = False
-        for node in order:
-            previous = candidate.get(node["id"])
-            if previous is not None and edges(previous) == edges(node):
-                candidate[node["id"]] = node
-                continue
-            # New definitions can only increase expansion. Before a change
-            # that might remove mounted edges, check the staged prefix.
-            if previous is not None and pending:
+        for node in updates:
+            key = node["id"]
+            previous = candidate.get(key)
+            changed = previous is not None and not same_traversal(previous, node)
+            if changed and pending:
                 _validate_template_paths(candidate, data)
-            candidate[node["id"]] = node
-            pending = True
+            candidate[key] = node
+            if changed:
+                _validate_template_paths(candidate, data)
+                pending = False
+            else:
+                pending |= previous is None
         if pending:
             _validate_template_paths(candidate, data)
-
-    try:
-        validate(updates)
         return updates
-    except ValueError:
-        # Flattening usually emits children first. Changing parents first
-        # can remove stale reachability before a child expands.
-        reverse = updates[::-1]
-        validate(reverse)
-        return reverse
+    except ValueError as cause:
+        candidate = nodes.copy()
+        remaining = updates.copy()
+        ordered: list[dict[str, Any]] = []
+        # A blocked definition can wait for another distinct ID to release
+        # capacity or shorten a mounted path.
+        retries = 10_000
+        while remaining:
+            for index, node in enumerate(remaining):
+                key = node["id"]
+                previous = candidate.get(key)
+                candidate[key] = node
+                try:
+                    if previous is None or not same_traversal(previous, node):
+                        _validate_template_paths(candidate, data)
+                except ValueError:
+                    if previous is None:
+                        del candidate[key]
+                    else:
+                        candidate[key] = previous
+                    retries -= 1
+                    if not retries:
+                        raise cause from None
+                    continue
+                ordered.append(remaining.pop(index))
+                break
+            else:
+                raise cause from None
+        return ordered
 
 
 def _validate_basic_tree(

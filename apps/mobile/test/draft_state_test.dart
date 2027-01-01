@@ -51,6 +51,94 @@ void main() {
     },
   );
 
+  for (final (local, name, expected) in [
+    (true, 'A', 'original'),
+    (true, 'D', 'draft'),
+    (false, 'C', 'original'),
+    (false, 'D', 'draft'),
+  ]) {
+    test('compare projected siblings ($local, $name)', () {
+      final live = core.DataModel({
+        'groups': [
+          {'name': 'A'},
+          {'name': 'B'},
+        ],
+        'selection': 'original',
+      });
+      addTearDown(live.dispose);
+      var state = DraftState(live.get('/'));
+      if (!local) {
+        final old = state.edit(live, '/groups/0/name', 'C', source);
+        state = old.state;
+        live.set('/', old.data);
+      }
+      final draft = state.edit(
+        live,
+        '/selection',
+        'draft',
+        source,
+        owners: [(template: 'groups', collection: '/groups', row: '/groups/0')],
+      );
+      live.set('/', draft.data);
+      final plan = local
+          ? draft.state.edit(live, '/groups/1/name', name, source)
+          : draft.state.server(live, {'path': '/groups/1/name', 'value': name});
+      expect(plan.data['selection'], expected);
+    });
+  }
+
+  test(
+    'a temporary ID from another row hides the old draft until rollback',
+    () {
+      final live = core.DataModel({
+        'groups': [
+          {'id': 'A'},
+        ],
+        'orders': [
+          {'id': 'X'},
+        ],
+        'selection': 'original',
+      });
+      addTearDown(live.dispose);
+      const groups = [
+        (template: 'groups', collection: '/groups', row: '/groups/0'),
+      ];
+      const orders = [
+        (template: 'orders', collection: '/orders', row: '/orders/0'),
+      ];
+      final original = DraftState(live.get('/'))
+          .edit(live, '/selection', 'for A', source, owners: groups);
+      live.set('/', original.data);
+      final changed = original.state.edit(
+        live,
+        '/groups/0/id',
+        'B',
+        source,
+        owners: orders,
+      );
+      expect(changed.data['groups'], [
+        {'id': 'B'},
+      ]);
+      expect(changed.data['selection'], 'original');
+      expect(changed.state.canRead(orders, '/selection'), isTrue);
+      live.set('/', changed.data);
+      final progress = changed.state.server(live, {
+        'path': '/progress',
+        'value': 1,
+      });
+      expect(progress.data['selection'], 'original');
+      live.set('/', progress.data);
+      final restored = progress.state.server(live, {
+        'path': '/orders/0/id',
+        'value': 'Y',
+      });
+      expect(restored.data['groups'], [
+        {'id': 'A'},
+      ]);
+      expect(restored.data['selection'], 'for A');
+    },
+  );
+
   for (final wasMap in [false, true]) {
     test('a sibling becomes identical after hiding a list (map: $wasMap)', () {
       final live = core.DataModel({

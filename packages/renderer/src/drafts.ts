@@ -911,6 +911,21 @@ class SurfaceDrafts {
     ));
   }
 
+  private ownershipCollections() {
+    // Preserve the collection roles captured by surviving drafts.
+    const collections = new Set(this.collections());
+    for (const draft of this.edits.values()) {
+      for (const map of draft.maps) collections.add(map);
+      for (const editor of draft.editors.values())
+        for (const map of editor.maps) collections.add(map);
+    }
+    for (const field of this.fields)
+      if (field.incomplete) for (const map of field.maps) collections.add(map);
+    for (const editor of this.blockedEditors.values())
+      for (const map of editor.maps) collections.add(map);
+    return collections;
+  }
+
   private vacantOwners(owners: Owners): ReadonlySet<string> {
     const confirmed = this.base ?? this.model;
     const wasVacant = (row: string) => {
@@ -1169,6 +1184,7 @@ class SurfaceDrafts {
     base: unknown,
     edits: Map<string, Draft>,
     reset: Set<Field>,
+    serverWrite?: { path: string; collections: ReadonlySet<string> },
   ) {
     const previous = this.edits;
     const live = this.model;
@@ -1177,7 +1193,27 @@ class SurfaceDrafts {
       const before = edits.size;
       const readBefore = (path: string) => live.get(path);
       const readAfter = (path: string) => lookup(projection, path);
-      function expired({ owners, localIds, maps }: Ownership) {
+      const duplicates =
+        serverWrite &&
+        invalidatedBranches(
+          live,
+          serverWrite.path,
+          projection,
+          live,
+          false,
+          serverWrite.collections,
+        );
+      function expired(path: string, { owners, localIds, maps }: Ownership) {
+        const ambiguous = (row: string) =>
+          duplicates &&
+          invalidatedBranch(
+            row,
+            maps,
+            duplicates.rows,
+            duplicates.identifiedGroups,
+          );
+        if (ambiguous(path) || owners.some(({ row }) => ambiguous(row)))
+          return true;
         for (const id of localIds)
           if (recordId(live.get(id)) !== recordId(lookup(projection, id)))
             return true;
@@ -1195,10 +1231,12 @@ class SurfaceDrafts {
           }
         });
       }
-      for (const [key, draft] of edits) if (expired(draft)) edits.delete(key);
+      for (const [key, draft] of edits)
+        if (expired(key, draft)) edits.delete(key);
       if (edits.size !== before) continue;
-      dropEditors(edits, expired);
-      for (const field of this.fields) if (expired(field)) reset.add(field);
+      dropEditors(edits, (editor) => expired(editor.path, editor));
+      for (const field of this.fields)
+        if (expired(field.path, field)) reset.add(field);
       return projection;
     }
   }
@@ -1690,6 +1728,7 @@ class SurfaceDrafts {
       present ? lookup(value, path.slice(target.length)) : undefined;
     const readBefore = (path: string) => lookup(this.model.get('/'), path);
     const collections = this.collections();
+    const ownershipCollections = this.ownershipCollections();
     let replacement: unknown;
     const replacementRoot = () =>
       (replacement ??= overlay(this.model.get('/'), [
@@ -1704,7 +1743,7 @@ class SurfaceDrafts {
             replacementRoot(),
             this.model,
             false,
-            collections,
+            ownershipCollections,
           )
         : {
             rows: new Set<string>(),
@@ -1837,17 +1876,7 @@ class SurfaceDrafts {
       throw new SessionFault('CapacityExceeded');
     const old = this.base ?? this.model;
     const liveCollections = this.collections();
-    // Preserve the collection roles captured by surviving drafts.
-    const collections = new Set(liveCollections);
-    for (const draft of this.edits.values()) {
-      for (const map of draft.maps) collections.add(map);
-      for (const editor of draft.editors.values())
-        for (const map of editor.maps) collections.add(map);
-    }
-    for (const field of this.fields)
-      if (field.incomplete) for (const map of field.maps) collections.add(map);
-    for (const editor of this.blockedEditors.values())
-      for (const map of editor.maps) collections.add(map);
+    const collections = this.ownershipCollections();
     const after = overlay(this.confirmed, [
       [update, { value: value ?? undefined }],
     ]);
@@ -1911,6 +1940,8 @@ class SurfaceDrafts {
     const readConfirmed = (path: string) => old.get(path);
     const readCandidate = (path: string) => lookup(after, path);
     function replacedOwner({ row }: DraftOwner) {
+      if (readConfirmed(row) === undefined && readCandidate(row) === undefined)
+        return false;
       if (
         invalidOwnerBranch(row, liveCollections) ||
         replacedOwnerRow(
@@ -1998,7 +2029,10 @@ class SurfaceDrafts {
           {},
           '/',
           true,
-          this.projectRemaining(after, edits, fields),
+          this.projectRemaining(after, edits, fields, {
+            path: update,
+            collections,
+          }),
           true,
           keys,
         )

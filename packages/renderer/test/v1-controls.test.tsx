@@ -1334,6 +1334,42 @@ for (const local of [false, true]) {
   });
 }
 
+for (const value of ['C', 'D']) {
+  test(`received row edits are checked after projecting drafts (${value})`, async (t) => {
+    const view = editableRows({ items: [{ name: 'A' }, { name: 'B' }] });
+    t.after(view.dispose);
+    flushSync(() => view.model.set('/items/0/name', 'C'));
+    await view.edit(0, 'draft');
+    view.update('/items/1/name', value);
+    await view.save(0, value === 'C' ? 'original' : 'draft');
+  });
+}
+
+test('an unrelated patch preserves a hidden map registered from a local-only row', async (t) => {
+  const view = fieldView(
+    { ja: 'initial', id: 'A' },
+    { ...rawInput('/$local/book/ja'), id: 'when' },
+    { groups: [] },
+  );
+  t.after(view.dispose);
+  const root = { id: 'root', component: 'Column' };
+  flushSync(() => view.model.set('/groups/0/name', 'tmp'));
+  view.replace([
+    { ...root, children: ['groups'] },
+    template('groups', 'labels', '/groups'),
+    template('labels', 'text', '/$local/book'),
+    { id: 'text', component: 'Text', text: { '@path': '.' } },
+  ]);
+  await view.settle();
+  view.replace([{ ...root, children: [] }]);
+  await view.settle();
+  view.update('/progress', 1);
+  view.replace([{ ...root, children: ['when', 'save'] }]);
+  await view.type('draft');
+  view.update('/$local/book/id', 'B');
+  await view.submit({ id: 'B', ja: 'draft' });
+});
+
 test('a rolled back picker retires a mounted array owner even when its map value is equal', async (t) => {
   const view = fieldView(
     'initial',
@@ -2041,6 +2077,34 @@ test('a number edited through a text alias must be complete', async (t) => {
   await view.type('1e2');
   await view.submit('1e2');
 });
+
+for (const hidden of [false, true]) {
+  test(`local collision uses the draft's map roles (hidden: ${hidden})`, async (t) => {
+    const rows = [
+      { id: 'common', ja: 'A' },
+      { id: 'common', ja: 'B' },
+    ];
+    const view = fieldView(rows, {
+      ...rawInput('/$local/book/0/ja'),
+      id: 'when',
+    });
+    t.after(view.dispose);
+    view.replace([
+      { id: 'root', component: 'Column', children: ['list', 'when', 'save'] },
+      template('list', 'inner', '/$local/book'),
+      template('inner', 'text', '.'),
+      { id: 'text', component: 'Text', text: { '@path': '.' } },
+    ]);
+    await view.type('draft');
+    if (hidden)
+      view.replace([
+        { id: 'root', component: 'Column', children: ['when', 'save'] },
+        { id: 'inner', component: 'Column', children: [] },
+      ]);
+    flushSync(() => view.model.set('/$local/book/1/ja', 'draft'));
+    await view.submit([rows[0], { ...rows[1], ja: 'draft' }]);
+  });
+}
 
 for (const hidden of [false, true])
   test(`compare anonymous rows using the edit's map roles (hidden: ${hidden})`, async (t) => {
