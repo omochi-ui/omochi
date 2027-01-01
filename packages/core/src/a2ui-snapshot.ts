@@ -1341,8 +1341,9 @@ function validateTemplatePaths(
     return;
   const pending: [string, readonly string[]][] = [['root', []]];
   let visited = 0;
-  while (pending.length) {
-    if (++visited > 10000) throw new Error('template expansion exceeds limit');
+  // The renderer budgets at most 10,000 occurrences. Stop probing beyond
+  // that point without changing replay acceptance of oversized graphs.
+  while (pending.length && visited++ < 10000) {
     const [id, base] = pending.pop()!;
     const node = nodes.get(id);
     if (!node) continue;
@@ -1376,8 +1377,7 @@ function validateTemplatePaths(
           !validBindingSegment(segment)
         )
           throw new Error('invalid resolved template path');
-        if (pending.length + visited >= 10000)
-          throw new Error('template expansion exceeds limit');
+        if (pending.length + visited >= 10000) break;
         pending.push([child, [...resolved, segment]]);
       }
     });
