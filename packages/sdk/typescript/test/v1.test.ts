@@ -410,6 +410,49 @@ test('validation result calls are accepted only for suitable Basic functions', (
   assert.deepEqual(reconciler.render(build('required')), []);
 });
 
+test('check call arguments encode local references recursively', () => {
+  const ui = new UI('main', BASIC_CATALOG);
+  const name = ui.local('name', 'Tea');
+  const ok = ui.local('ok', true);
+  ui.textField('name', {
+    label: 'Name',
+    checks: [
+      {
+        condition: {
+          call: 'required',
+          args: { value: name.value() },
+          returnType: 'validationResult',
+        },
+      },
+      {
+        condition: {
+          call: 'omochiMergeObjects',
+          args: { objects: [{ valid: ok.value() }] },
+          returnType: 'object',
+        },
+      },
+    ],
+  });
+  const messages = new Reconciler([MERGE_OBJECTS_CAPABILITY], '1.0').render(
+    ui.build(),
+  );
+  const update = messages[1]!.updateComponents as { components: JsonObject[] };
+  assert.deepEqual(update.components[0]!['@checks'], [
+    {
+      condition: {
+        '@call': 'required',
+        args: { value: { '@path': '/$local/name' } },
+      },
+    },
+    {
+      condition: {
+        '@call': 'omochiMergeObjects',
+        args: { objects: [{ valid: { '@path': '/$local/ok' } }] },
+      },
+    },
+  ]);
+});
+
 test('direct TextField declarations require a value', () => {
   // @ts-expect-error Direct declarations must provide the binding or initial value.
   const missing: import('../src/catalog.js').TextFieldProps = { label: 'A' };

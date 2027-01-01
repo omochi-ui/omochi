@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 from typing import TypedDict, assert_type
 
 from omochi_ui import UI, Action, ActionContext, App, Expr, InputSchema, schema
-from omochi_ui.catalog import ValidationResult
+from omochi_ui.catalog import V1CheckRule, ValidationResult
 
 
 @dataclass
@@ -59,10 +59,18 @@ def view(ui: UI, state: State) -> None:
     coded_status = ui.local("coded", coded)
     result: ValidationResult = {"valid": True}
     validation = ui.local("validation", result)
+    merge_rule: V1CheckRule = {
+        "condition": {
+            "call": "omochiMergeObjects",
+            "args": {"objects": [{"valid": True}]},
+            "returnType": "object",
+        }
+    }
     ui.text_field(
         "name",
         label="Name",
         checks=[
+            merge_rule,
             {"condition": ok.bind(), "message": "Invalid"},
             {"condition": ok.value()},
             {"condition": status.bind()},
