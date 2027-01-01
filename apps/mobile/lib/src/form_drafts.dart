@@ -56,12 +56,25 @@ void Function() watchDraftBinding(
   core.DataModel model,
   String path,
   DraftBinding initial,
+  List<DraftOwner> owners,
   void Function(bool) check,
 ) {
-  final watched = {canonicalPointer(path), ...?initial.rows?.keys};
+  final state = _bindings[model]?.state;
+  final vacancies = captureVacantRows(
+    state?.confirmed ?? model,
+    model,
+    owners,
+    priorChanges: state?.changes ?? const {},
+  );
+  final watched = {
+    canonicalPointer(path),
+    ...?initial.rows?.keys,
+    ...owners.map((owner) => owner.row),
+  };
   return watchDraftVersion(
     model,
     initial.maps,
+    vacancies,
     (invalidated) => check(
       invalidated.isNotEmpty &&
           watched.any((key) => invalidatesDraft(invalidated, key)),
@@ -104,6 +117,7 @@ DraftInvalidation _invalidatedRows(
       final replacedByChildWrite =
           changesProjectedAncestor &&
           overlappingDraftPaths(changedPath, row) &&
+          !fillsNamedRow(previous.confirmed, next, row, changedPath) &&
           replacedRowValue(live.get(row), next.get(row));
       if (missingDraftRow(live, next, row) ||
           rolledBack ||
@@ -176,6 +190,7 @@ class _Bindings {
   final collections = <String>{};
   final rows = <String>{};
   final vacantRows = <String>{};
+  DraftState? state;
 
   // Convert the expansion chain to the same row owners used by draft edits.
   // An absolute inner collection can still belong to an outer row.
@@ -321,6 +336,7 @@ class _Bindings {
         }
       }
     }
+    this.state = state;
     _bindings[model] = this;
   }
 }
@@ -478,7 +494,8 @@ DraftBinding draftBinding(
       // list can replace it without a server write to this collection.
       final snapshot =
           (collection || template) &&
-          (snapshots != null || row is! Map && row is! List);
+          (snapshots != null ||
+              row is! Map && row is! List && (parent is! Map || row != null));
       if (size > identityLimit) continue;
       final captured = capture(
         prefix,

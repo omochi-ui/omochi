@@ -65,6 +65,21 @@ bool fillsDraftVacancy(
     before.get(row) == null &&
     after.get(row) != null;
 
+// A child write fills the value of a named map row without changing its key.
+bool fillsNamedRow(
+  core.DataModel before,
+  core.DataModel after,
+  String row,
+  String path,
+) =>
+    row.isNotEmpty &&
+    row != path &&
+    _covers(row, path) &&
+    before.hasPath(row) &&
+    before.get(row) == null &&
+    after.get(row) != null &&
+    before.get(_parent(row)) is Map;
+
 // After a template is replaced by static children, an earlier edit may
 // still refer to a map while a new edit sees a record at the same path.
 class DraftInvalidation {
@@ -295,7 +310,9 @@ DraftInvalidation _invalidated(
       final next = after.get(record);
       final replaced = record == row
           ? replacedRowValue(old, next) &&
-                (!childWrite || replacedRowValue(live.get(record), next))
+                (!childWrite ||
+                    !fillsNamedRow(before, after, record, path) &&
+                        replacedRowValue(live.get(record), next))
           : (old is List) != (next is List) &&
                 (!childWrite || (live.get(record) is List) != (next is List));
       if (replaced ||
@@ -802,11 +819,13 @@ class DraftState {
     final path = canonicalPointer(body['path'] as String? ?? '/');
     final server = core.DataModel(data);
     final owners = changes.values.expand((change) => change.owners);
+    final watchers = _versions[live]?.watchers.values;
     final watchedMaps =
-        _versions[live]?.watchers.values.expand((maps) => maps) ??
-        const <String>[];
+        watchers?.expand((site) => site.maps) ?? const <String>[];
     final filledRows = {
-      for (final row in vacantTemplateRows)
+      for (final row in vacantTemplateRows.followedBy(
+        watchers?.expand((site) => site.vacantRows) ?? const <String>[],
+      ))
         if (fillsDraftVacancy(row, path, confirmed, server)) row,
     };
     final reset = _invalidated(
@@ -841,10 +860,16 @@ class DraftState {
                             !server.hasPath(owner.row) ||
                         body['value'] != null &&
                             server.get(owner.row) != null &&
-                            (replacedRowValue(
-                                  live.get(owner.row),
-                                  server.get(owner.row),
-                                ) ||
+                            (!fillsNamedRow(
+                                      confirmed,
+                                      server,
+                                      owner.row,
+                                      path,
+                                    ) &&
+                                    replacedRowValue(
+                                      live.get(owner.row),
+                                      server.get(owner.row),
+                                    ) ||
                                 change.vacantRows.contains(owner.row) &&
                                     !_covers(owner.row, key) &&
                                     fillsDraftVacancy(
@@ -913,7 +938,11 @@ class DraftState {
 
 class _DraftVersion {
   final number = core.signal(0);
-  final watchers = <void Function(Set<String>), Set<String>>{};
+  final watchers =
+      <
+        void Function(Set<String>),
+        ({Set<String> maps, Set<String> vacantRows})
+      >{};
 }
 
 final _versions = Expando<_DraftVersion>();
@@ -935,9 +964,11 @@ Set<String> draftMaps(
 void Function() watchDraftVersion(
   core.DataModel model,
   Set<String> maps,
+  Set<String> vacantRows,
   void Function(Set<String> invalidated) check,
 ) {
-  final watchers = _version(model).watchers..[check] = maps;
+  final watchers = _version(model).watchers
+    ..[check] = (maps: maps, vacantRows: vacantRows);
   return () => watchers.remove(check);
 }
 
@@ -949,6 +980,10 @@ void advanceDraftVersion(
   version.number.value = version.number.peek() + 1;
   // Check each accepted change, even when two patches land before a frame.
   for (final entry in version.watchers.entries) {
-    entry.key(invalidated.forMaps(entry.value));
+    final site = entry.value;
+    entry.key({
+      ...invalidated.forMaps(site.maps),
+      ...invalidated.filledRows.intersection(site.vacantRows),
+    });
   }
 }
