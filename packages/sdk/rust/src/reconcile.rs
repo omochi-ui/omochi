@@ -272,17 +272,14 @@ fn order_template_updates(
     let nodes = values.iter().map(|(id, node)| (*id, node)).collect();
     let data = previous.map(|surface| {
         let mut data = surface.data.clone();
-        data.insert(
-            "$local".into(),
-            Value::Object(
-                surface
-                    .locals
-                    .iter()
-                    .map(|(key, local)| (key.clone(), local.initial.clone()))
-                    .collect(),
-            ),
+        data["$local"] = Value::Object(
+            surface
+                .locals
+                .iter()
+                .map(|(key, local)| (key.clone(), local.initial.clone()))
+                .collect(),
         );
-        Value::Object(data)
+        data
     });
     let updates: Vec<_> = messages
         .iter()
@@ -557,12 +554,7 @@ impl Reconciler {
                 "use a string for an integer row ID outside the safe range".into(),
             ));
         }
-        if self.version == WireVersion::V1
-            && matches!(
-                declaration.catalog_id.as_str(),
-                crate::STANDARD_CATALOG | BASIC_V1
-            )
-        {
+        if declaration.catalog_id == BASIC_V1 {
             order_template_updates(&mut messages, &components, previous)?;
         }
         self.surfaces.insert(

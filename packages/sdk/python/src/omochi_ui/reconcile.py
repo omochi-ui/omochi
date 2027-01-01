@@ -1585,10 +1585,7 @@ class Reconciler:
                 "use a string for an integer row ID outside the safe range"
             )
 
-        if self._version == "1.0" and declaration.catalog_id in (
-            STANDARD_CATALOG,
-            BASIC_V1,
-        ):
+        if declaration.catalog_id == BASIC_V1:
             _order_template_updates(messages, components, previous)
         self._surfaces[surface_id] = SurfaceSnapshot(
             catalog_id=declaration.catalog_id,

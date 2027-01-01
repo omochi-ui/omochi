@@ -1839,11 +1839,7 @@ export class Reconciler {
         'use a string for an integer row ID outside the safe range',
       );
 
-    if (
-      this.version === '1.0' &&
-      (declaration.catalogId === BASIC_V1 ||
-        declaration.catalogId === BASIC_CATALOG.id)
-    )
+    if (declaration.catalogId === BASIC_V1)
       orderTemplateUpdates(messages, components, previous);
     this.surfaces.set(surfaceId, {
       catalogId: declaration.catalogId,
