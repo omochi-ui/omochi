@@ -41,10 +41,6 @@ class LiteralJsonKeyTests(unittest.TestCase):
         ui.component("Named", key="positional", self="positional")
         ui.component(component="Named", key="keyword", self="keyword")
         result = ui.build()
-        reconciler = Reconciler(version="1.0")
-        with self.assertRaisesRegex(DeclarationError, "invalid data binding path"):
-            reconciler.render(result)
-        literal = replace(result, root=Node("root", "Text", {"text": "Literal keys"}))
         self.assertEqual(
             Reconciler(version="1.0").render(result)[1]["updateComponents"][
                 "components"
@@ -89,6 +85,10 @@ class LiteralJsonKeyTests(unittest.TestCase):
             },
         )
         self.assertEqual(json.loads(json.dumps(result.to_dict())), result.to_dict())
+        reconciler = Reconciler(version="1.0")
+        with self.assertRaisesRegex(DeclarationError, "invalid data binding path"):
+            reconciler.render(result)
+        literal = replace(result, root=Node("root", "Text", {"text": "Literal keys"}))
         self.assertEqual(
             reconciler.render(literal)[-1]["updateDataModel"],
             {

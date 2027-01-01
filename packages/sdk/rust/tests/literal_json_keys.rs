@@ -52,8 +52,8 @@ fn public_builder_preserves_literal_json_keys() {
         )
         .unwrap();
     }
-    let declaration = ui.build();
-    let serialized = serde_json::to_value(&declaration).unwrap();
+    let built = ui.build();
+    let serialized = serde_json::to_value(&built).unwrap();
     assert_eq!(
         serialized["data"],
         json!({"inputs": fixture["builder"]["defaults"]})
@@ -65,7 +65,14 @@ fn public_builder_preserves_literal_json_keys() {
         .map(|(key, value)| (key.clone(), json!({"initial": value})))
         .collect();
     assert_eq!(serialized["locals"], Value::Object(locals));
-    let messages = Reconciler::new([]).render(declaration).unwrap();
+    let mut reconciler = Reconciler::new([]);
+    assert!(reconciler.render(built).is_err());
+    let literal = declaration(
+        &fixture,
+        &json!({"key": "root", "component": "Text", "props": {"text": "Literal keys"}}),
+        &serialized,
+    );
+    let messages = reconciler.render(literal).unwrap();
     assert_eq!(
         messages.last().unwrap()["updateDataModel"],
         json!({
