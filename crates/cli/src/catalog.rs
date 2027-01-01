@@ -493,26 +493,28 @@ fn resolve(document: &Value, path: &Path) -> Result<Value> {
     doc.resolve(document, &doc.root_id, &BTreeSet::new(), 0)
 }
 
-fn annotations_only(schema: &Value) -> bool {
-    schema.as_object().is_some_and(|object| {
-        object.keys().all(|key| {
-            matches!(
-                key.as_str(),
-                "title"
-                    | "description"
-                    | "default"
-                    | "examples"
-                    | "deprecated"
-                    | "readOnly"
-                    | "writeOnly"
-                    | "$comment"
-                    | "$defs"
-                    | "$schema"
-                    | "$id"
-            )
-        })
-    })
+fn annotation_keyword(key: &str) -> bool {
+    matches!(
+        key,
+        "title"
+            | "description"
+            | "default"
+            | "examples"
+            | "deprecated"
+            | "readOnly"
+            | "writeOnly"
+            | "$comment"
+            | "$defs"
+            | "$schema"
+            | "$id"
+    )
 }
+fn annotations_only(schema: &Value) -> bool {
+    schema
+        .as_object()
+        .is_some_and(|object| object.keys().all(|key| annotation_keyword(key)))
+}
+
 fn known_type(schema: &Value) -> Option<&str> {
     if schema.get("if").is_some() || schema.get("then").is_some() {
         return None;
@@ -1210,7 +1212,13 @@ fn select_conversions<'a>(
     let alternatives_in_kind = alternatives
         .iter()
         .filter(|(_, scope)| scope.kinds() & kind != 0);
-    let named_calls = Constraints::named_call_branches(alternatives, kind).is_some()
+    let call = layers.iter().any(|layer| {
+        matches!(
+            analysis::WireType::of(layer),
+            Some(analysis::WireType::Call)
+        )
+    });
+    let named_calls = Constraints::named_call_branches(alternatives, kind, call).is_some()
         || alternatives_in_kind
             .clone()
             .any(|(_, scope)| scope.has_named_calls(kind));

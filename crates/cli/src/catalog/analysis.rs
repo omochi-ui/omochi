@@ -353,7 +353,7 @@ impl<'a> Constraints<'a> {
         // for the same child. Keep the union of those admissible forms.
         for (_, branches) in &self.alternatives {
             let mut merged = Sites::new();
-            let named = Self::named_call_branches(branches, kinds);
+            let named = Self::named_call_branches(branches, kinds, self.direct_call());
             for (index, (schema, branch)) in branches
                 .iter()
                 .filter(|(_, branch)| branch.kinds() & kinds != 0)
@@ -640,16 +640,20 @@ impl<'a> Constraints<'a> {
 
     pub(super) fn has_named_calls(&self, kinds: Kinds) -> bool {
         self.alternatives.iter().any(|(_, branches)| {
-            Self::named_call_branches(branches, kinds).is_some()
+            Self::named_call_branches(branches, kinds, self.direct_call()).is_some()
                 || branches
                     .iter()
                     .any(|(_, branch)| branch.has_named_calls(kinds))
         })
     }
 
+    fn direct_call(&self) -> bool {
+        self.wire_types().any(|wire| matches!(wire, WireType::Call))
+    }
+
     // Only a finite, disjoint set of names can select a call's argument roles.
-    fn call_names(&self, kinds: Kinds) -> Option<BTreeSet<&'a str>> {
-        if self.expression(kinds) != Some(Expression::Call) {
+    fn call_names(&self, kinds: Kinds, inherited_call: bool) -> Option<BTreeSet<&'a str>> {
+        if !inherited_call && self.expression(kinds) != Some(Expression::Call) {
             return None;
         }
         let mut sets = self.layers.iter().filter_map(|layer| {
@@ -672,14 +676,14 @@ impl<'a> Constraints<'a> {
         (!names.is_empty()).then_some(names)
     }
 
-    fn branch_call_names(&self, kinds: Kinds) -> Option<BTreeSet<&'a str>> {
+    fn branch_call_names(&self, kinds: Kinds, inherited_call: bool) -> Option<BTreeSet<&'a str>> {
         if self
             .required_masks(["@path", "@call"], Some("@call"))
             .is_empty()
         {
             return Some(BTreeSet::new());
         }
-        if let Some(names) = self.call_names(kinds) {
+        if let Some(names) = self.call_names(kinds, inherited_call) {
             return Some(names);
         }
         // A pure grouping has no constraints of its own. Its callable
@@ -687,30 +691,35 @@ impl<'a> Constraints<'a> {
         let [(keyword, branches)] = self.alternatives.as_slice() else {
             return None;
         };
-        let [layer] = self.layers.as_slice() else {
-            return None;
-        };
-        if self.inherited.is_some()
-            || !layer
-                .as_object()
-                .is_some_and(|fields| fields.len() == 1 && fields.contains_key(*keyword))
-        {
+        let inherited_call = inherited_call || self.direct_call();
+        if self.layers.iter().any(|layer| {
+            !layer.as_object().is_some_and(|fields| {
+                fields.keys().all(|key| {
+                    key == *keyword
+                        || key == "allOf"
+                        || super::annotation_keyword(key)
+                        || key == "type" && layer["type"] == "object"
+                        || key == "$ref" && matches!(WireType::of(layer), Some(WireType::Call))
+                })
+            })
+        }) {
             return None;
         }
-        Self::disjoint_call_branches(branches, kinds)
+        Self::disjoint_call_branches(branches, kinds, inherited_call)
             .map(|groups| groups.into_iter().flatten().collect())
     }
 
     fn disjoint_call_branches(
         alternatives: &[Branch<'a>],
         kinds: Kinds,
+        inherited_call: bool,
     ) -> Option<Vec<BTreeSet<&'a str>>> {
         let mut used = BTreeSet::new();
         alternatives
             .iter()
             .filter(|(_, branch)| branch.kinds() & kinds != 0)
             .map(|(_, branch)| {
-                let names = branch.branch_call_names(kinds)?;
+                let names = branch.branch_call_names(kinds, inherited_call)?;
                 names.iter().all(|name| used.insert(*name)).then_some(names)
             })
             .collect()
@@ -719,8 +728,9 @@ impl<'a> Constraints<'a> {
     pub(super) fn named_call_branches(
         alternatives: &[Branch<'a>],
         kinds: Kinds,
+        inherited_call: bool,
     ) -> Option<Vec<BTreeSet<&'a str>>> {
-        let names = Self::disjoint_call_branches(alternatives, kinds)?;
+        let names = Self::disjoint_call_branches(alternatives, kinds, inherited_call)?;
         (names.iter().filter(|names| !names.is_empty()).count() > 1).then_some(names)
     }
 
