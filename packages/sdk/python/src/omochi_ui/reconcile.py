@@ -21,9 +21,10 @@ from .row_order import (
 )
 from .snapshot import (
     _clone,
+    _order_template_components,
+    _template_updates_commute,
     _update_at_pointer,
     _validate_template_data_updates,
-    _validate_template_paths,
 )
 from .v1 import BASIC_V1, IndexScope, _is_array_index
 from .wire import (
@@ -354,6 +355,7 @@ class SurfaceSnapshot:
     inputs: _InputHistory
     data: dict[str, Any]
     locals: dict[str, dict[str, Any]]
+    delivered_components: dict[str, dict[str, Any]]
 
 
 def _json_equal(before: Any, after: Any) -> bool:
@@ -1520,28 +1522,12 @@ def _has_unsafe_row_id(
 
 def _order_template_updates(
     messages: list[dict[str, Any]],
-    components: dict[str, dict[str, Any]],
+    delivered: dict[str, dict[str, Any]],
     previous: SurfaceSnapshot | None,
+    *,
+    reorder_data: bool = True,
 ) -> None:
-    if not any(
-        isinstance(node.get("children"), dict)
-        for nodes in (components, previous.components if previous else {})
-        for node in nodes.values()
-    ):
-        return
-    updates = [
-        message["updateDataModel"]
-        for message in messages
-        if "updateDataModel" in message
-    ]
-    component_index = next(
-        (
-            index
-            for index, message in enumerate(messages)
-            if "updateComponents" in message
-        ),
-        None,
-    )
+    previous_nodes = previous.delivered_components if previous else {}
     data = (
         {
             **previous.data,
@@ -1550,29 +1536,84 @@ def _order_template_updates(
         if previous
         else None
     )
+    component_index = next(
+        (
+            index
+            for index, message in enumerate(messages)
+            if "updateComponents" in message
+        ),
+        len(messages),
+    )
+    update = messages[component_index] if component_index < len(messages) else None
+    definitions = update["updateComponents"]["components"] if update else []
+    start = min(
+        (i for i, message in enumerate(messages) if "updateDataModel" in message),
+        default=len(messages),
+    )
+    updates = messages[start:]
+    has_templates = any(
+        isinstance(node.get("children"), dict)
+        for nodes in (delivered, previous_nodes)
+        for node in nodes.values()
+    )
+
+    def component_message(candidate: Any) -> dict[str, Any]:
+        assert update is not None
+        return {
+            **update,
+            "updateComponents": {
+                **update["updateComponents"],
+                "components": _order_template_components(
+                    previous_nodes, candidate, definitions
+                ),
+            },
+        }
+
     try:
-        _validate_template_paths(components, data)
-        _validate_template_data_updates(components, data, updates)
-    except ValueError as exc:
-        if previous is None or component_index is None or not updates:
-            raise DeclarationError(str(exc)) from exc
-        # Any earlier switch must also work at the latest old-valid prefix.
-        boundary = 0
-        candidate = data
-        for update in updates:
-            try:
-                candidate = _validate_template_data_updates(
-                    previous.components, candidate, [update]
-                )
-            except ValueError:
+        ordered = component_message(data) if update else None
+        if has_templates:
+            _validate_template_data_updates(
+                delivered, data, [message["updateDataModel"] for message in updates]
+            )
+        if ordered:
+            messages[component_index] = ordered
+    except ValueError as first:
+        # Prefer the original sequence. On failure, hold an invalid write
+        # until a commuting write or the component batch makes it applicable.
+        pending = updates.copy()
+        ordered_messages: list[dict[str, Any]] = []
+        nodes = previous_nodes
+        while pending or update:
+            for i, message in enumerate(pending):
+                patch = message["updateDataModel"]
+                if i and (
+                    not reorder_data
+                    or not all(
+                        _template_updates_commute(
+                            data, earlier["updateDataModel"]["path"], patch["path"]
+                        )
+                        for earlier in pending[:i]
+                    )
+                ):
+                    continue
+                try:
+                    candidate = _validate_template_data_updates(nodes, data, [patch])
+                except ValueError:
+                    continue
+                data = candidate
+                ordered_messages.append(pending.pop(i))
                 break
-            boundary += 1
-        try:
-            _validate_template_paths(components, candidate)
-            _validate_template_data_updates(components, candidate, updates[boundary:])
-        except ValueError:
-            raise DeclarationError(str(exc)) from exc
-        messages.insert(component_index + boundary, messages.pop(component_index))
+            else:
+                if update:
+                    try:
+                        ordered_messages.append(component_message(data))
+                    except ValueError:
+                        raise DeclarationError(str(first)) from first
+                    update = None
+                    nodes = delivered
+                    continue
+                raise DeclarationError(str(first)) from first
+        messages[min(component_index, start) :] = ordered_messages
 
 
 class Reconciler:
@@ -1714,11 +1755,23 @@ class Reconciler:
                 "use a string for an integer row ID outside the safe range"
             )
 
+        delivered = {
+            **(previous.delivered_components if previous else {}),
+            **components,
+        }
         if self._version == "1.0" and declaration.catalog_id in (
             STANDARD_CATALOG,
             BASIC_V1,
         ):
-            _order_template_updates(messages, components, previous)
+            # Input ownership was replayed in the planned data order.
+            can_reorder = not (
+                (previous and (previous.inputs.owners or previous.inputs.overflow))
+                or protection.inputs.owners
+                or protection.inputs.overflow
+            )
+            _order_template_updates(
+                messages, delivered, previous, reorder_data=can_reorder
+            )
         self._surfaces[surface_id] = SurfaceSnapshot(
             catalog_id=declaration.catalog_id,
             components=components,
@@ -1726,6 +1779,7 @@ class Reconciler:
             inputs=protection.inputs,
             data=data,
             locals=locals_,
+            delivered_components=delivered,
         )
         return messages
 

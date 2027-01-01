@@ -244,8 +244,7 @@ class _Bindings {
     final previous = _bindings[model];
     if (previous != null || restored.isNotEmpty) {
       final prior = previous ?? _Bindings();
-      final current =
-          invalidated.retiredRows ?? invalidated.forMaps(prior.collections);
+      final current = invalidated.forTemplates(prior.collections);
       bool live(String base, Set<String> reset) =>
           base == '/' ||
           model.hasPath(base) &&

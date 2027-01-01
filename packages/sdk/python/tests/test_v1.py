@@ -1037,6 +1037,78 @@ class WireTests(unittest.TestCase):
         for message in transition:
             snapshot.apply(message)
         self.assertEqual(reconciler.render(declaration), [])
+        declaration.root.slots[0].data_path = "/rows"
+        declaration.data = {"rows": ["tea"], "other": oversized}
+        reverse = reconciler.render(declaration)
+        self.assertEqual(reverse[0]["updateDataModel"]["path"], "/rows")
+        self.assertIn("updateComponents", reverse[1])
+        self.assertEqual(reverse[2]["updateDataModel"]["path"], "/other")
+        for message in reverse:
+            snapshot.apply(message)
+        self.assertEqual(reconciler.render(declaration), [])
+
+    def test_render_orders_component_prefixes_and_template_capacity(self) -> None:
+        case = fixture("snapshot")["templateTransition"]
+        leaf = Node("leaf", "Text", {"text": "row"})
+        inner = Node(
+            "inner", "List", {}, [Slot("/children", "template", [leaf], "/few")]
+        )
+        root = Node(
+            "root", "List", {}, [Slot("/children", "template", [inner], "/many")]
+        )
+        declaration = Declaration(
+            "main",
+            STANDARD_CATALOG,
+            root,
+            {
+                "many": [None] * case["outer"],
+                "few": [None] * case["inner"],
+            },
+        )
+        reconciler = Reconciler(version="1.0")
+        snapshot = A2uiSnapshot()
+        for message in reconciler.render(declaration):
+            snapshot.apply(message)
+        root.slots[0].data_path = "/few"
+        inner.slots[0].data_path = "/many"
+        (batch,) = reconciler.render(declaration)
+        updates = batch["updateComponents"]["components"]
+        self.assertEqual(updates[0]["id"], "root")
+        for node in updates:
+            snapshot.apply(
+                {
+                    "version": "1.0",
+                    "updateComponents": {"surfaceId": "main", "components": [node]},
+                }
+            )
+        declaration.root = Node(
+            "root",
+            "Column",
+            {"children": ["leaf"] * (case["maxChildren"] + 1)},
+            [Slot("/children/0", "single", [leaf])],
+        )
+        for candidate in (reconciler, Reconciler(version="1.0")):
+            with self.assertRaisesRegex(DeclarationError, "expansion limit"):
+                candidate.render(declaration)
+        declaration.root.props["children"].pop()
+        for message in reconciler.render(declaration):
+            snapshot.apply(message)
+
+        declaration.root = Node(
+            "root", "List", {}, [Slot("/children", "template", [leaf], "/rows")]
+        )
+        rows = {f"row{k}": 1 for k in range(case["maxChildren"] - 1)}
+        declaration.data = {"rows": {**rows, case["oldRow"]: 1}}
+        for message in reconciler.render(declaration):
+            snapshot.apply(message)
+        declaration.data = {"rows": {**rows, case["newRow"]: 1}}
+        changes = reconciler.render(declaration)
+        self.assertEqual(
+            [message["updateDataModel"]["path"] for message in changes],
+            [f"/rows/{case['oldRow']}", f"/rows/{case['newRow']}"],
+        )
+        for message in changes:
+            snapshot.apply(message)
 
     def test_replay(self) -> None:
         snapshot = A2uiSnapshot()

@@ -512,75 +512,148 @@ void main() {
     );
   }
 
-  testWidgets('a field can keep typing after filling its vacant row', (
-    tester,
-  ) async {
-    final hub = HubSession();
-    addTearDown(hub.dispose);
-    hub.receive({
-      'version': '1.0',
-      'createSurface': {
-        'surfaceId': counterId,
-        'catalogId': snapshot['messages'][0]['createSurface']['catalogId'],
-        'components': [
-          {
-            'id': 'root',
-            'component': 'List',
-            'children': {'path': '/groups', 'componentId': 'row'},
+  for (final vacant in [true, false]) {
+    testWidgets(
+      'a field can keep typing after editing its row (vacant: $vacant)',
+      (tester) async {
+        final hub = HubSession();
+        addTearDown(hub.dispose);
+        hub.receive({
+          'version': '1.0',
+          'createSurface': {
+            'surfaceId': counterId,
+            'catalogId': snapshot['messages'][0]['createSurface']['catalogId'],
+            'components': [
+              {
+                'id': 'root',
+                'component': 'List',
+                'children': {'path': '/groups', 'componentId': 'row'},
+              },
+              {
+                'id': 'row',
+                'component': 'Column',
+                'children': ['note', 'selection'],
+              },
+              {
+                'id': 'note',
+                'component': 'TextField',
+                'label': 'Note',
+                if (!vacant) 'variant': 'number',
+                'value': {'@path': vacant ? 'note' : '.'},
+              },
+              {
+                'id': 'selection',
+                'component': 'TextField',
+                'label': 'Selection',
+                'value': {'@path': '/selection'},
+              },
+            ],
+            'dataModel': {
+              'groups': [vacant ? null : '0'],
+              'selection': 'initial',
+            },
           },
-          {
-            'id': 'row',
-            'component': 'Column',
-            'children': ['note', 'selection'],
-          },
-          {
-            'id': 'note',
-            'component': 'TextField',
-            'label': 'Note',
-            'value': {'@path': 'note'},
-          },
-          {
-            'id': 'selection',
-            'component': 'TextField',
-            'label': 'Selection',
-            'value': {'@path': '/selection'},
-          },
-        ],
-        'dataModel': {
-          'groups': [null],
-          'selection': 'initial',
-        },
-      },
-    });
-    expect(hub.error, isNull);
-    final surface = hub.contextForSurface(counterId);
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(body: A2uiSurface(surface: surface)),
-      ),
-    );
-    await tester.pumpAndSettle();
-    final fields = tester.widgetList<modern.TextField>(
-      find.byType(modern.TextField),
-    );
-    final note = fields.first.onChanged!;
-    final selection = fields.last.onChanged!;
-    final model = surface.dataModel;
-    selection('memo');
-    expect(model.get('/selection'), 'memo');
-    note('a');
-    expect(model.get('/groups/0/note'), 'a');
-    expect(model.get('/selection'), 'initial');
+        });
+        expect(hub.error, isNull);
+        final surface = hub.contextForSurface(counterId);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(body: A2uiSurface(surface: surface)),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final fields = tester.widgetList<modern.TextField>(
+          find.byType(modern.TextField),
+        );
+        final note = fields.first.onChanged!;
+        final selection = fields.last.onChanged!;
+        final model = surface.dataModel;
+        final path = vacant ? '/groups/0/note' : '/groups/0';
+        final first = vacant ? 'a' : '1';
+        final next = vacant ? 'ab' : '12';
+        selection('memo');
+        expect(model.get('/selection'), 'memo');
+        note(first);
+        expect(model.get(path), first);
+        expect(model.get('/selection'), 'initial');
 
-    // Use both callbacks again before Flutter renders the populated row.
-    selection('late');
-    note('ab');
-    expect(model.get('/selection'), 'initial');
-    expect(model.get('/groups/0/note'), 'ab');
-    await tester.pumpWidget(const SizedBox());
-  });
+        // A new patch can land before Flutter renders the locally changed row.
+        hub.receive({
+          'version': '1.0',
+          'updateDataModel': {
+            'surfaceId': counterId,
+            'path': '/progress',
+            'value': 1,
+          },
+        });
+        expect(hub.error, isNull);
+        selection('late');
+        note(next);
+        expect(model.get('/selection'), 'initial');
+        expect(model.get(path), next);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
 
   for (final style in [null, 'ordered', 'unordered']) {
+    testWidgets('$style horizontal List gives weighted rows natural width', (
+      tester,
+    ) async {
+      final hub = HubSession();
+      addTearDown(hub.dispose);
+      hub.receive({
+        'version': '1.0',
+        'createSurface': {
+          'surfaceId': counterId,
+          'catalogId': snapshot['messages'][0]['createSurface']['catalogId'],
+          'components': [
+            {
+              'id': 'root',
+              'component': 'List',
+              'direction': 'horizontal',
+              'children': ['row'],
+              if (style != null)
+                '@metadata': {
+                  'extensions': {'omochiListStyle': style},
+                },
+            },
+            {
+              'id': 'row',
+              'component': 'Row',
+              'children': ['text'],
+            },
+            {
+              'id': 'text',
+              'component': 'Text',
+              'text': 'Weighted',
+              'weight': 1,
+            },
+          ],
+        },
+      });
+      expect(hub.error, isNull);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 360,
+                height: 80,
+                child: A2uiSurface(surface: hub.contextForSurface(counterId)),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final width = tester.getSize(find.text('Weighted')).width;
+      expect(width, greaterThan(0));
+      expect(width, lessThan(180));
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('$style List honors end alignment for unequal labels', (
       tester,
     ) async {

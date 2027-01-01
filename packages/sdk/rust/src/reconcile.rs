@@ -7,7 +7,9 @@ use serde_json::Value;
 use crate::{Declaration, Error, JsonObject, LocalDeclaration, Result};
 
 use crate::data_path::{json_equal, optional_equal, replaced_row_value};
-use crate::snapshot::{BASIC_V1, validate_template_data_updates, validate_template_paths};
+use crate::snapshot::{
+    BASIC_V1, order_template_components, template_updates_commute, validate_template_data_updates,
+};
 use crate::wire::{SurfaceWire, WireVersion, flatten};
 
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
@@ -257,30 +259,25 @@ struct Snapshot {
     inputs: InputHistory,
     data: Value,
     locals: BTreeMap<String, LocalDeclaration>,
+    delivered_components: BTreeMap<String, Value>,
 }
 
 fn order_template_updates(
     messages: &mut Vec<Value>,
-    components: &BTreeMap<String, JsonObject>,
+    delivered: &BTreeMap<String, Value>,
     previous: Option<&Snapshot>,
+    reorder_data: bool,
 ) -> Result<()> {
-    let has_template = |nodes: &BTreeMap<String, JsonObject>| {
-        nodes
-            .values()
-            .any(|node| node.get("children").is_some_and(Value::is_object))
-    };
-    if !has_template(components)
-        && !previous.is_some_and(|surface| has_template(&surface.components))
-    {
-        return Ok(());
-    }
-
-    let values: Vec<_> = components
-        .iter()
-        .map(|(id, node)| (id.as_str(), Value::Object(node.clone())))
+    let previous_nodes: HashMap<_, _> = previous
+        .into_iter()
+        .flat_map(|surface| &surface.delivered_components)
+        .map(|(id, node)| (id.as_str(), node))
         .collect();
-    let nodes = values.iter().map(|(id, node)| (*id, node)).collect();
-    let data = previous.map(|surface| {
+    let nodes: HashMap<_, _> = delivered
+        .iter()
+        .map(|(id, node)| (id.as_str(), node))
+        .collect();
+    let mut data = previous.map(|surface| {
         let mut data = surface.data.clone();
         data["$local"] = Value::Object(
             surface
@@ -291,50 +288,84 @@ fn order_template_updates(
         );
         data
     });
-    let updates: Vec<_> = messages
-        .iter()
-        .filter_map(|message| message.get("updateDataModel"))
-        .collect();
     let component_index = messages
         .iter()
         .position(|message| message.get("updateComponents").is_some());
-
-    let mut default_data = data.clone();
-    let default_order = validate_template_paths(&nodes, data.as_ref())
-        .and_then(|()| validate_template_data_updates(&nodes, &mut default_data, &updates));
-    if let Err(first) = default_order {
-        let declaration_error = || Error::Declaration(first.to_string());
-        let (Some(previous), Some(index)) = (previous, component_index) else {
-            return Err(declaration_error());
-        };
-        let previous_values: Vec<_> = previous
-            .components
-            .iter()
-            .map(|(id, node)| (id.as_str(), Value::Object(node.clone())))
-            .collect();
-        let previous_nodes = previous_values
-            .iter()
-            .map(|(id, node)| (*id, node))
-            .collect();
-        // Any earlier switch must also work at the latest old-valid prefix.
-        let mut candidate = data;
-        let mut boundary = 0;
-        while boundary < updates.len()
-            && validate_template_data_updates(
-                &previous_nodes,
-                &mut candidate,
-                &updates[boundary..=boundary],
-            )
-            .is_ok()
-        {
-            boundary += 1;
+    let component = component_index.map(|at| &messages[at]);
+    let start = messages
+        .iter()
+        .position(|message| message.get("updateDataModel").is_some())
+        .unwrap_or(messages.len());
+    let patch = |index: usize| &messages[index]["updateDataModel"];
+    let has_templates = nodes
+        .values()
+        .chain(previous_nodes.values())
+        .any(|node| node["children"].is_object());
+    let component_message = |message: &Value, data: Option<&Value>| {
+        let mut result = message.clone();
+        order_template_components(
+            &previous_nodes,
+            data,
+            result["updateComponents"]["components"]
+                .as_array_mut()
+                .unwrap(),
+        )?;
+        Ok::<_, Error>(result)
+    };
+    let default_order = (|| {
+        let ordered = component
+            .map(|message| component_message(message, data.as_ref()))
+            .transpose()?;
+        if has_templates {
+            let updates: Vec<_> = (start..messages.len()).map(patch).collect();
+            validate_template_data_updates(&nodes, &mut data.clone(), &updates)?;
         }
-        validate_template_paths(&nodes, candidate.as_ref()).map_err(|_| declaration_error())?;
-        validate_template_data_updates(&nodes, &mut candidate, &updates[boundary..])
-            .map_err(|_| declaration_error())?;
-        let update = messages.remove(index);
-        messages.insert(index + boundary, update);
+        Ok::<_, Error>(ordered)
+    })();
+    let result = match default_order {
+        Ok(ordered) => {
+            if let (Some(at), Some(ordered)) = (component_index, ordered) {
+                messages[at] = ordered;
+            }
+            return Ok(());
+        }
+        Err(first) => first,
+    };
+
+    // An invalid write waits for a commuting data patch or a graph change.
+    let declaration_error = || Error::Declaration(result.to_string());
+    let mut update = component;
+    let mut pending: Vec<_> = (start..messages.len()).collect();
+    let mut ordered = Vec::new();
+    let mut active = &previous_nodes;
+    while !pending.is_empty() || update.is_some() {
+        let accepted = pending.iter().enumerate().position(|(at, index)| {
+            let next = patch(*index);
+            if at != 0
+                && (!reorder_data
+                    || !pending[..at].iter().all(|earlier| {
+                        template_updates_commute(
+                            data.as_ref(),
+                            patch(*earlier)["path"].as_str().unwrap(),
+                            next["path"].as_str().unwrap(),
+                        )
+                    }))
+            {
+                return false;
+            }
+            validate_template_data_updates(active, &mut data, &[next]).is_ok()
+        });
+        if let Some(at) = accepted {
+            ordered.push(messages[pending.remove(at)].clone());
+        } else if let Some(message) = update.take() {
+            ordered
+                .push(component_message(message, data.as_ref()).map_err(|_| declaration_error())?);
+            active = &nodes;
+        } else {
+            return Err(declaration_error());
+        }
     }
+    messages.splice(component_index.unwrap_or(start).., ordered);
     Ok(())
 }
 
@@ -571,6 +602,14 @@ impl Reconciler {
                 wire.data("/", Some(Value::Object(initial_data)))?,
             ]);
         }
+        let mut delivered = previous
+            .map(|snapshot| snapshot.delivered_components.clone())
+            .unwrap_or_default();
+        delivered.extend(
+            components
+                .iter()
+                .map(|(key, node)| (key.clone(), Value::Object(node.clone()))),
+        );
         if self.version == WireVersion::V1
             && has_unsafe_row_id(
                 &after,
@@ -595,7 +634,12 @@ impl Reconciler {
                 crate::STANDARD_CATALOG | BASIC_V1
             )
         {
-            order_template_updates(&mut messages, &components, previous)?;
+            // Input ownership was replayed in the planned data order.
+            let can_reorder = previous
+                .is_none_or(|surface| surface.inputs.owners.is_empty() && !surface.inputs.overflow)
+                && protection.inputs.owners.is_empty()
+                && !protection.inputs.overflow;
+            order_template_updates(&mut messages, &delivered, previous, can_reorder)?;
         }
         self.surfaces.insert(
             surface_id,
@@ -606,6 +650,7 @@ impl Reconciler {
                 inputs: protection.inputs,
                 data: after,
                 locals: declaration.locals,
+                delivered_components: delivered,
             },
         );
         Ok(messages)
