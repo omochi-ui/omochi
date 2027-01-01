@@ -454,6 +454,74 @@ void main() {
     );
   }
 
+  testWidgets('a field can keep typing after filling its vacant row', (
+    tester,
+  ) async {
+    final hub = HubSession();
+    addTearDown(hub.dispose);
+    hub.receive({
+      'version': '1.0',
+      'createSurface': {
+        'surfaceId': counterId,
+        'catalogId': snapshot['messages'][0]['createSurface']['catalogId'],
+        'components': [
+          {
+            'id': 'root',
+            'component': 'List',
+            'children': {'path': '/groups', 'componentId': 'row'},
+          },
+          {
+            'id': 'row',
+            'component': 'Column',
+            'children': ['note', 'selection'],
+          },
+          {
+            'id': 'note',
+            'component': 'TextField',
+            'label': 'Note',
+            'value': {'@path': 'note'},
+          },
+          {
+            'id': 'selection',
+            'component': 'TextField',
+            'label': 'Selection',
+            'value': {'@path': '/selection'},
+          },
+        ],
+        'dataModel': {
+          'groups': [null],
+          'selection': 'initial',
+        },
+      },
+    });
+    expect(hub.error, isNull);
+    final surface = hub.contextForSurface(counterId);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: A2uiSurface(surface: surface)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final fields = tester.widgetList<modern.TextField>(
+      find.byType(modern.TextField),
+    );
+    final note = fields.first.onChanged!;
+    final selection = fields.last.onChanged!;
+    final model = surface.dataModel;
+    selection('memo');
+    expect(model.get('/selection'), 'memo');
+    note('a');
+    expect(model.get('/groups/0/note'), 'a');
+    expect(model.get('/selection'), 'initial');
+
+    // Use both callbacks again before Flutter renders the populated row.
+    selection('late');
+    note('ab');
+    expect(model.get('/selection'), 'initial');
+    expect(model.get('/groups/0/note'), 'ab');
+    await tester.pumpWidget(const SizedBox());
+  });
+
   for (final style in [null, 'ordered', 'unordered']) {
     testWidgets('$style List honors end alignment for unequal labels', (
       tester,
