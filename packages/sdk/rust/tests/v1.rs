@@ -520,7 +520,8 @@ fn render_validates_template_update_order_before_advancing_baseline() {
         json!({"key":"root", "component":"Text", "props":{"text":"before"}}),
     )
     .unwrap();
-    declaration.data = json!({"rows":{("あ".repeat(invalid as usize)):"tea"}})
+    let oversized = json!({("あ".repeat(invalid as usize)):"tea"});
+    declaration.data = json!({"rows":oversized, "other":oversized})
         .as_object()
         .unwrap()
         .clone();
@@ -551,6 +552,17 @@ fn render_validates_template_update_order_before_advancing_baseline() {
     assert_eq!(updates.len(), 2);
     assert!(updates[0].get("updateDataModel").is_some());
     for message in updates {
+        snapshot.apply(&message).unwrap();
+    }
+    declaration.root.slots[0].data_path = Some("/other".into());
+    declaration.data.insert("rows".into(), oversized);
+    declaration.data.insert("other".into(), json!(["coffee"]));
+    let transition = reconciler.render(declaration.clone()).unwrap();
+    assert_eq!(transition.len(), 3);
+    assert_eq!(transition[0]["updateDataModel"]["path"], "/other");
+    assert!(transition[1].get("updateComponents").is_some());
+    assert_eq!(transition[2]["updateDataModel"]["path"], "/rows");
+    for message in transition {
         snapshot.apply(&message).unwrap();
     }
     assert!(reconciler.render(declaration).unwrap().is_empty());

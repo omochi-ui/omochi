@@ -1658,9 +1658,9 @@ pub(crate) fn validate_template_paths(
 
 pub(crate) fn validate_template_data_updates(
     nodes: &HashMap<&str, &Value>,
-    mut data: Option<Value>,
+    data: &mut Option<Value>,
     updates: &[&Value],
-) -> Result<Option<Value>> {
+) -> Result<()> {
     let scalar = |value: &Value| !value.is_null() && !is_container(value);
     for update in updates {
         let path = update["path"].as_str().unwrap();
@@ -1670,15 +1670,16 @@ pub(crate) fn validate_template_data_updates(
         {
             continue;
         }
-        data = update_at_pointer(
+        let candidate = update_at_pointer(
             data.as_ref(),
             path,
             (!value.is_null()).then(|| value.clone()),
             true,
         )?;
-        validate_template_paths(nodes, data.as_ref())?;
+        validate_template_paths(nodes, candidate.as_ref())?;
+        *data = candidate;
     }
-    Ok(data)
+    Ok(())
 }
 
 // Revisit boolean consumers once the enclosing template paths are known.

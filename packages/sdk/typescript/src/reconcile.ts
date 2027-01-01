@@ -128,18 +128,34 @@ function orderTemplateUpdates(
   } catch (cause) {
     if (!previous || componentIndex < 0 || updates.length === 0)
       throw new DeclarationError(String(cause));
+    // Try the latest point where all preceding patches still work with the
+    // old graph. Any earlier switch must also work with the new graph here.
+    let boundary = 0;
+    let candidate: unknown = data;
+    for (const update of updates) {
+      try {
+        candidate = validateTemplateDataUpdates(
+          previous.components,
+          candidate,
+          [update],
+        );
+      } catch {
+        break;
+      }
+      boundary++;
+    }
     try {
-      const candidate = validateTemplateDataUpdates(
-        previous.components,
-        data,
-        updates,
-      );
       validateTemplatePaths(components, candidate);
+      validateTemplateDataUpdates(
+        components,
+        candidate,
+        updates.slice(boundary),
+      );
     } catch {
       throw new DeclarationError(String(cause));
     }
     const [componentUpdate] = messages.splice(componentIndex, 1);
-    messages.push(componentUpdate!);
+    messages.splice(componentIndex + boundary, 0, componentUpdate!);
   }
 }
 
