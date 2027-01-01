@@ -289,12 +289,14 @@ impl Reconciler {
         sites: &crate::CatalogSites,
     ) -> Result<Vec<Value>> {
         crate::ir::validate_declaration_surface_id(&declaration.surface_id)?;
-        if has_unsafe_row_id(
-            declaration
-                .data
-                .values()
-                .chain(declaration.locals.values().map(|local| &local.initial)),
-        ) {
+        if unsafe_integer_id(declaration.data.get("id"))
+            || has_unsafe_row_id(
+                declaration
+                    .data
+                    .values()
+                    .chain(declaration.locals.values().map(|local| &local.initial)),
+            )
+        {
             return Err(Error::Declaration(
                 "use a string for an integer row ID outside the safe range".into(),
             ));
@@ -520,7 +522,7 @@ impl Reconciler {
     }
 
     pub fn sync_data(&mut self, surface_id: &str, data: JsonObject) {
-        if has_unsafe_row_id(data.values()) {
+        if unsafe_integer_id(data.get("id")) || has_unsafe_row_id(data.values()) {
             return;
         }
         if let Some(surface) = self.surfaces.get_mut(surface_id) {
@@ -1739,16 +1741,18 @@ fn array_row(path: &str) -> Option<(&str, usize)> {
     (index <= 10000).then_some((collection, index))
 }
 
+fn unsafe_integer_id(id: Option<&Value>) -> bool {
+    id.and_then(Value::as_f64)
+        .is_some_and(|id| id.fract() == 0.0 && id.abs() > 9_007_199_254_740_991.0)
+}
+
 fn has_unsafe_row_id<'a>(values: impl Iterator<Item = &'a Value>) -> bool {
     let mut pending: Vec<_> = values.collect();
     while let Some(value) = pending.pop() {
         match value {
             Value::Array(rows) => pending.extend(rows),
             Value::Object(fields) => {
-                if row_id(value)
-                    .and_then(Value::as_f64)
-                    .is_some_and(|id| id.fract() == 0.0 && id.abs() > 9_007_199_254_740_991.0)
-                {
+                if unsafe_integer_id(row_id(value)) {
                     return true;
                 }
                 pending.extend(fields.values());
