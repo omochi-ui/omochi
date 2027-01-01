@@ -38,3 +38,5 @@ export {
   validateReplayDepth,
   type V1Message,
 } from './a2ui-snapshot.js';
+
+export { updateOwnedV1Model } from './data-model.js';

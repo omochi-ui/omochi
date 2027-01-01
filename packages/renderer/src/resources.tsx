@@ -1,6 +1,6 @@
 import { Fragment, type ReactNode } from 'react';
 import { z } from 'zod';
-import { SessionFault, type ImagePolicy } from '@omochi-ui/core/browser';
+import type { ImagePolicy } from '@omochi-ui/core/browser';
 import { sanitizeMediaUrl } from '@a2ui/web_core';
 import * as v1 from '@a2ui/web_core/catalogs/basic/v1';
 import { useSignalValue } from '@a2ui/react';
@@ -43,10 +43,11 @@ import {
 function restoreClock(
   element: HTMLElement,
   clock: ReturnType<typeof parseClock>,
+  date = '',
 ) {
   for (const input of element.querySelectorAll('input')) {
     if (input.type !== 'date' && input.type !== 'time') continue;
-    const next = clock?.[input.type] ?? '';
+    const next = clock?.[input.type] ?? (input.type === 'date' ? date : '');
     if (input.value !== next || input.validity.badInput) input.value = next;
   }
 }
@@ -112,9 +113,10 @@ function displayElement(
       });
     }
   }
-  if (api === v1.A2uiTabs) {
-    class BoundTabs extends DisplayElement {
+  if (api === v1.A2uiTabs || api === v1.A2uiModal) {
+    class BoundLayout extends DisplayElement {
       declare activeIndex: number;
+      declare isOpen: boolean;
       private binding?: ComponentContext;
       private unbind?: () => void;
 
@@ -126,10 +128,10 @@ function displayElement(
             this.unbind?.();
             this.binding = this.context;
             const { dataContext, componentModel } = this.binding;
-            this.unbind = draftsFor(dataContext.dataModel).bindTabs(
+            this.unbind = draftsFor(dataContext.dataModel).bindLayout(
               dataContext,
               componentModel.id,
-              () => this.activeIndex,
+              () => (api === v1.A2uiModal ? this.isOpen : this.activeIndex),
             );
           },
         });
@@ -142,7 +144,7 @@ function displayElement(
         super.disconnectedCallback();
       }
     }
-    return { ...api, tagName: 'omochi-' + api.tagName, element: BoundTabs };
+    return { ...api, tagName: 'omochi-' + api.tagName, element: BoundLayout };
   }
 
   return { ...api, tagName: 'omochi-' + api.tagName, element: DisplayElement };
@@ -156,11 +158,33 @@ const displayElements = new Map<
 for (const api of v1.basicCatalog.components.values())
   displayElements.set(api, displayElement(api));
 
+function restoreDraftControls(host: HTMLElement, type: string, value: unknown) {
+  if (type === 'DateTimeInput') {
+    restoreClock(host, parseClock(value), calendarDate(value));
+    return;
+  }
+  for (const input of host.querySelectorAll<
+    HTMLInputElement | HTMLTextAreaElement
+  >('input, textarea')) {
+    if (
+      input instanceof HTMLInputElement &&
+      (input.type === 'checkbox' || input.type === 'radio')
+    ) {
+      input.checked = Array.isArray(value)
+        ? value.includes(input.value)
+        : value === true;
+    } else if (type !== 'ChoicePicker') {
+      input.value = displayText(value);
+    }
+  }
+}
+
 /** Host an upstream basic element while retaining React resource-policy wrappers. */
 function BasicView({
   implementation,
   context,
   captureEdit,
+  draftEditor = false,
   clockValue,
   previousClock,
   radioGroup,
@@ -170,6 +194,7 @@ function BasicView({
   implementation: WebComponentImplementation;
   context: ComponentContext;
   captureEdit?: (event: Event) => void;
+  draftEditor?: boolean;
   clockValue?: string;
   previousClock?: ReturnType<typeof parseClock>;
   radioGroup?: string;
@@ -180,6 +205,34 @@ function BasicView({
     (HTMLElement & { updateComplete?: Promise<unknown> }) | null
   >(null);
   implementation = displayElements.get(implementation) ?? implementation;
+  const owners = useContext(DraftRows);
+  const data = context.dataContext;
+  const { id, type, properties } = context.componentModel;
+  const path = inputPath(data, properties.value);
+  useLayoutEffect(() => {
+    if (!draftEditor) return;
+    return draftsFor(data.dataModel).bindEditor(data, owners, id, (value) => {
+      if (host.current) restoreDraftControls(host.current, type, value);
+    });
+  }, [draftEditor, data, id, type, path, owners, properties.variant]);
+  useLayoutEffect(() => {
+    if (type !== 'Slider' || !host.current) return;
+    const element = host.current as HTMLElement & {
+      addController(controller: { hostUpdated(): void }): void;
+      removeController(controller: { hostUpdated(): void }): void;
+    };
+    // Browsers clamp range inputs when min/max change, even when the
+    // model's value did not change and Lit would skip the value binding.
+    const controller = {
+      hostUpdated: () => {
+        if (path !== undefined)
+          restoreDraftControls(element, type, data.dataModel.get(path));
+      },
+    };
+    element.addController(controller);
+    controller.hostUpdated();
+    return () => element.removeController(controller);
+  }, [type, path, data]);
   // Lit also renders when a filter changes without a React update.
   // Scope the group to the mounted occurrence, even for non-ASCII row keys.
   useLayoutEffect(() => {
@@ -418,18 +471,6 @@ function TemplateRow({
   return <DraftRows.Provider value={owners}>{children}</DraftRows.Provider>;
 }
 
-function useDraftEditor(context: ComponentContext) {
-  const owners = useContext(DraftRows);
-  const data = context.dataContext;
-  const { id, type, properties } = context.componentModel;
-  const binding = properties.value?.['@path'];
-  useLayoutEffect(
-    () => draftsFor(data.dataModel).bindEditor(data, owners, id),
-    [data, owners, id, type, binding, properties.variant],
-  );
-  return owners;
-}
-
 // A server reset or a new binding discards incomplete browser input. A
 // change to a limit alone must keep the mounted fields and their contents.
 function useDraftField(
@@ -437,7 +478,7 @@ function useDraftField(
   mode: string,
   value: unknown,
 ) {
-  const owners = useDraftEditor(context);
+  const owners = useContext(DraftRows);
   const { dataContext } = context;
   const model = dataContext.dataModel;
   const { id, properties } = context.componentModel;
@@ -466,60 +507,8 @@ function DraftEditor({
   context: ComponentContext;
   implementation: WebComponentImplementation;
 }) {
-  useDraftEditor(context);
-  return <BasicView implementation={implementation} context={context} />;
-}
-
-function writeTextInput(
-  context: ComponentContext,
-  field: HTMLInputElement | HTMLTextAreaElement,
-  setValue: (next: string) => void,
-) {
-  try {
-    setValue(field.value);
-  } catch (error) {
-    if (!(error instanceof SessionFault) || error.code !== 'CapacityExceeded')
-      throw error;
-    const data = context.dataContext;
-    const path = inputPath(data, context.componentModel.properties.value);
-    if (path !== undefined) field.value = displayText(data.dataModel.get(path));
-    if (data.surface)
-      void data.surface.dispatchError({
-        code: 'CAPACITY_EXCEEDED',
-        surfaceId: data.surface.id,
-        message: error.message,
-      });
-  }
-}
-
-function TextInput({
-  context,
-  setValue,
-}: {
-  context: ComponentContext;
-  setValue?: (next: string) => void;
-}) {
-  useDraftEditor(context);
-  function editText(event: Event) {
-    const field = event.target;
-    if (
-      event.type !== 'input' ||
-      !setValue ||
-      !(
-        field instanceof HTMLInputElement ||
-        field instanceof HTMLTextAreaElement
-      )
-    )
-      return;
-    event.stopPropagation();
-    writeTextInput(context, field, setValue);
-  }
   return (
-    <BasicView
-      implementation={v1.A2uiTextField}
-      context={context}
-      captureEdit={editText}
-    />
+    <BasicView implementation={implementation} context={context} draftEditor />
   );
 }
 
@@ -540,18 +529,14 @@ function NumberInput({
     const incomplete = input.validity.badInput;
     const pending = fieldState.isIncomplete;
     fieldState.incomplete(incomplete, event.type !== 'blur');
-    if (event.type === 'input' && (incomplete || setValue)) {
-      event.stopPropagation();
-      if (!incomplete && setValue) writeTextInput(context, input, setValue);
-    }
+    if (incomplete && event.type === 'input') event.stopPropagation();
     if (
       pending &&
       !incomplete &&
       event.type === 'blur' &&
-      input.value !== value &&
-      setValue
+      input.value !== value
     )
-      writeTextInput(context, input, setValue);
+      setValue?.(input.value);
   }
   return (
     <BasicView
@@ -559,6 +544,7 @@ function NumberInput({
       implementation={v1.A2uiTextField}
       context={context}
       captureEdit={editNumber}
+      draftEditor
     />
   );
 }
@@ -656,7 +642,7 @@ export function createV1Catalog(policy: ImagePolicy) {
           setValue={props.setValue}
         />
       ) : (
-        <TextInput context={context} setValue={props.setValue} />
+        <DraftEditor implementation={v1.A2uiTextField} context={context} />
       ),
     ),
   );
@@ -672,12 +658,12 @@ export function createV1Catalog(policy: ImagePolicy) {
     'ChoicePicker',
     createComponentImplementation(v1.A2uiChoicePicker, ({ context }) => {
       const group = useId();
-      useDraftEditor(context);
       return (
         <BasicView
           implementation={v1.A2uiChoicePicker}
           context={context}
           radioGroup={group}
+          draftEditor
         />
       );
     }),
@@ -792,6 +778,7 @@ export function createV1Catalog(policy: ImagePolicy) {
             implementation={v1.A2uiDateTimeInput}
             context={context}
             captureEdit={editClock}
+            draftEditor
             previousClock={cleared.current}
             clockMin={props.min}
             clockMax={props.max}

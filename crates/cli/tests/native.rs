@@ -921,12 +921,17 @@ async fn catalog_v1_bindings_convert_only_the_declared_expressions_and_child_ids
     .await;
     let mut ui = Ui::new("main", CATALOG_ID);
     for (key, caption, name, targets) in [
-        ("a", "/title", json!("add"), json!(false)),
+        (
+            "a",
+            "/title",
+            json!({"call":"getIcon","args":{"icon":{"path":"/icon"}},"returnType":"string"}),
+            json!(false),
+        ),
         ("b", "/name", json!({"path":"/icon"}), json!(["a"])),
         (
             "c",
             "/title",
-            json!({"svgPath":{"path":"/svg"},"path":{"path":"/title"}}),
+            json!({"svgPath":{"path":"/svg"},"args":{"path":"/title"}}),
             json!({"componentId":"a","path":"/rows"}),
         ),
     ] {
@@ -960,17 +965,39 @@ async fn catalog_v1_bindings_convert_only_the_declared_expressions_and_child_ids
         .unwrap();
     }
     let (declaration, sites) = ui.build_with_sites();
-    let mut invalid = declaration.clone();
-    let b = invalid
-        .root
-        .slots
-        .iter_mut()
-        .flat_map(|slot| &mut slot.nodes)
-        .find(|node| node.key == "b")
-        .unwrap();
-    b.props.get_mut("rule").unwrap()["condition"] = json!(true);
     let mut reconciler = Reconciler::with_version([], WireVersion::V1);
-    assert!(reconciler.render_with_sites(invalid, &sites).is_err());
+    for (key, field, value) in [
+        ("b", "rule", json!({"condition":true})),
+        (
+            "b",
+            "rule",
+            json!({"condition":{"call":"validate","args":{},"returnType":"string"}}),
+        ),
+        (
+            "a",
+            "name",
+            json!({"call":"getIcon","args":{"icon":"wrong"}}),
+        ),
+        (
+            "c",
+            "name",
+            json!({"svgPath":{"path":"/svg"},"args":"wrong"}),
+        ),
+    ] {
+        let mut invalid = declaration.clone();
+        let node = invalid
+            .root
+            .slots
+            .iter_mut()
+            .flat_map(|slot| &mut slot.nodes)
+            .find(|node| node.key == key)
+            .unwrap();
+        node.props.insert(field.to_owned(), value);
+        assert!(
+            reconciler.render_with_sites(invalid, &sites).is_err(),
+            "{key} {field}"
+        );
+    }
     let messages = reconciler.render_with_sites(declaration, &sites).unwrap();
     let components = messages[1]["updateComponents"]["components"]
         .as_array()

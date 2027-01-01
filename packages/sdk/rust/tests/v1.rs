@@ -821,6 +821,15 @@ fn draft_delivery() {
         };
         assert_eq!(reason, c["error"], "{c}");
     };
+    for case in cases["rowIds"].as_array().unwrap() {
+        let mut declaration: Declaration =
+            serde_json::from_value(basic["declaration"].clone()).unwrap();
+        declaration
+            .data
+            .insert("rows".into(), json!([{"id":case["value"]}]));
+        let result = Reconciler::with_version([], WireVersion::V1).render(declaration);
+        assert_eq!(result.is_ok(), case["valid"] == true, "{case}");
+    }
     let patches = |messages: Vec<Value>| {
         messages
             .into_iter()

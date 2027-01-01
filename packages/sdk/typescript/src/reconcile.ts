@@ -4,6 +4,7 @@ import {
   isArrayIndex,
   REPLAY_BODY_DEPTH,
   planDataPatch,
+  updateOwnedV1Model,
   validateReplayDepth,
 } from '@omochi-ui/core/browser';
 import { MERGE_OBJECTS_CAPABILITY } from './expression.js';
@@ -1138,13 +1139,13 @@ function retireWrites(inputs: InputHistory, writes: Set<string>) {
 // the actual delivery, and validate the candidate budget before publication.
 // Only replay patches that can change an owner or make positional rows
 // indistinguishable. Updating ordinary fields on identified rows is common.
-function needsOwnerReplay(
+function ownerReplayIndices(
   registered: MapBinding[][],
   changes: DataChange[],
   before: JsonObject,
   after: JsonObject,
 ) {
-  if (!changes.length) return false;
+  if (!changes.length) return [];
   const owners = new Set<string>();
   const maps = new Set<string>();
   for (const chain of registered) {
@@ -1176,19 +1177,20 @@ function needsOwnerReplay(
           for (const row of siblings) collisions.add(row);
     }
   }
-  return changes.some(
-    ({ path }) =>
-      owners.has(path) ||
-      collisions.has(path) ||
-      (path.endsWith('/id') &&
-        (owners.has(path.slice(0, -3)) ||
-          arrays.has(path.slice(0, path.lastIndexOf('/', path.length - 4))))) ||
-      ancestorsOf(path).some(
-        (parent) =>
-          collisions.has(parent) ||
-          (owners.has(parent) &&
-            replacedRowValue(lookup(before, parent), lookup(after, parent))),
-      ),
+  return changes.flatMap(({ path }, index) =>
+    owners.has(path) ||
+    collisions.has(path) ||
+    (path.endsWith('/id') &&
+      (owners.has(path.slice(0, -3)) ||
+        arrays.has(path.slice(0, path.lastIndexOf('/', path.length - 4))))) ||
+    ancestorsOf(path).some(
+      (parent) =>
+        collisions.has(parent) ||
+        (owners.has(parent) &&
+          replacedRowValue(lookup(before, parent), lookup(after, parent))),
+    )
+      ? [index]
+      : [],
   );
 }
 
@@ -1398,6 +1400,25 @@ function dataDiff(
   return [{ path: path || '/', value: clone(after) }];
 }
 
+function hasUnsafeRowId(root: JsonValue): boolean {
+  const pending = [root];
+  while (pending.length) {
+    const value = pending.pop();
+    if (!value || typeof value !== 'object') continue;
+    if (!Array.isArray(value)) {
+      const id = rowId(value);
+      if (
+        typeof id === 'number' &&
+        Number.isInteger(id) &&
+        !Number.isSafeInteger(id)
+      )
+        return true;
+    }
+    for (const child of Object.values(value)) pending.push(child);
+  }
+  return false;
+}
+
 export class Reconciler {
   readonly capabilities: Set<string>;
   private readonly surfaces = new Map<string, SurfaceSnapshot>();
@@ -1420,6 +1441,15 @@ export class Reconciler {
       validateReplayDepth(declaration.data);
       for (const local of Object.values(declaration.locals))
         validateReplayDepth(local.initial, REPLAY_BODY_DEPTH + 2);
+      if (
+        hasUnsafeRowId(declaration.data) ||
+        Object.values(declaration.locals).some((local) =>
+          hasUnsafeRowId(local.initial),
+        )
+      )
+        throw new Error(
+          'use a string for an integer row ID outside the safe range',
+        );
     } catch (cause) {
       throw new DeclarationError(String(cause));
     }
@@ -1510,21 +1540,30 @@ export class Reconciler {
           throw new DeclarationError('replacement would reset an input');
         messages.push(wire.data(change.path, change.value));
       }
-      if (
-        inputs.mapBindings.length &&
-        needsOwnerReplay(
-          protection.registered,
-          changes,
-          previous.data,
-          declaration.data,
-        )
-      ) {
+      const checkpoints = inputs.mapBindings.length
+        ? ownerReplayIndices(
+            protection.registered,
+            changes,
+            previous.data,
+            declaration.data,
+          )
+        : [];
+      if (checkpoints.length) {
+        const selected = new Set(checkpoints);
         // A collision in a patch still uses the maps active before it.
         // A later release cannot restore a template lost earlier in the batch.
-        const replay = { ...emptyInputs(), mapBindings: protection.registered };
-        let applied = previous.data;
-        for (const { path, value } of changes) {
+        const replay = {
+          ...emptyInputs(),
+          mapBindings: protection.registered,
+        };
+        let applied = clone(previous.data);
+        for (let i = 0; i <= checkpoints.at(-1)!; i++) {
+          const { path, value } = changes[i]!;
           if (!replay.mapBindings.length) break;
+          if (!selected.has(i)) {
+            applied = updateOwnedV1Model(applied, path, value) as JsonObject;
+            continue;
+          }
           const next = planDataPatch(
             applied,
             path,
@@ -1542,7 +1581,6 @@ export class Reconciler {
         inputs.mapBindings = inputs.mapBindings.filter((chain) =>
           retained.has(JSON.stringify(chain)),
         );
-      }
       finishInputs(inputs, changes, previous.data);
       messages.push(...localUpdates);
     }
@@ -1578,6 +1616,7 @@ export class Reconciler {
   }
 
   syncData(surfaceId: string, data: JsonObject): void {
+    if (hasUnsafeRowId(data)) return;
     const surface = this.surfaces.get(surfaceId);
     if (surface) {
       if (!equal(surface.data, data)) {

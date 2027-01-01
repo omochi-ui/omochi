@@ -14,6 +14,7 @@ typedef _Draft = ({
   bool omitted,
   Map<TemplateScope, DraftBinding> templates,
   List<_ReconnectRule> rules,
+  Map<String, Set<_Editor>> projectedRules,
 });
 
 typedef _Editor = ({String component, String base, TemplateScope? scope});
@@ -115,6 +116,7 @@ DraftInvalidation _invalidatedRows(
       invalidated,
       plan.invalidated.record,
       retiredRows: retired,
+      filledRows: plan.invalidated.filledRows,
     );
   } finally {
     next.dispose();
@@ -173,6 +175,7 @@ class _Bindings {
   // bindings. An unrelated editor must not observe a partial set of maps.
   final collections = <String>{};
   final rows = <String>{};
+  final vacantRows = <String>{};
 
   // Convert the expansion chain to the same row owners used by draft edits.
   // An absolute inner collection can still belong to an outer row.
@@ -199,10 +202,11 @@ class _Bindings {
     DraftInvalidation invalidated = const DraftInvalidation(),
   }) {
     final model = surface.dataModel;
-    if (_bindings[model] != null || restored.isNotEmpty) {
-      final previous = _bindings[model] ?? _Bindings();
+    final previous = _bindings[model];
+    if (previous != null || restored.isNotEmpty) {
+      final prior = previous ?? _Bindings();
       final current =
-          invalidated.retiredRows ?? invalidated.forMaps(previous.collections);
+          invalidated.retiredRows ?? invalidated.forMaps(prior.collections);
       bool live(String base, Set<String> reset) =>
           base == '/' ||
           model.hasPath(base) &&
@@ -242,13 +246,20 @@ class _Bindings {
       if (edited != null) pending.remove(edited);
       bool touches(String path) =>
           ancestors.contains(path) || invalidatesDraft(pending, path);
-      for (final entry in previous.editors.entries) {
+      for (final entry in prior.editors.entries) {
         if (!touches(entry.key)) continue;
         for (final editor in entry.value) {
           // A visible editor can outlive a temporary ID change. An existing
           // constraint keeps its edit-time owner until the edit is replaced.
-          final ownership = previous._identities[editor];
+          final ownership = prior._identities[editor];
           final reset = invalidated.forMaps(ownership?.maps ?? const {});
+          if (ownership != null &&
+              ownership.vacantRows.any(
+                (row) =>
+                    invalidated.filledRows.contains(row) &&
+                    !invalidatesDraft({row}, entry.key),
+              ))
+            continue;
           if (ownership != null &&
               ownership.localIds.entries.any(
                 (id) => recordId(model.get(id.key)) != id.value,
@@ -270,20 +281,33 @@ class _Bindings {
           } else {
             // A confirmation label has no binding. Keep the last rule until
             // the field is rebound or its pending edit is replaced.
-            rules[editor.component] = previous.rules[editor.component]!;
+            rules[editor.component] = prior.rules[editor.component]!;
             (editors[entry.key] ??= {}).add(editor);
           }
           if (ownership != null) _identities[editor] = ownership;
         }
       }
       // A visible occurrence under another parent cannot replace a hidden one.
-      templates.addAll(previous.templates.followedBy(restored).where(retained));
+      templates.addAll(prior.templates.followedBy(restored).where(retained));
     }
     for (final scope in templates) {
       collections.add(scope.collection);
       for (final owner in _owners(scope.base, scope.parent)) {
         rows.add(owner.row);
       }
+      final owners = _owners(scope.base, scope.parent);
+      vacantRows.addAll(
+        captureVacantRows(state?.confirmed ?? model, model, owners),
+      );
+      vacantRows.addAll(
+        owners
+            .where(
+              (owner) =>
+                  previous?.vacantRows.contains(owner.row) == true &&
+                  !invalidated.filledRows.contains(owner.row),
+            )
+            .map((owner) => owner.row),
+      );
     }
     for (final entry in editors.entries) {
       for (final editor in entry.value) {
@@ -326,6 +350,7 @@ class _ReconnectRows {
   final _ruleSnapshots = <String, DraftRow>{};
   int _ruleSnapshotBudget = DraftState.maxSize;
   bool get ruleSnapshotLimitReached => _ruleSnapshotBudget == 0;
+  int get ruleSnapshotBytes => DraftState.maxSize - _ruleSnapshotBudget;
 
   DraftRow? _cacheRuleSnapshot(String key, DraftRow Function() read) {
     final previous = _ruleSnapshots[key];
@@ -712,6 +737,12 @@ class FormDrafts {
       body,
       collections: _bindings[model]?.collections ?? const {},
       templateRows: _bindings[model]?.rows ?? const [],
+      vacantTemplateRows: [
+        ...?_bindings[model]?.vacantRows,
+        ...?_bindings[model]?._identities.values.expand(
+          (owner) => owner.vacantRows,
+        ),
+      ],
       ruleMaps:
           _bindings[model]?._identities.values.expand((owner) => owner.maps) ??
           const [],
@@ -794,6 +825,8 @@ class FormDrafts {
         .map((entry) => entry.key)
         .toList();
     final rules = <_ReconnectRule>[];
+    final projectedRules = <String, Set<_Editor>>{};
+    _Bindings? visible;
     final retainedRules = <String>{};
     var ruleBudget = DraftState.maxSize;
     if (bindings != null) {
@@ -824,13 +857,20 @@ class FormDrafts {
             size += path.length;
           }
           if (identities != null) {
-            for (final identity in identities.entries) {
-              size +=
-                  identity.key.length +
-                  utf8.encode(identity.value.identity).length;
-            }
+            size += identities.keys.fold(
+              0,
+              (total, path) => total + path.length,
+            );
           }
-          if (identities == null || size > ruleBudget) {
+          final projected =
+              identities == null &&
+              !rows.ruleSnapshotLimitReached &&
+              (visible ??= _index(
+                    surface,
+                  )).editors[entry.key]?.contains(editor) ==
+                  true;
+          if ((identities == null && !projected) ||
+              size + rows.ruleSnapshotBytes > ruleBudget) {
             // Without the previous constraint we cannot safely restore
             // edits that touched its binding.
             for (final path in touched) {
@@ -844,6 +884,10 @@ class FormDrafts {
             break;
           }
           ruleBudget -= size;
+          if (projected) {
+            (projectedRules[entry.key] ??= {}).add(editor);
+            continue;
+          }
           retainedRules.add(editor.component);
           rules.add((
             path: entry.key,
@@ -860,6 +904,7 @@ class FormDrafts {
       edits: edits,
       omitted: state.changes.length > edits.length,
       rules: rules,
+      projectedRules: projectedRules,
       templates: {
         if (bindings != null)
           for (final scope in bindings.templates)
@@ -957,6 +1002,13 @@ class FormDrafts {
         } else {
           (bindings.editors[saved.path] ??= {}).add(saved.editor);
           bindings.rules.putIfAbsent(saved.editor.component, () => saved.rule);
+        }
+      }
+      for (final entry in draft.projectedRules.entries) {
+        if (!(bindings.editors[entry.key]?.containsAll(entry.value) ?? false)) {
+          rejected.addAll(
+            result.keys.where((path) => overlappingDraftPaths(path, entry.key)),
+          );
         }
       }
       if (rejected.isEmpty) {

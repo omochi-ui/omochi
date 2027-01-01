@@ -461,7 +461,10 @@ export function properties(
     return custom.has(extra) && !custom.has(exact) ? extra : exact;
   }
   const bindingSites = [...custom]
-    .filter(([, kind]) => strictExpressionSites.has(kind))
+    .filter(
+      ([, kind]) =>
+        strictExpressionSites.has(kind) || kind === 'check-condition',
+    )
     .map(([path]) => path);
   function checkBindings(path: string, value: JsonValue): void {
     const kind = custom.get(path);
@@ -473,6 +476,9 @@ export function properties(
       keys.length === 1 &&
       keys[0] === 'path' &&
       typeof value.path === 'string';
+    const call = object && isCall(value, keys);
+    if (call && custom.get(path + '.~5') === 'check-condition')
+      validateHints(value, catalog, { ...scope }, 'condition');
     if (kind && strictExpressionSites.has(kind)) {
       if (!object) {
         if (
@@ -481,9 +487,7 @@ export function properties(
         )
           throw new DeclarationError('invalid expression value');
       } else if (
-        binding
-          ? kind.includes('call')
-          : kind.includes('binding') || !isCall(value, keys)
+        binding ? kind.includes('call') : kind.includes('binding') || !call
       ) {
         throw new DeclarationError('invalid binding or function call');
       }
@@ -495,6 +499,13 @@ export function properties(
     )
       return;
     if (!bindingSites.some((site) => site.startsWith(path + '.'))) return;
+    const recordPath = path + '.~4';
+    if (
+      object &&
+      !call &&
+      bindingSites.some((site) => site.startsWith(recordPath + '.'))
+    )
+      path = recordPath;
     if (Array.isArray(value))
       for (const item of value) checkBindings(path + '.*', item);
     else if (value && typeof value === 'object')
@@ -536,6 +547,7 @@ export function properties(
               'fields';
       const action = inAction('.functionCall');
       const check =
+        custom.get(path + '.~5') === 'check-condition' ||
         path === '@checks.*.condition' ||
         (path === 'checks.*.condition' && !custom.has('checks'));
       let role: Role = 'value';

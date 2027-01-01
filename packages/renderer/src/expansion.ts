@@ -118,12 +118,11 @@ export function validateExpansion<T extends ComponentApi>(
     owners: readonly DraftOwner[],
     path: string,
   ) => void,
-  activeTabs?: (
+  visibleLayout?: (
     id: string,
     path: string,
     owners: readonly DraftOwner[],
-    count: number,
-  ) => ReadonlySet<number>,
+  ) => ReadonlySet<number | boolean> | undefined,
 ): number {
   const changes = new Map<string, Definition>();
   const ancestors = new Set<string>();
@@ -171,12 +170,24 @@ export function validateExpansion<T extends ComponentApi>(
       }
     }
     let selected = props;
-    if (activeTabs && api.name === 'Tabs' && Array.isArray(props.tabs)) {
-      const indices = activeTabs(id, path, owners, props.tabs.length);
+    if (visibleLayout && api.name === 'Tabs' && Array.isArray(props.tabs)) {
+      const count = props.tabs.length;
+      const choices = visibleLayout(id, path, owners);
+      const indices = new Set(
+        Array.from(choices ?? [0], (index) =>
+          typeof index === 'number' && index < count ? index : 0,
+        ),
+      );
       selected = {
         ...props,
         tabs: props.tabs.filter((_, index) => indices.has(index)),
       };
+    } else if (
+      visibleLayout &&
+      api.name === 'Modal' &&
+      !visibleLayout(id, path, owners)?.has(true)
+    ) {
+      selected = { ...props, content: undefined };
     }
     forEachChild(
       selected,
