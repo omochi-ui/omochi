@@ -93,5 +93,17 @@
         }
       }
     }
+  ],
+  "timestamps": [
+    { "value": "2026-12-17T00:00:00+24:00", "valid": false },
+    { "value": "2026-12-17T00:00:00,123Z", "valid": false },
+    { "value": "2026-12-17T00:00:00.1234567890Z", "valid": true },
+    { "value": "2026-12-17 01:00:00Z", "valid": false },
+    { "value": "0000-12-17T01:00:00Z", "valid": false },
+    { "value": "0001-01-01T00:00:00+23:59", "valid": true },
+    { "value": "9999-12-31t23:59:59z", "valid": true },
+    { "value": "2026-02-29T01:00:00Z", "valid": false },
+    { "value": "2028-02-29T01:00:00Z", "valid": true },
+    { "value": "2028-02-29T23:59:60Z", "valid": false }
   ]
 }

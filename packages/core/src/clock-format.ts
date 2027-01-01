@@ -14,10 +14,18 @@ export function isClockTime(value: string): boolean {
   );
 }
 
-export function isDateTime(value: string): boolean {
+function dateTime(value: string, separator: RegExp): boolean {
   return (
     isCalendarDate(value.slice(0, 10)) &&
-    /^[Tt ]$/.test(value[10] ?? '') &&
+    separator.test(value[10] ?? '') &&
     isClockTime(value.slice(11))
   );
+}
+
+export function isDateTime(value: string): boolean {
+  return dateTime(value, /^[Tt ]$/);
+}
+
+export function isActionTimestamp(value: string): boolean {
+  return dateTime(value, /^[Tt]$/);
 }
