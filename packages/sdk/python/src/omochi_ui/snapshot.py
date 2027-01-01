@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from datetime import date
 from graphlib import TopologicalSorter
-from typing import Any
+from typing import Any, Callable
 
 from ._xid import IDENTIFIER
 from .v1 import (
@@ -874,20 +874,24 @@ def _validate_basic_tree(
     owners: dict[str, set[tuple[str, ...]]] = {"root": set()}
     parents: dict[str, list[tuple[str, tuple[str, ...] | None]]] = {}
 
-    def together(groups: list[set[tuple[str, ...]]]) -> bool:
-        # Memoize by component and unsatisfied groups, not every mount chain.
-        pending = [(key, tuple(range(len(groups))))]
+    def together(
+        relevant: set[tuple[str, ...]],
+        matches: Callable[[set[tuple[str, ...]]], bool],
+    ) -> bool:
+        pending: list[tuple[str, frozenset[tuple[str, ...]]]] = [(key, frozenset())]
         seen = set()
+        evaluated = set()
         while pending:
-            child, remaining = pending.pop()
-            if (child, remaining) in seen:
+            child, paths = pending.pop()
+            if (child, paths) in seen:
                 continue
-            seen.add((child, remaining))
-            for parent, path in parents.get(child, ()):
-                rest = tuple(i for i in remaining if path not in groups[i])
-                if not rest:
+            seen.add((child, paths))
+            if paths and paths not in evaluated:
+                if matches(set(paths)):
                     return True
-                pending.append((parent, rest))
+                evaluated.add(paths)
+            for parent, path in parents.get(child, ()):
+                pending.append((parent, paths | {path} if path in relevant else paths))
         return False
 
     for key in reversed(list(graph.static_order())):

@@ -659,7 +659,13 @@ def _merge_path(path: str, at_root: bool) -> tuple[str, ...]:
 
 
 _Path = tuple[str, ...]
-_MountTest = Callable[[list[set[_Path]]], bool]
+_MountTest = Callable[[set[_Path], Callable[[set[_Path]], bool]], bool]
+
+
+def _mounts_together(some_mount: _MountTest | None, groups: list[set[_Path]]) -> bool:
+    return some_mount is not None and some_mount(
+        set().union(*groups), lambda paths: all(paths & group for group in groups)
+    )
 
 
 def _operand_args(value: dict[str, Any]) -> Any:
@@ -745,31 +751,20 @@ class _MergeBindings:
 
     def incompatible(self, together: _MountTest | None) -> bool:
         if together is not None and self.excluded_by:
+            exclusions: dict[_Path, set[_Path]] = {}
+            for provider, mounts in self.excluded_by.items():
+                for mount in mounts:
+                    exclusions.setdefault(mount, set()).add(provider)
 
-            def fails_with(paths: tuple[_Path, ...]) -> bool:
+            def fails_with(mounts: set[_Path]) -> bool:
                 return _MergeBindings(
-                    forbidden=self.forbidden.union(paths),
+                    forbidden=self.forbidden.union(*(exclusions[m] for m in mounts)),
                     required=[set(group) for group in self.required],
                     exclusive=[set(group) for group in self.exclusive],
                 ).incompatible(None)
 
-            pending = [tuple(sorted(self.excluded_by))]
-            seen = set()
-            while pending:
-                paths = pending.pop()
-                if paths in seen or not fails_with(paths):
-                    continue
-                seen.add(paths)
-                conflict = paths
-                for path in paths:
-                    smaller = tuple(p for p in conflict if p != path)
-                    if fails_with(smaller):
-                        conflict = smaller
-                if not conflict or together([self.excluded_by[p] for p in conflict]):
-                    return True
-                pending.extend(
-                    tuple(p for p in paths if p != path) for path in conflict
-                )
+            if together(set(exclusions), fails_with):
+                return True
 
         # When a check has one choice left, exclude its peers in every merge.
         uses: dict[_Path, list[int]] = {}
@@ -796,8 +791,9 @@ class _MergeBindings:
         for candidates in self.required:
             if not candidates or (
                 candidates <= self.excluded_by.keys()
-                and together is not None
-                and together([self.excluded_by[p] for p in candidates])
+                and _mounts_together(
+                    together, [self.excluded_by[p] for p in candidates]
+                )
             ):
                 return True
         return False
@@ -1113,9 +1109,7 @@ def _invalid_merge(
             # Independent mounts of a shared child need not have both keys.
             providers = conditional.setdefault(key, {})
             if any(
-                other != parent
-                and together is not None
-                and together([{source}, {prior}])
+                other != parent and _mounts_together(together, [{source}, {prior}])
                 for prior, other in providers.items()
             ):
                 return True

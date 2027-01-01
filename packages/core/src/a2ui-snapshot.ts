@@ -196,8 +196,22 @@ type CheckScope = {
   basic?: boolean;
   atRoot?: boolean;
   collections?: ReadonlySet<string>;
-  together?: (groups: Set<string>[]) => boolean;
+  someMount?: (
+    relevant: ReadonlySet<string>,
+    matches: (paths: ReadonlySet<string>) => boolean,
+  ) => boolean;
 };
+
+function mountsTogether(
+  someMount: CheckScope['someMount'],
+  groups: Set<string>[],
+) {
+  return (
+    someMount?.(new Set(groups.flatMap((group) => [...group])), (paths) =>
+      groups.every((group) => [...group].some((path) => paths.has(path))),
+    ) ?? false
+  );
+}
 
 export function numberArgument(name: unknown, key: string) {
   return (
@@ -276,7 +290,7 @@ function canMerge(
   scope: CheckScope = {},
   shared?: MergeBindings,
 ): boolean {
-  const { basic = true, atRoot = false, collections, together } = scope;
+  const { basic = true, atRoot = false, collections, someMount } = scope;
   if (!record(args) || !Array.isArray(args.objects)) return false;
   const pending: unknown[] = [...args.objects];
   const keys = new Set<string>();
@@ -425,7 +439,7 @@ function canMerge(
         for (const [prior, other] of providers)
           if (
             parent !== other &&
-            together?.([new Set([source]), new Set([prior])])
+            mountsTogether(someMount, [new Set([source]), new Set([prior])])
           )
             return false;
         providers.set(source, parent);
@@ -455,50 +469,43 @@ function canMerge(
   )
     required.push(candidates);
   else if (candidates.size > 1) bindings.exclusive.push(candidates);
-  return !!shared || compatibleProviders(bindings, together);
+  return !!shared || compatibleProviders(bindings, someMount);
 }
 
 // Every merge can have at most one provider. When a check has only one
 // choice left, exclude its peers everywhere before testing mount chains.
 function compatibleProviders(
   { required, exclusive, forbidden, excludedBy }: MergeBindings,
-  together: CheckScope['together'],
+  someMount: CheckScope['someMount'],
 ) {
-  // A mount can forbid providers in several different merges. Test
-  // conflicts in the combined constraints against the actual mount chains.
-  const failsWith = (paths: string[]) =>
-    !compatibleProviders(
-      {
-        reads: new Set(),
-        types: new Map(),
-        forbidden: new Set([...forbidden, ...paths]),
-        excludedBy: new Map(),
-        required: required.map((group) => new Set(group)),
-        exclusive: exclusive.map((group) => new Set(group)),
-      },
-      undefined,
-    );
-  if (together && excludedBy.size) {
-    const pending = [[...excludedBy.keys()].sort()];
-    const seen = new Set<string>();
-    while (pending.length) {
-      const paths = pending.pop()!;
-      const key = JSON.stringify(paths);
-      if (seen.has(key) || !failsWith(paths)) continue;
-      seen.add(key);
-      let conflict = paths;
-      for (const path of paths) {
-        const smaller = conflict.filter((p) => p !== path);
-        if (failsWith(smaller)) conflict = smaller;
+  if (someMount && excludedBy.size) {
+    const exclusions = new Map<string, Set<string>>();
+    for (const [provider, mounts] of excludedBy) {
+      for (const mount of mounts) {
+        const providers = exclusions.get(mount) ?? new Set();
+        providers.add(provider);
+        exclusions.set(mount, providers);
       }
-      if (
-        !conflict.length ||
-        together(conflict.map((path) => excludedBy.get(path)!))
-      )
-        return false;
-      for (const path of conflict)
-        pending.push(paths.filter((p) => p !== path));
     }
+    if (
+      someMount(new Set(exclusions.keys()), (mounts) => {
+        const blocked = new Set(forbidden);
+        for (const mount of mounts)
+          for (const provider of exclusions.get(mount)!) blocked.add(provider);
+        return !compatibleProviders(
+          {
+            reads: new Set(),
+            types: new Map(),
+            forbidden: blocked,
+            excludedBy: new Map(),
+            required: required.map((group) => new Set(group)),
+            exclusive: exclusive.map((group) => new Set(group)),
+          },
+          undefined,
+        );
+      })
+    )
+      return false;
   }
   const uses = new Map<string, Set<string>[]>();
   const checks = new Set(required);
@@ -538,7 +545,7 @@ function compatibleProviders(
       if (!exclusions) return true;
       groups.push(exclusions);
     }
-    return groups.length > 0 && !together?.(groups);
+    return groups.length > 0 && !mountsTogether(someMount, groups);
   });
 }
 
@@ -1405,32 +1412,39 @@ export function validateBasicTree(
     }
     owners.delete(id);
     const atRoot = ordinary.has(id);
-    // Memoize by component and unsatisfied groups, not every mount chain.
-    function together(groups: Set<string>[]) {
-      const pending: [string, number[]][] = [[id, groups.map((_, i) => i)]];
+    // Follow real mount chains and cache equivalent relevant paths.
+    const someMount: NonNullable<CheckScope['someMount']> = (
+      relevant,
+      matches,
+    ) => {
+      const pending: [string, string[]][] = [[id, []]];
       const seen = new Map<string, Set<string>>();
+      const evaluated = new Set<string>();
       while (pending.length) {
-        const [child, remaining] = pending.pop()!;
+        const [child, paths] = pending.pop()!;
+        const key = JSON.stringify(paths);
         const states = seen.get(child) ?? new Set<string>();
-        const key = remaining.join(',');
         if (states.has(key)) continue;
         states.add(key);
         seen.set(child, states);
+        if (paths.length && !evaluated.has(key)) {
+          if (matches(new Set(paths))) return true;
+          evaluated.add(key);
+        }
         for (const [parent, path] of parents.get(child) ?? []) {
           const next =
-            path === undefined
-              ? remaining
-              : remaining.filter((i) => !groups[i]!.has(path));
-          if (!next.length) return true;
+            path !== undefined && relevant.has(path) && !paths.includes(path)
+              ? [...paths, path].sort()
+              : paths;
           pending.push([parent, next]);
         }
       }
       return false;
-    }
+    };
     const hints = hintedChecks?.(id);
     if (atRoot) validateScopedCalls(node, { atRoot: true }, hints);
     if (!atRoot || collections.size)
-      validateScopedCalls(node, { collections, together }, hints);
+      validateScopedCalls(node, { collections, someMount }, hints);
     basicChildren(node, (child, path) => {
       const paths = owners.get(child) ?? new Set<string>();
       for (const parent of collections) paths.add(parent);

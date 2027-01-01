@@ -390,7 +390,7 @@ fn valid_basic_arguments(args: &Value, name: &str) -> bool {
                         basic: true,
                         at_root: false,
                         collections: &HashSet::new(),
-                        together: &|_| false,
+                        together: &|_, _| false,
                     },
                     None,
                 )
@@ -791,12 +791,21 @@ pub(crate) fn non_condition_call(condition: &Value, at_root: bool, basic: bool) 
             basic,
             at_root,
             collections: &HashSet::new(),
-            together: &|_| false,
+            together: &|_, _| false,
         },
     )
 }
 
 type MountGroup = HashSet<Vec<String>>;
+type MountTest<'a> = dyn Fn(&MountGroup, &dyn Fn(&MountGroup) -> bool) -> bool + 'a;
+
+fn mounts_together(together: &MountTest<'_>, groups: &[MountGroup]) -> bool {
+    let relevant = groups.iter().flatten().cloned().collect();
+    together(&relevant, &|paths| {
+        groups.iter().all(|group| !group.is_disjoint(paths))
+    })
+}
+
 #[derive(Default)]
 struct MergeBindings {
     excluded_by: HashMap<Vec<String>, MountGroup>,
@@ -1013,46 +1022,29 @@ fn can_supply(edges: &[Vec<usize>], choices: &[Vec<usize>], start: Option<usize>
 }
 
 impl MergeBindings {
-    fn incompatible(&mut self, together: &dyn Fn(&[MountGroup]) -> bool) -> bool {
+    fn incompatible(&mut self, together: &MountTest<'_>) -> bool {
         if !self.excluded_by.is_empty() {
-            let fails_with = |paths: &[Vec<String>]| {
-                let mut bindings = MergeBindings {
-                    forbidden: self.forbidden.iter().chain(paths).cloned().collect(),
+            let mut exclusions: HashMap<_, MountGroup> = HashMap::new();
+            for (provider, mounts) in &self.excluded_by {
+                for mount in mounts {
+                    exclusions
+                        .entry(mount.clone())
+                        .or_default()
+                        .insert(provider.clone());
+                }
+            }
+            let relevant = exclusions.keys().cloned().collect();
+            if together(&relevant, &|mounts| {
+                let added = mounts.iter().flat_map(|mount| &exclusions[mount]);
+                MergeBindings {
+                    forbidden: self.forbidden.iter().chain(added).cloned().collect(),
                     required: self.required.clone(),
                     exclusive: self.exclusive.clone(),
                     ..Default::default()
-                };
-                bindings.incompatible(&|_| false)
-            };
-            let mut paths: Vec<_> = self.excluded_by.keys().cloned().collect();
-            paths.sort();
-            let mut pending = vec![paths];
-            let mut seen = HashSet::new();
-            while let Some(paths) = pending.pop() {
-                if seen.contains(&paths) || !fails_with(&paths) {
-                    continue;
                 }
-                seen.insert(paths.clone());
-                let mut conflict = paths.clone();
-                for path in &paths {
-                    let smaller: Vec<_> = conflict.iter().filter(|p| *p != path).cloned().collect();
-                    if fails_with(&smaller) {
-                        conflict = smaller;
-                    }
-                }
-                if conflict.is_empty()
-                    || together(
-                        &conflict
-                            .iter()
-                            .map(|path| self.excluded_by[path].clone())
-                            .collect::<Vec<_>>(),
-                    )
-                {
-                    return true;
-                }
-                for path in conflict {
-                    pending.push(paths.iter().filter(|p| **p != path).cloned().collect());
-                }
+                .incompatible(&|_, _| false)
+            }) {
+                return true;
             }
         }
         // When a check has one choice left, exclude its peers in every merge.
@@ -1094,7 +1086,7 @@ impl MergeBindings {
                 };
                 mounts.push(group.clone());
             }
-            mounts.is_empty() || together(&mounts)
+            mounts.is_empty() || mounts_together(together, &mounts)
         })
     }
 }
@@ -1165,7 +1157,7 @@ struct MergeScope<'a> {
     basic: bool,
     at_root: bool,
     collections: &'a MountGroup,
-    together: &'a dyn Fn(&[MountGroup]) -> bool,
+    together: &'a MountTest<'a>,
 }
 
 fn invalid_merge(
@@ -1353,10 +1345,13 @@ fn invalid_merge(
                     let providers = conditional.entry(key).or_default();
                     if providers.iter().any(|(prior, other)| {
                         *other != parent
-                            && together(&[
-                                HashSet::from([source.clone()]),
-                                HashSet::from([prior.to_vec()]),
-                            ])
+                            && mounts_together(
+                                together,
+                                &[
+                                    HashSet::from([source.clone()]),
+                                    HashSet::from([prior.to_vec()]),
+                                ],
+                            )
                     }) {
                         return true;
                     }
@@ -1481,7 +1476,7 @@ fn validate_scoped_calls(
     hinted_checks: &[Value],
     at_root: bool,
     collections: &MountGroup,
-    together: impl Fn(&[MountGroup]) -> bool,
+    together: impl Fn(&MountGroup, &dyn Fn(&MountGroup) -> bool) -> bool,
 ) -> std::result::Result<(), &'static str> {
     if matches!(
         node["component"].as_str(),
@@ -1643,34 +1638,42 @@ pub(crate) fn validate_basic_tree<'a>(
     for id in order.into_iter().rev() {
         let node = nodes[id];
         let Some(collections) = owners.remove(id) else {
-            validate_scoped_calls(node, hinted_checks(id), false, &HashSet::new(), |_| false)?;
+            validate_scoped_calls(node, hinted_checks(id), false, &HashSet::new(), |_, _| {
+                false
+            })?;
             continue;
         };
         let at_root = ordinary.contains(id);
-        // Memoize by component and unsatisfied groups, not every mount chain.
-        let together = |groups: &[MountGroup]| {
-            let mut pending = vec![(id, (0..groups.len()).collect::<Vec<_>>())];
+        // Follow real mount chains and cache equivalent relevant paths.
+        let together = |relevant: &MountGroup, matches: &dyn Fn(&MountGroup) -> bool| {
+            let mut pending = vec![(id, Vec::new())];
             let mut seen = HashSet::new();
-            while let Some((child, remaining)) = pending.pop() {
-                if !seen.insert((child, remaining.clone())) {
+            let mut evaluated = HashSet::new();
+            while let Some((child, paths)) = pending.pop() {
+                if !seen.insert((child, paths.clone())) {
                     continue;
                 }
+                if !paths.is_empty()
+                    && evaluated.insert(paths.clone())
+                    && matches(&paths.iter().cloned().collect())
+                {
+                    return true;
+                }
                 for (parent, path) in parents.get(child).into_iter().flatten() {
-                    let rest: Vec<_> = remaining
-                        .iter()
-                        .copied()
-                        .filter(|&i| path.as_ref().is_none_or(|p| !groups[i].contains(p)))
-                        .collect();
-                    if rest.is_empty() {
-                        return true;
+                    let mut next = paths.clone();
+                    if let Some(path) = path
+                        && relevant.contains(path)
+                        && let Err(index) = next.binary_search(path)
+                    {
+                        next.insert(index, path.clone());
                     }
-                    pending.push((*parent, rest));
+                    pending.push((*parent, next));
                 }
             }
             false
         };
         if at_root {
-            validate_scoped_calls(node, hinted_checks(id), true, &HashSet::new(), |_| false)?;
+            validate_scoped_calls(node, hinted_checks(id), true, &HashSet::new(), |_, _| false)?;
         }
         if !at_root || !collections.is_empty() {
             validate_scoped_calls(node, hinted_checks(id), false, &collections, together)?;
