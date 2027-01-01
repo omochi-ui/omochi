@@ -781,6 +781,7 @@ class SurfaceDrafts {
             draft.bytes += bytes;
           }
           this.draftBytes = total;
+          this.clearBlockedEditor(editor.key);
         }
       }
       this.constraints.add(editor);
@@ -855,6 +856,17 @@ class SurfaceDrafts {
       if (!surface) return true;
       if (!visible) {
         const instances = new Set<string>();
+        const activeTabs = new Map<string, Map<string, Set<number>>>();
+        for (const [key, views] of this.tabs) {
+          const scopes = new Map<string, Set<number>>();
+          for (const [context, read] of views) {
+            const owner = JSON.stringify(this.templateOwners(context));
+            let active = scopes.get(owner);
+            if (!active) scopes.set(owner, (active = new Set()));
+            active.add(read());
+          }
+          activeTabs.set(key, scopes);
+        }
         validateExpansion(
           surface,
           [],
@@ -864,18 +876,12 @@ class SurfaceDrafts {
           (template, chain, path) =>
             instances.add(JSON.stringify([template, chain, path])),
           (id, path, owners, count) => {
-            const views = this.tabs.get(JSON.stringify([id, pointer(path)]));
-            const ownerKey = JSON.stringify(owners);
-            const matches = [...(views ?? [])].filter(
-              ([context]) =>
-                JSON.stringify(this.templateOwners(context)) === ownerKey,
-            );
+            const active = activeTabs
+              .get(JSON.stringify([id, pointer(path)]))
+              ?.get(JSON.stringify(owners));
             return new Set(
-              matches.length
-                ? matches.map(([, read]) => {
-                    const index = read();
-                    return index < count ? index : 0;
-                  })
+              active
+                ? [...active].map((index) => (index < count ? index : 0))
                 : [0],
             );
           },

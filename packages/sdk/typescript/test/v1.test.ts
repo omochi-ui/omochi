@@ -497,8 +497,8 @@ test('an explicit any return hint does not restrict a URL', () => {
     ...declaration,
     root: unknownUrlRoot,
   });
-  const components = messages[1]?.updateComponents?.components as JsonObject[];
-  const root = components.find((component) => component.id === 'root');
+  const update = messages[1]?.updateComponents as { components: JsonObject[] };
+  const root = update.components.find((component) => component.id === 'root');
   assert.deepEqual(root?.action, {
     functionCall: {
       '@call': 'openUrl',

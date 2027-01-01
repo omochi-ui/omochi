@@ -1404,6 +1404,30 @@ fn needs_owner_replay(
     })
 }
 
+#[test]
+fn replay_checks_intermediate_collisions_with_equivalent_numeric_ids() {
+    use serde_json::json;
+
+    let registered = BTreeSet::from([vec![(
+        "map".to_owned(),
+        "/rows/1".to_owned(),
+        "/rows/1".to_owned(),
+    )]]);
+    let before = json!({"rows":[{"id":1,"n":0},{"id":1.0,"n":1}]});
+    let after = json!({"rows":[{"id":1,"n":1},{"id":1.0,"n":2}]});
+    let changes = [
+        Change {
+            path: "/rows/0/n".into(),
+            value: Some(json!(1)),
+        },
+        Change {
+            path: "/rows/1/n".into(),
+            value: Some(json!(2)),
+        },
+    ];
+    assert!(needs_owner_replay(&registered, &changes, &before, &after));
+}
+
 fn finish_inputs(inputs: &mut InputHistory, changes: &[Change], before: &Value) -> Result<()> {
     let mut writes: BTreeSet<_> = changes.iter().map(|c| c.path.clone()).collect();
     // A changed record ID retires hidden inputs on the whole record.

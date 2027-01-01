@@ -323,6 +323,23 @@ class _ReconnectRows {
   _ReconnectRows(this.model);
   final core.DataModel model;
   final _snapshots = <String, DraftRow>{};
+  final _ruleSnapshots = <String, DraftRow>{};
+  int _ruleSnapshotBudget = DraftState.maxSize;
+  bool get ruleSnapshotLimitReached => _ruleSnapshotBudget == 0;
+
+  DraftRow? _cacheRuleSnapshot(String key, DraftRow Function() read) {
+    final previous = _ruleSnapshots[key];
+    if (previous != null) return previous;
+    if (ruleSnapshotLimitReached) return null;
+    final row = read();
+    final size = utf8.encode(key).length + utf8.encode(row.identity).length;
+    if (size > _ruleSnapshotBudget) {
+      _ruleSnapshotBudget = 0;
+      return null;
+    }
+    _ruleSnapshotBudget -= size;
+    return _ruleSnapshots[key] = row;
+  }
 
   DraftBinding template(TemplateScope scope, Set<String> collections) {
     final owners = _Bindings._owners(scope.base, scope.parent);
@@ -346,7 +363,8 @@ class _ReconnectRows {
         path,
         owners: _Bindings._owners(editor.base, editor.scope),
         collections: maps,
-        snapshots: {},
+        snapshots: _ruleSnapshots,
+        captureSnapshot: _cacheRuleSnapshot,
         identityLimit: DraftState.maxSize,
       );
 
@@ -368,6 +386,7 @@ DraftBinding draftBinding(
   String path, {
   List<DraftOwner> owners = const [],
   Map<String, DraftRow>? snapshots,
+  DraftRow? Function(String, DraftRow Function())? captureSnapshot,
   Set<String>? collections,
   int identityLimit = 32768,
 }) {
@@ -388,11 +407,12 @@ DraftBinding draftBinding(
   }
   // The same parent can be an ID dependency of one field and the full
   // template row of another. Cache those two representations separately.
-  DraftRow capture(String path, bool snapshot, bool indexed, Object? value) {
+  DraftRow? capture(String path, bool snapshot, bool indexed, Object? value) {
     final key = snapshot ? path : 'id:$path';
-    final captured =
-        snapshots?[key] ??
+    DraftRow read() =>
         (snapshot: snapshot, identity: jsonEncode([indexed, value]));
+    if (captureSnapshot != null) return captureSnapshot(key, read);
+    final captured = snapshots?[key] ?? read();
     snapshots?[key] = captured;
     return captured;
   }
@@ -401,6 +421,7 @@ DraftBinding draftBinding(
   final id = recordId(model.get('/id'));
   if (id != null && isRecordPath('', owners, collections)) {
     final root = capture('/', false, false, id);
+    if (root == null) return (rows: null, present: present, maps: collections);
     size += root.identity.length;
     if (size <= identityLimit) rows['/'] = root;
   }
@@ -440,6 +461,8 @@ DraftBinding draftBinding(
         parent is List,
         snapshot ? row : key,
       );
+      if (captured == null)
+        return (rows: null, present: present, maps: collections);
       size += prefix.length + captured.identity.length;
       if (size > identityLimit) continue;
       rows[prefix] = captured;
@@ -880,6 +903,7 @@ class FormDrafts {
       }
       result[entry.key] = change;
     }
+    final unavailable = <String>{};
     final retained = draft.rules.where((saved) {
       final field = surface.componentsModel.get(saved.editor.component);
       if (field == null) return false;
@@ -889,9 +913,18 @@ class FormDrafts {
         return false;
       }
       final current = rows.editor(saved.path, saved.editor, saved.binding.maps);
+      if (current.rows == null && rows.ruleSnapshotLimitReached) {
+        unavailable.add(saved.path);
+      }
       return current.present == saved.binding.present &&
           sameDraftRows(current.rows, saved.binding.rows);
     }).toList();
+    if (unavailable.isNotEmpty) {
+      result.removeWhere(
+        (path, _) =>
+            unavailable.any((target) => overlappingDraftPaths(path, target)),
+      );
+    }
     // Dropping an edit can grow a collection. Replay from the server on
     // every pass so each remaining edit must still fit the expansion budget.
     // Each pass removes at least one of the (at most 32) edits or finishes.
