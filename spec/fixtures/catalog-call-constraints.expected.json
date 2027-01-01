@@ -1,0 +1,11 @@
+[
+  {
+    "component": "Panel",
+    "id": "x61",
+    "strict": { "@call": "getIcon", "args": { "icon": { "@path": "/icon" } } },
+    "nullable": { "@call": "getIcon", "args": { "icon": null } },
+    "wrapped": { "@call": "getText", "args": { "icon": "Tea" } },
+    "pruned": { "@call": "getIcon", "args": { "icon": "Tea" } },
+    "factored": { "@call": "getIcon", "args": { "icon": { "@path": "/icon" } } }
+  }
+]
