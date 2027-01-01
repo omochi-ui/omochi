@@ -1132,10 +1132,14 @@ fn draft_delivery() {
         let messages = reconciler
             .render(declaration(target, &vacancies["namedFilled"]))
             .unwrap();
-        assert_eq!(messages.len(), 1);
+        assert_eq!(messages.len(), 2);
         assert_eq!(
             messages[0]["updateDataModel"],
             json!({"surfaceId":"main", "path":"/rows/A/id", "value":"A"})
+        );
+        assert_eq!(
+            messages[1]["updateDataModel"],
+            json!({"surfaceId":"main", "path":"/rows/A/caption", "value":"note"})
         );
     }
     for synchronized in [false, true] {

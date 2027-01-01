@@ -1028,6 +1028,61 @@ async fn catalog_v1_bindings_convert_only_the_declared_expressions_and_child_ids
     assert_eq!(&components[..3], expected.as_slice());
 }
 
+#[path = "fixtures/catalog-call-constraints/expected.rs"]
+#[rustfmt::skip]
+mod generated_call_constraints;
+
+#[tokio::test]
+async fn catalog_selected_call_constraints_match_the_shared_fixture() {
+    use generated_call_constraints::{CATALOG_ID, PanelProps};
+    use omochi_ui::{Reconciler, Ui, WireVersion};
+    use serde_json::{Value, json};
+
+    check_rust_catalog(
+        "catalog-call-constraints.json",
+        include_bytes!("fixtures/catalog-call-constraints/expected.rs"),
+    )
+    .await;
+    let mut ui = Ui::new("main", CATALOG_ID);
+    ui.component(
+        "a",
+        PanelProps {
+            strict: json!({"call":"getIcon","args":{"icon":{"path":"/icon"}}}),
+            nullable: json!({"call":"getIcon","args":{"icon":null}}),
+            wrapped: json!({"call":"getText","args":{"icon":"Tea"}}),
+            pruned: json!({"call":"getIcon","args":{"icon":"Tea"}}),
+            factored: json!({"call":"getIcon","args":{"icon":{"path":"/icon"}}}),
+        },
+    )
+    .unwrap();
+    let (declaration, sites) = ui.build_with_sites();
+    let messages = Reconciler::with_version([], WireVersion::V1)
+        .render_with_sites(declaration.clone(), &sites)
+        .unwrap();
+    let expected: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../spec/fixtures/catalog-call-constraints.expected.json"
+    ))
+    .unwrap();
+    let components = messages[1]["updateComponents"]["components"]
+        .as_array()
+        .unwrap();
+    assert_eq!(&components[..expected.len()], expected.as_slice());
+
+    for field in ["strict", "wrapped", "factored"] {
+        let mut invalid = declaration.clone();
+        invalid.root.slots[0].nodes[0].props.insert(
+            field.to_owned(),
+            json!({"call":"getIcon","args":{"icon":null}}),
+        );
+        assert!(
+            Reconciler::with_version([], WireVersion::V1)
+                .render_with_sites(invalid, &sites)
+                .is_err(),
+            "{field} accepted a null argument"
+        );
+    }
+}
+
 #[tokio::test]
 async fn catalog_named_call_roles_survive_equivalent_unions() {
     use serde_json::{Value, json};

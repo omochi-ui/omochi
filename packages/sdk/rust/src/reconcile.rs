@@ -2297,8 +2297,9 @@ fn data_diff(
         return row_order::order_rows(left, right, path, protection, changes);
     }
     let empty = JsonObject::new();
-    let creating = before.is_none_or(Value::is_null)
-        && (protected.contains(path) || (fills_named_row && row_id(after).is_some()));
+    let fills_named_id = fills_named_row && row_id(after).is_some();
+    let creating =
+        before.is_none_or(Value::is_null) && (protected.contains(path) || fills_named_id);
     let left = before
         .and_then(Value::as_object)
         .or(creating.then_some(&empty));
@@ -2310,7 +2311,10 @@ fn data_diff(
             }]);
         }
         let mut keys: BTreeSet<_> = left.keys().chain(right.keys()).collect();
-        let first = if creating {
+        // Fill a named vacancy with its ID before any other fields.
+        let first = if fills_named_id {
+            keys.take(&"id".to_owned())
+        } else if creating {
             // A numeric first write would create an array on a client with no draft.
             let key = keys
                 .iter()

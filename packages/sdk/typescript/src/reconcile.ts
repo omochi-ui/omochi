@@ -1636,13 +1636,10 @@ function dataDiff(
       }),
     );
   }
+  const fillsNamedId =
+    namedRow && before === null && object(after) && rowId(after) !== undefined;
   const creating =
-    before == null &&
-    (protectedParents.has(path) ||
-      (namedRow &&
-        before === null &&
-        object(after) &&
-        rowId(after) !== undefined));
+    before == null && (protectedParents.has(path) || fillsNamedId);
   if (object(after) && (creating || object(before))) {
     const left = before ?? {};
     const right = after;
@@ -1652,8 +1649,11 @@ function dataDiff(
       ...new Set([...Object.keys(left), ...Object.keys(right)]),
     ].sort(compareKeys);
     if (creating) {
-      // A numeric first write would create an array on a client with no draft.
-      const first = keys.findIndex((key) => !isArrayIndex(key));
+      // Give a named vacancy its ID in the first patch so later settings
+      // cannot turn the fill into an ordinary record ID change.
+      const first = fillsNamedId
+        ? keys.indexOf('id')
+        : keys.findIndex((key) => !isArrayIndex(key));
       if (first < 0)
         throw new DeclarationError('cannot create a protected object');
       if (first > 0) keys.unshift(...keys.splice(first, 1));

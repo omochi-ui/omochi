@@ -12,7 +12,11 @@ import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 
 const scopedCatalog = 'catalog-scoped-values';
-const wireFixtures = ['catalog-binding-roles', scopedCatalog];
+const wireFixtures = [
+  'catalog-binding-roles',
+  'catalog-call-constraints',
+  scopedCatalog,
+];
 
 for (const fixture of [
   'catalog-nested-key',

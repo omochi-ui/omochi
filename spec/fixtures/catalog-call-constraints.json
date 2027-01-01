@@ -1,0 +1,129 @@
+{
+  "protocolVersion": "1.0",
+  "title": "CallConstraints",
+  "catalogId": "urn:test:call-constraints",
+  "$defs": {
+    "Binding": {
+      "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding"
+    },
+    "Icon": {
+      "$ref": "#/$defs/UnconstrainedIcon",
+      "properties": {
+        "args": {
+          "type": "object",
+          "properties": { "icon": { "$ref": "#/$defs/Binding" } }
+        }
+      }
+    },
+    "NullableIcon": {
+      "$ref": "#/$defs/UnconstrainedIcon",
+      "properties": {
+        "args": {
+          "type": "object",
+          "properties": {
+            "icon": {
+              "anyOf": [{ "$ref": "#/$defs/Binding" }, { "type": "null" }]
+            }
+          }
+        }
+      }
+    },
+    "UnconstrainedIcon": {
+      "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall",
+      "properties": { "@call": { "enum": ["getIcon"] } }
+    },
+    "WrappedIcon": {
+      "$ref": "#/$defs/Icon",
+      "properties": { "@call": { "allOf": [{ "enum": ["getIcon"] }] } }
+    },
+    "Text": {
+      "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall",
+      "properties": { "@call": { "enum": ["getText"] } }
+    },
+    "Third": {
+      "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall",
+      "properties": { "@call": { "enum": ["getThird"] } }
+    }
+  },
+  "components": {
+    "Panel": {
+      "type": "object",
+      "properties": {
+        "strict": {
+          "allOf": [
+            {
+              "oneOf": [
+                { "$ref": "#/$defs/Binding" },
+                { "$ref": "#/$defs/Icon" }
+              ]
+            },
+            {
+              "oneOf": [
+                { "$ref": "#/$defs/Binding" },
+                { "$ref": "#/$defs/NullableIcon" }
+              ]
+            }
+          ]
+        },
+        "nullable": {
+          "oneOf": [
+            { "$ref": "#/$defs/Binding" },
+            { "$ref": "#/$defs/NullableIcon" }
+          ]
+        },
+        "wrapped": {
+          "oneOf": [
+            { "$ref": "#/$defs/WrappedIcon" },
+            { "$ref": "#/$defs/Text" }
+          ]
+        },
+        "pruned": {
+          "oneOf": [
+            {
+              "allOf": [
+                {
+                  "oneOf": [
+                    { "$ref": "#/$defs/Icon" },
+                    { "$ref": "#/$defs/Text" }
+                  ]
+                },
+                {
+                  "oneOf": [
+                    { "$ref": "#/$defs/Text" },
+                    { "$ref": "#/$defs/Third" }
+                  ]
+                }
+              ]
+            },
+            { "$ref": "#/$defs/UnconstrainedIcon" }
+          ]
+        },
+        "factored": {
+          "allOf": [
+            {
+              "oneOf": [
+                { "$ref": "#/$defs/UnconstrainedIcon" },
+                { "$ref": "#/$defs/Text" }
+              ]
+            },
+            {
+              "oneOf": [
+                {
+                  "properties": {
+                    "@call": { "enum": ["getIcon"] },
+                    "args": {
+                      "type": "object",
+                      "properties": { "icon": { "$ref": "#/$defs/Binding" } }
+                    }
+                  }
+                },
+                { "properties": { "@call": { "enum": ["getText"] } } }
+              ]
+            }
+          ]
+        }
+      },
+      "required": ["strict", "nullable", "wrapped", "pruned", "factored"]
+    }
+  }
+}
