@@ -227,6 +227,23 @@ pub(super) struct Constraints<'a> {
     nullable: bool,
 }
 
+fn intersect_names<'a>(sets: impl Iterator<Item = BTreeSet<&'a str>>) -> Option<BTreeSet<&'a str>> {
+    sets.reduce(|mut names, other| {
+        names.retain(|name| other.contains(name));
+        names
+    })
+}
+
+fn collect_names<'a>(
+    sets: impl Iterator<Item = Option<BTreeSet<&'a str>>>,
+) -> Option<BTreeSet<&'a str>> {
+    let mut names = BTreeSet::new();
+    for set in sets {
+        names.extend(set?);
+    }
+    Some(names)
+}
+
 impl<'a> Constraints<'a> {
     pub(super) fn new(schemas: &[&'a Value]) -> Self {
         let mut layers = Vec::new();
@@ -334,6 +351,15 @@ impl<'a> Constraints<'a> {
 
     fn sites_for(&self, path: &str, out: &mut Sites, inherited: Kinds) -> Result<()> {
         let kinds = self.kinds() & inherited;
+        let expression = self.expression_site(kinds);
+        if let Some(role @ ("call" | "nullable-call" | "call-value")) = expression
+            && !self.alternatives.is_empty()
+            && let Some(names) = self.branch_call_names(kinds, true)
+            && !names.is_empty()
+        {
+            add_site(out, path.to_owned(), role)?;
+            return self.selected_call_sites(path, out, kinds, names);
+        }
         let layers = self.conversions(path, Vec::new(), kinds)?;
         let named = self.has_named_calls(kinds);
         if named {
@@ -346,7 +372,7 @@ impl<'a> Constraints<'a> {
             layer_sites(&layers, path, out, kinds, self.inherited, false)?;
         }
         if out.get(path).is_some_and(|role| is_expression_site(role))
-            && let Some(role) = self.expression_site(kinds)
+            && let Some(role) = expression
         {
             out.insert(path.to_owned(), role);
         }
@@ -439,6 +465,14 @@ impl<'a> Constraints<'a> {
                 }
             }
         }
+        // Literal and binding alternatives may share this field with calls.
+        // Keep their conversions, but project the selected call through every
+        // layer so combining sibling conversions cannot widen its arguments.
+        if named && let Some(names) = self.branch_call_names(kinds, false) {
+            let prefix = format!("{path}.~6.");
+            out.retain(|site, _| !site.starts_with(&prefix));
+            self.selected_call_sites(path, out, kinds, names)?;
+        }
         if !self.alternatives.is_empty() {
             self.narrow_sites(path, out, kinds)?;
         }
@@ -467,6 +501,69 @@ impl<'a> Constraints<'a> {
         out.remove(&item);
         out.remove(&component);
         Ok(())
+    }
+
+    fn selected_call_sites(
+        &self,
+        path: &str,
+        out: &mut Sites,
+        kinds: Kinds,
+        names: BTreeSet<&'a str>,
+    ) -> Result<()> {
+        for name in names {
+            let Some(scope) = self.select_call(name, kinds) else {
+                continue;
+            };
+            for layer in &scope.layers {
+                validate_wire_positions(layer, path)?;
+            }
+            let selector = format!("{path}.~6.{}", site_segment(name));
+            let mut sites = Sites::from([(selector.clone(), "call")]);
+            scope
+                .child(Position::Property("args"))
+                .sites(&format!("{selector}.args"), &mut sites)?;
+            validate_conversion_sites(&mut sites)?;
+            sites.remove(&selector);
+            out.extend(sites);
+        }
+        Ok(())
+    }
+
+    // Select one name in every union before projecting its arguments. Distinct
+    // groups remain conjunctive, while any surviving siblings remain a union.
+    fn select_call(&self, name: &str, kinds: Kinds) -> Option<Self> {
+        if self
+            .branch_call_names(kinds, true)
+            .is_some_and(|names| !names.contains(name))
+        {
+            return None;
+        }
+        let mut selected = Self {
+            inherited: Some(WireType::Call),
+            layers: self.layers.clone(),
+            alternatives: Vec::new(),
+            nullable: false,
+        };
+        for (keyword, alternatives) in &self.alternatives {
+            let branches: Vec<_> = alternatives
+                .iter()
+                .filter_map(|(schema, branch)| {
+                    branch
+                        .select_call(name, kinds)
+                        .map(|branch| (*schema, branch))
+                })
+                .collect();
+            match branches.len() {
+                0 => return None,
+                1 => {
+                    let (_, branch) = branches.into_iter().next().unwrap();
+                    selected.layers.extend(branch.layers);
+                    selected.alternatives.extend(branch.alternatives);
+                }
+                _ => selected.alternatives.push((keyword, branches.into())),
+            }
+        }
+        Some(selected)
     }
 
     fn property_names<'b>(&'b self, names: &mut BTreeSet<&'b str>) {
@@ -675,54 +772,56 @@ impl<'a> Constraints<'a> {
         self.wire_types().any(|wire| matches!(wire, WireType::Call))
     }
 
-    // Only a finite, disjoint set of names can select a call's argument roles.
-    fn call_names(&self, kinds: Kinds, inherited_call: bool) -> Option<BTreeSet<&'a str>> {
-        if !inherited_call && self.expression(kinds) != Some(Expression::Call) {
-            return None;
+    // Finite name constraints are properties of the whole conjunction, even
+    // when an enum is itself combined with other schema layers.
+    fn string_values(&self) -> Option<BTreeSet<&'a str>> {
+        if self.kinds() & STRING == 0 {
+            return Some(BTreeSet::new());
         }
-        let mut sets = self.layers.iter().filter_map(|layer| {
-            let name = layer.get("properties")?.get("@call")?;
-            if let Some(value) = name.get("const") {
-                return Some(value.as_str().into_iter().collect());
-            }
-            let values = name.get("enum")?.as_array()?;
-            Some(
-                values
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .collect::<BTreeSet<_>>(),
-            )
+        let direct = self.layers.iter().flat_map(|layer| {
+            [
+                layer
+                    .get("const")
+                    .map(|value| value.as_str().into_iter().collect()),
+                layer["enum"]
+                    .as_array()
+                    .map(|values| values.iter().filter_map(Value::as_str).collect()),
+            ]
+            .into_iter()
+            .flatten()
         });
-        let mut names = sets.next()?;
-        for set in sets {
-            names.retain(|name| set.contains(name));
-        }
-        (!names.is_empty()).then_some(names)
+        let alternatives = self.alternatives.iter().filter_map(|(_, branches)| {
+            collect_names(branches.iter().map(|(_, branch)| branch.string_values()))
+        });
+        intersect_names(direct.chain(alternatives))
     }
 
     fn branch_call_names(&self, kinds: Kinds, inherited_call: bool) -> Option<BTreeSet<&'a str>> {
-        if self
-            .required_masks(["@path", "@call"], Some("@call"))
-            .is_empty()
+        if self.kinds() & kinds & OBJECT == 0
+            || self
+                .required_masks(["@path", "@call"], Some("@call"))
+                .is_empty()
         {
             return Some(BTreeSet::new());
         }
-        if let Some(names) = self.call_names(kinds, inherited_call) {
-            return Some(names);
-        }
-        // Every call in this conjunction must match an arm of each union.
-        // A finite union therefore bounds the names even when the group has
-        // additional constraints (such as required keys or shared arguments).
-        let inherited_call = inherited_call || self.direct_call();
-        let mut finite = self.alternatives.iter().filter_map(|(_, branches)| {
-            Self::disjoint_call_branches(branches, kinds, inherited_call)
-                .map(|groups| groups.into_iter().flatten().collect::<BTreeSet<_>>())
+        let call = inherited_call || self.expression(kinds) == Some(Expression::Call);
+        let direct = call
+            .then(|| {
+                Self::new(&child_constraints(
+                    &self.layers,
+                    Position::Property("@call"),
+                ))
+                .string_values()
+            })
+            .flatten();
+        let alternatives = self.alternatives.iter().filter_map(|(_, branches)| {
+            collect_names(
+                branches
+                    .iter()
+                    .map(|(_, branch)| branch.branch_call_names(kinds, call)),
+            )
         });
-        let mut names = finite.next()?;
-        for group in finite {
-            names.retain(|name| group.contains(name));
-        }
-        Some(names)
+        intersect_names(direct.into_iter().chain(alternatives))
     }
 
     fn disjoint_call_branches(
