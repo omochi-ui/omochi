@@ -3232,9 +3232,14 @@ void _ownershipTests() {
     },
   );
 
-  for (final restoredValue in ['b', 'c']) {
+  for (final (restoredValue, largeOwner) in [
+    ('b', false),
+    ('c', false),
+    ('b', true),
+    ('c', true),
+  ]) {
     testWidgets(
-      'a hidden choice validates a restored item edit ($restoredValue)',
+      'a hidden choice validates a restored item edit ($restoredValue, large owner: $largeOwner)',
       (tester) async {
         control(
           ['a', 'b'],
@@ -3242,7 +3247,22 @@ void _ownershipTests() {
             'value': {'@path': '/selection/0'},
           },
         );
-        component('root')['children'] = ['field', 'choice', 'save', 'cancel'];
+        component('root')['children'] = [
+          'field',
+          largeOwner ? 'choiceList' : 'choice',
+          'save',
+          'cancel',
+        ];
+        if (largeOwner) {
+          data['choiceRows'] = [
+            {'extra': 'x' * 32768},
+          ];
+          components.add({
+            'id': 'choiceList',
+            'component': 'List',
+            'children': {'path': '/choiceRows', 'componentId': 'choice'},
+          });
+        }
         components.add({
           'id': 'choice',
           'component': 'ChoicePicker',
