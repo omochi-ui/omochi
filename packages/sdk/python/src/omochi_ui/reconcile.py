@@ -8,7 +8,13 @@ from typing import Any, NamedTuple
 from .errors import CapabilityError, DeclarationError
 from .expression import MERGE_OBJECTS_CAPABILITY
 from .ir import Declaration, validate_declaration_surface_id
-from .row_order import AMBIGUOUS_ROWS, ambiguous_rows, order_rows, row_id
+from .row_order import (
+    AMBIGUOUS_ROWS,
+    ambiguous_rows,
+    order_rows,
+    possible_collision_rows,
+    row_id,
+)
 from .snapshot import _clone, _update_at_pointer
 from .v1 import BASIC_V1, IndexScope, _is_array_index
 from .wire import (
@@ -1060,6 +1066,29 @@ def _owner_replay_indices(
                     identity is ... or not maps.isdisjoint(siblings)
                 ):
                     collisions.update(siblings)
+    touched: dict[str, list[tuple[int, list[str]]]] = {}
+    for path, _, _ in changes:
+        for parent in _ancestors(path):
+            if parent not in arrays or parent == path:
+                continue
+            index, _, tail = path[len(parent) + 1 :].partition("/")
+            if _is_array_index(index):
+                keys = [_decode_key(key) for key in tail.split("/")] if tail else []
+                touched.setdefault(parent, []).append((int(index), keys))
+    for parent, ops in touched.items():
+        left, right = _lookup(before, parent), _lookup(after, parent)
+        if (
+            not isinstance(left, (list, tuple))
+            or not isinstance(right, (list, tuple))
+            or len(left) != len(right)
+        ):
+            continue
+        candidates = {i for i in range(len(left)) if f"{parent}/{i}" in collisions}
+        if len(candidates) < 2:
+            continue
+        possible = possible_collision_rows(left, right, ops, candidates)
+        for i in candidates - possible:
+            collisions.discard(f"{parent}/{i}")
     return [
         i
         for i, (path, _, _) in enumerate(changes)
@@ -1253,22 +1282,46 @@ def _data_diff(
     return [(path or "/", True, deepcopy(after))]
 
 
-def _has_unsafe_row_id(root: Any) -> bool:
-    pending = [root]
+def _has_unsafe_row_id(
+    data: dict[str, Any],
+    locals_: dict[str, dict[str, Any]],
+    components: dict[str, dict[str, Any]],
+    scopes: dict[str, IndexScope],
+    collections: set[str],
+) -> bool:
+    def child(path: str, key: str) -> str:
+        return path + "/" + key.replace("~", "~0").replace("/", "~1")
+
+    pending: list[tuple[str, Any]] = [("", data)]
+    pending.extend(
+        (child("/$local", key), value["initial"]) for key, value in locals_.items()
+    )
+    unsafe: set[str] = set()
     while pending:
-        value = pending.pop()
+        path, value = pending.pop()
         if isinstance(value, (list, tuple)):
-            pending.extend(value)
+            pending.extend((f"{path}/{i}", row) for i, row in enumerate(value))
         elif isinstance(value, dict):
             identity = row_id(value)
             if (
-                isinstance(identity, (int, float))
+                path not in collections
+                and path not in ("/inputs", "/$local")
+                and isinstance(identity, (int, float))
                 and abs(identity) > 2**53 - 1
                 and (isinstance(identity, int) or identity.is_integer())
             ):
-                return True
-            pending.extend(value.values())
-    return False
+                unsafe.add(path)
+            pending.extend((child(path, key), item) for key, item in value.items())
+    if unsafe:
+        _bindings(
+            components,
+            scopes,
+            data,
+            set(),
+            locals_,
+            lambda _id, _base, path, _owners: unsafe.discard(path),
+        )
+    return bool(unsafe)
 
 
 class Reconciler:
@@ -1296,13 +1349,6 @@ class Reconciler:
             if self._version == "1.0":
                 for local in declaration.locals.values():
                     _clone(local["initial"], 5, finite=True)
-                if _has_unsafe_row_id(data) or any(
-                    _has_unsafe_row_id(local["initial"])
-                    for local in declaration.locals.values()
-                ):
-                    raise ValueError(
-                        "use a string for an integer row ID outside the safe range"
-                    )
         except ValueError as exc:
             raise DeclarationError(str(exc)) from exc
         wire = SurfaceWire(surface_id, self._version)
@@ -1398,7 +1444,7 @@ class Reconciler:
                     # Apply the actual wire prefix, checking ownership only
                     # where a patch can affect an owner or a collision group.
                     replay = _InputHistory(map_bindings=protection.registered)
-                    applied = deepcopy(previous.data)
+                    applied = _clone(previous.data)
                     selected = set(checkpoints)
                     for index, (path, present, value) in enumerate(
                         changes[: checkpoints[-1] + 1]
@@ -1423,6 +1469,17 @@ class Reconciler:
                     )
                 _finish_inputs(protection.inputs, changes, previous.data)
             messages.extend(local_updates)
+
+        if self._version == "1.0" and _has_unsafe_row_id(
+            data,
+            locals_,
+            components,
+            scopes,
+            protection.collections,
+        ):
+            raise DeclarationError(
+                "use a string for an integer row ID outside the safe range"
+            )
 
         self._surfaces[surface_id] = SurfaceSnapshot(
             catalog_id=declaration.catalog_id,
@@ -1459,10 +1516,20 @@ class Reconciler:
         return [SurfaceWire(surface_id, self._version).delete()]
 
     def sync_data(self, surface_id: str, data: dict[str, Any]) -> None:
-        if self._version == "1.0" and _has_unsafe_row_id(data):
-            return
         surface = self._surfaces.get(surface_id)
         if surface is not None:
+            if self._version == "1.0":
+                try:
+                    if _has_unsafe_row_id(
+                        data,
+                        surface.locals,
+                        surface.components,
+                        surface.scopes,
+                        surface.inputs.collections,
+                    ):
+                        return
+                except DeclarationError:
+                    return
             if not _json_equal(surface.data, data):
                 # A sync confirms only changed values. Other hidden inputs
                 # may still be needed by a later confirmation screen.

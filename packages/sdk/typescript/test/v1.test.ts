@@ -1221,6 +1221,12 @@ test('drafts survive loading screens and each intermediate row update', () => {
         { path: string; value: JsonValue } | undefined;
       return p ? [[p.path, p.value]] : [];
     });
+  const input = cases.inputNamedId;
+  const inputRuntime = new Reconciler([], '1.0');
+  const form = { ...fixture('basic').declaration, data: input.before };
+  inputRuntime.render(form);
+  inputRuntime.syncData(form.surfaceId, input.client);
+  assert.deepEqual(patches(inputRuntime.render(form)), input.patches);
   for (const c of cases.transitions) {
     const r = new Reconciler([], '1.0');
     const { root, afterRoot = root } =

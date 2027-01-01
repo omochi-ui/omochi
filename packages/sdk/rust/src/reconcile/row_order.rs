@@ -342,6 +342,7 @@ fn collision_groups(
     after: &[Value],
     ops: &[Operation],
     fixed: &[bool],
+    include_stationary: bool,
 ) -> Vec<Vec<usize>> {
     let mut columns = Columns::default();
     for op in ops {
@@ -358,8 +359,10 @@ fn collision_groups(
     // Connecting those values gives a signature invariant at every step.
     let mut links = vec![Vec::new()]; // Label zero denotes absence, not null.
     let mut signatures = HashMap::new();
-    for op in ops {
-        let index = op.index;
+    let candidates = (0..rows.len())
+        .take(if include_stationary { rows.len() } else { 0 })
+        .chain(ops.iter().map(|op| op.index));
+    for index in candidates {
         if fixed[index] || signatures.contains_key(&index) {
             continue;
         }
@@ -405,6 +408,12 @@ fn collision_groups(
         signature.retain(|&label| label != 0);
         signature.sort_unstable();
     }
+    let mut counts = HashMap::new();
+    if include_stationary {
+        for signature in signatures.values() {
+            *counts.entry(signature).or_insert(0usize) += 1;
+        }
+    }
     let mut start = 0;
     while start < ops.len() {
         let index = ops[start].index;
@@ -412,7 +421,7 @@ fn collision_groups(
         while end < ops.len() && ops[end].index == index {
             end += 1;
         }
-        if !fixed[index] {
+        if !fixed[index] && (!include_stationary || counts[&signatures[&index]] > 1) {
             groups
                 .entry(signatures[&index].clone())
                 .or_default()
@@ -421,6 +430,32 @@ fn collision_groups(
         start = end;
     }
     groups.into_values().collect()
+}
+
+pub(super) fn possible_collision_rows(
+    before: &[Value],
+    after: &[Value],
+    updates: Vec<(usize, Vec<String>)>,
+    candidates: &BTreeSet<usize>,
+) -> BTreeSet<usize> {
+    let mut ops: Vec<_> = updates
+        .into_iter()
+        .filter(|(index, _)| candidates.contains(index))
+        .map(|(index, keys)| Operation {
+            index,
+            keys,
+            nested: Vec::new(),
+        })
+        .collect();
+    ops.sort_by_key(|op| op.index);
+    let fixed: Vec<_> = (0..before.len())
+        .map(|i| !candidates.contains(&i))
+        .collect();
+    collision_groups(before, after, &ops, &fixed, true)
+        .into_iter()
+        .flatten()
+        .map(|op| ops[op].index)
+        .collect()
 }
 
 pub(super) fn order_rows(
@@ -487,7 +522,7 @@ pub(super) fn order_rows(
             nested,
         });
     }
-    let groups = collision_groups(&rows, after, &ops, &fixed);
+    let groups = collision_groups(&rows, after, &ops, &fixed, false);
     if groups.is_empty() {
         return Ok(changes);
     }

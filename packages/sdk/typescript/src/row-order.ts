@@ -96,6 +96,7 @@ function collisionGroups(
   after: JsonValue[],
   ops: { index: number; keys: string[] }[],
   fixed: boolean[],
+  includeStationary = false,
 ) {
   const children = new Map<string, number>();
   const branches = new Set<number>();
@@ -144,7 +145,10 @@ function collisionGroups(
   // Disjoint writes leave each path at either its old or new value.
   // Connecting those values gives a signature invariant at every step.
   const signatures = new Map<number, number[]>();
-  for (const { index } of ops) {
+  const indices = includeStationary
+    ? rows.keys()
+    : ops.map(({ index }) => index);
+  for (const index of indices) {
     if (fixed[index] || signatures.has(index)) continue;
     const left = new Map<number, number>();
     const right = new Map<number, number>();
@@ -176,6 +180,7 @@ function collisionGroups(
   // Omit the component containing absence for both present and missing keys.
   const groups = new Map<string, number[]>();
   const byRow = new Map<number, number[]>();
+  const counts = new Map<number[], number>();
   for (const [index, values] of signatures) {
     const signature = values
       .map((v) => classes[v]!)
@@ -185,9 +190,28 @@ function collisionGroups(
     const group = groups.get(signature) ?? [];
     groups.set(signature, group);
     byRow.set(index, group);
+    counts.set(group, (counts.get(group) ?? 0) + 1);
   }
   ops.forEach(({ index }, i) => byRow.get(index)?.push(i));
-  return groups.values();
+  return [...groups.values()].filter(
+    (group) => !includeStationary || counts.get(group)! > 1,
+  );
+}
+
+export function possibleCollisionRows(
+  before: JsonValue[],
+  after: JsonValue[],
+  ops: { index: number; keys: string[] }[],
+  candidates: Set<number>,
+) {
+  const groups = collisionGroups(
+    before,
+    after,
+    ops,
+    before.map((_, index) => !candidates.has(index)),
+    true,
+  );
+  return new Set(groups.flatMap((group) => group.map((op) => ops[op]!.index)));
 }
 
 // All operations affect disjoint leaves. A subset of completed operations

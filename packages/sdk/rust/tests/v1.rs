@@ -838,6 +838,20 @@ fn draft_delivery() {
             })
             .collect::<Vec<_>>()
     };
+    let input = &cases["inputNamedId"];
+    let mut form: Declaration = serde_json::from_value(basic["declaration"].clone()).unwrap();
+    form.data = input["before"].as_object().unwrap().clone();
+    let mut input_runtime = Reconciler::with_version([], WireVersion::V1);
+    input_runtime.render(form.clone()).unwrap();
+    input_runtime.sync_data(
+        &form.surface_id,
+        input["client"].as_object().unwrap().clone(),
+    );
+    assert_eq!(
+        json!(patches(input_runtime.render(form).unwrap())),
+        input["patches"]
+    );
+
     for c in cases["transitions"].as_array().unwrap() {
         let mut r = Reconciler::with_version([], WireVersion::V1);
         let name = c["source"].as_str().unwrap();

@@ -289,19 +289,6 @@ impl Reconciler {
         sites: &crate::CatalogSites,
     ) -> Result<Vec<Value>> {
         crate::ir::validate_declaration_surface_id(&declaration.surface_id)?;
-        if self.version == WireVersion::V1
-            && (unsafe_integer_id(declaration.data.get("id"))
-                || has_unsafe_row_id(
-                    declaration
-                        .data
-                        .values()
-                        .chain(declaration.locals.values().map(|local| &local.initial)),
-                ))
-        {
-            return Err(Error::Declaration(
-                "use a string for an integer row ID outside the safe range".into(),
-            ));
-        }
         let surface_id = declaration.surface_id.clone();
         let wire = SurfaceWire(&surface_id, self.version);
         let mut scopes = if self.version == WireVersion::V1 {
@@ -497,6 +484,19 @@ impl Reconciler {
                 wire.data("/", Some(Value::Object(initial_data)))?,
             ]);
         }
+        if self.version == WireVersion::V1
+            && has_unsafe_row_id(
+                &after,
+                &declaration.locals,
+                &components,
+                &scopes,
+                &protection.collections,
+            )?
+        {
+            return Err(Error::Declaration(
+                "use a string for an integer row ID outside the safe range".into(),
+            ));
+        }
         self.surfaces.insert(
             surface_id,
             Snapshot {
@@ -534,13 +534,20 @@ impl Reconciler {
     }
 
     pub fn sync_data(&mut self, surface_id: &str, data: JsonObject) {
-        if self.version == WireVersion::V1
-            && (unsafe_integer_id(data.get("id")) || has_unsafe_row_id(data.values()))
-        {
-            return;
-        }
         if let Some(surface) = self.surfaces.get_mut(surface_id) {
             let data = Value::Object(data);
+            if self.version == WireVersion::V1
+                && has_unsafe_row_id(
+                    &data,
+                    &surface.locals,
+                    &surface.components,
+                    &surface.scopes,
+                    &surface.inputs.collections,
+                )
+                .unwrap_or(true)
+            {
+                return;
+            }
             if !json_equal(&surface.data, &data) {
                 // A sync confirms only changed values. Other hidden inputs
                 // may still be needed by a later confirmation screen.
@@ -1432,6 +1439,47 @@ fn owner_replay_indices(
             }
         }
     }
+    let mut touched: HashMap<&str, Vec<(usize, Vec<String>)>> = HashMap::new();
+    for change in changes {
+        for parent in prefixes(&change.path).filter(|path| arrays.contains(path)) {
+            if parent == change.path {
+                continue;
+            }
+            let mut tail = change.path[parent.len() + 1..].split('/');
+            let Some(index) = tail
+                .next()
+                .filter(|part| crate::snapshot::is_array_index(part))
+                .and_then(|part| part.parse::<usize>().ok())
+            else {
+                continue;
+            };
+            let keys = tail
+                .map(|part| part.replace("~1", "/").replace("~0", "~"))
+                .collect();
+            touched.entry(parent).or_default().push((index, keys));
+        }
+    }
+    for (parent, ops) in touched {
+        let (Some(left), Some(right)) = (
+            before.pointer(parent).and_then(Value::as_array),
+            after.pointer(parent).and_then(Value::as_array),
+        ) else {
+            continue;
+        };
+        if left.len() != right.len() {
+            continue;
+        }
+        let candidates: BTreeSet<_> = (0..left.len())
+            .filter(|i| collisions.contains(&format!("{parent}/{i}")))
+            .collect();
+        if candidates.len() < 2 {
+            continue;
+        }
+        let possible = row_order::possible_collision_rows(left, right, ops, &candidates);
+        for i in candidates.difference(&possible) {
+            collisions.remove(&format!("{parent}/{i}"));
+        }
+    }
     changes
         .iter()
         .enumerate()
@@ -1755,26 +1803,57 @@ fn array_row(path: &str) -> Option<(&str, usize)> {
     (index <= 10000).then_some((collection, index))
 }
 
-fn unsafe_integer_id(id: Option<&Value>) -> bool {
-    id.and_then(Value::as_f64)
-        .is_some_and(|id| id.fract() == 0.0 && id.abs() > 9_007_199_254_740_991.0)
-}
-
-fn has_unsafe_row_id<'a>(values: impl Iterator<Item = &'a Value>) -> bool {
-    let mut pending: Vec<_> = values.collect();
-    while let Some(value) = pending.pop() {
+fn has_unsafe_row_id(
+    data: &Value,
+    locals: &BTreeMap<String, LocalDeclaration>,
+    components: &BTreeMap<String, JsonObject>,
+    scopes: &BTreeMap<String, crate::v1::IndexScope>,
+    collections: &BTreeSet<String>,
+) -> Result<bool> {
+    let child =
+        |path: &str, key: &str| format!("{path}/{}", key.replace('~', "~0").replace('/', "~1"));
+    let mut pending = vec![(String::new(), data)];
+    pending.extend(
+        locals
+            .iter()
+            .map(|(key, local)| (child("/$local", key), &local.initial)),
+    );
+    let mut unsafe_ids = BTreeSet::new();
+    while let Some((path, value)) = pending.pop() {
         match value {
-            Value::Array(rows) => pending.extend(rows),
+            Value::Array(rows) => pending.extend(
+                rows.iter()
+                    .enumerate()
+                    .map(|(index, row)| (format!("{path}/{index}"), row)),
+            ),
             Value::Object(fields) => {
-                if unsafe_integer_id(row_id(value)) {
-                    return true;
+                if !matches!(path.as_str(), "/inputs" | "/$local")
+                    && !collections.contains(&path)
+                    && row_id(value)
+                        .and_then(Value::as_f64)
+                        .is_some_and(|id| id.fract() == 0.0 && id.abs() > 9_007_199_254_740_991.0)
+                {
+                    unsafe_ids.insert(path.clone());
                 }
-                pending.extend(fields.values());
+                pending.extend(fields.iter().map(|(key, item)| (child(&path, key), item)));
             }
             _ => {}
         }
     }
-    false
+    if !unsafe_ids.is_empty() {
+        input_paths(
+            components,
+            scopes,
+            data,
+            &BTreeSet::new(),
+            locals,
+            &mut SparseRanges::new(),
+            |_, _, path, _| {
+                unsafe_ids.remove(path);
+            },
+        )?;
+    }
+    Ok(!unsafe_ids.is_empty())
 }
 
 fn row_id(row: &Value) -> Option<&Value> {

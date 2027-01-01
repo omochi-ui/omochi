@@ -1043,7 +1043,10 @@ class WireTests(unittest.TestCase):
 
         root = node(fixture("draft-delivery")["views"]["nested"]["root"])
         rows = [
-            {"n": 0, "items": [{"name": str(i)}], **({"id": i} if i < 398 else {})}
+            {
+                "n": 0,
+                "items": [{"name": str(i)}],
+            }
             for i in range(400)
         ]
         declaration = Declaration("main", STANDARD_CATALOG, root, {"rows": rows})
@@ -1067,10 +1070,31 @@ class WireTests(unittest.TestCase):
         ):
             messages = reconciler.render(declaration)
         self.assertEqual(len(messages), 398)
-        self.assertEqual(len(checkpoints), 1)
-        self.assertEqual(
-            sum(not call.kwargs["owned"] for call in replay.call_args_list), 1
-        )
+        self.assertEqual(checkpoints, [])
+        self.assertEqual(replay.call_count, 0)
+
+    def test_replays_python_tuple_rows_after_sync(self) -> None:
+        root = node(fixture("draft-delivery")["views"]["nested"]["root"])
+        rows = [{"n": 0, "items": [{"name": str(i)}]} for i in range(4)]
+        rows[0]["id"] = 0
+        rows[1]["id"] = 1
+        rows[2]["items"] = rows[3]["items"]
+        rows[3]["n"] = 1
+        before = Declaration("main", STANDARD_CATALOG, root, {"rows": rows})
+        after = deepcopy(rows)
+        after[1]["n"] = 1
+        after[2]["n"] = 1
+        after[3]["n"] = 2
+
+        def render(container):
+            reconciler = Reconciler(version="1.0")
+            reconciler.render(before)
+            reconciler.sync_data("main", {"rows": container})
+            messages = reconciler.render(replace(before, data={"rows": after}))
+            return [message["updateDataModel"]["path"] for message in messages]
+
+        self.assertEqual(render(rows), ["/rows/1/n", "/rows/3/n", "/rows/2/n"])
+        self.assertEqual(render(tuple(rows)), render(rows))
 
     def test_draft_delivery(self) -> None:
         cases = fixture("draft-delivery")
@@ -1102,6 +1126,17 @@ class WireTests(unittest.TestCase):
             ]
 
         sources.update(cases["views"])
+        sample = cases["inputNamedId"]
+        input_runtime = Reconciler(version="1.0")
+        form = Declaration(
+            "main",
+            STANDARD_CATALOG,
+            Node("root", "Text", {"text": "Hello"}),
+            sample["before"],
+        )
+        input_runtime.render(form)
+        input_runtime.sync_data("main", sample["client"])
+        self.assertEqual(patches(input_runtime.render(form)), sample["patches"])
         for c in cases["transitions"]:
             with self.subTest(case=c):
                 r = Reconciler(version="1.0")

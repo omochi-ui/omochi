@@ -12,7 +12,13 @@ import {
   CapabilityError,
   DeclarationError,
 } from './errors.js';
-import { AMBIGUOUS_ROWS, arrayItem, orderRows, rowId } from './row-order.js';
+import {
+  AMBIGUOUS_ROWS,
+  arrayItem,
+  orderRows,
+  possibleCollisionRows,
+  rowId,
+} from './row-order.js';
 import { BASIC_V1, type IndexScope } from './v1.js';
 import { BASIC_CATALOG, type WireSites } from './catalog.js';
 import { flatten, SurfaceWire } from './wire.js';
@@ -1176,6 +1182,34 @@ function ownerReplayIndices(
           for (const row of siblings) collisions.add(row);
     }
   }
+  const touched = new Map<string, { index: number; keys: string[] }[]>();
+  for (const { path } of changes) {
+    for (const parent of ancestorsOf(path)) {
+      if (!arrays.has(parent) || parent === path) continue;
+      const [index, ...keys] = path.slice(parent.length + 1).split('/');
+      if (!isArrayIndex(index!)) continue;
+      const ops = touched.get(parent) ?? [];
+      ops.push({ index: Number(index), keys: keys.map(decodeKey) });
+      touched.set(parent, ops);
+    }
+  }
+  for (const [parent, ops] of touched) {
+    const left = lookup(before, parent);
+    const right = lookup(after, parent);
+    if (
+      !Array.isArray(left) ||
+      !Array.isArray(right) ||
+      left.length !== right.length
+    )
+      continue;
+    const candidates = new Set<number>();
+    for (const i of left.keys())
+      if (collisions.has(parent + '/' + i)) candidates.add(i);
+    if (candidates.size < 2) continue;
+    const possible = possibleCollisionRows(left, right, ops, candidates);
+    for (const i of candidates)
+      if (!possible.has(i)) collisions.delete(parent + '/' + i);
+  }
   return changes.flatMap(({ path }, index) =>
     owners.has(path) ||
     collisions.has(path) ||
@@ -1407,23 +1441,49 @@ function dataDiff(
   return [{ path: path || '/', value: clone(after) }];
 }
 
-function hasUnsafeRowId(root: JsonValue): boolean {
-  const pending = [root];
+function hasUnsafeRowId(
+  data: JsonObject,
+  locals: Declaration['locals'],
+  components: Map<string, JsonObject>,
+  scopes: Map<string, IndexScope>,
+  collections: ReadonlySet<string>,
+): boolean {
+  const child = (path: string, key: string) =>
+    path + '/' + key.replaceAll('~', '~0').replaceAll('/', '~1');
+  const pending: [string, JsonValue][] = [['', data]];
+  for (const [key, local] of Object.entries(locals))
+    pending.push([child('/$local', key), local.initial]);
+  const unsafe = new Set<string>();
   while (pending.length) {
-    const value = pending.pop();
+    const [path, value] = pending.pop()!;
     if (!value || typeof value !== 'object') continue;
-    if (!Array.isArray(value)) {
+    if (
+      !Array.isArray(value) &&
+      path !== '/inputs' &&
+      path !== '/$local' &&
+      !collections.has(path)
+    ) {
       const id = rowId(value);
       if (
         typeof id === 'number' &&
         Number.isInteger(id) &&
         !Number.isSafeInteger(id)
       )
-        return true;
+        unsafe.add(path);
     }
-    for (const child of Object.values(value)) pending.push(child);
+    for (const [key, item] of Object.entries(value))
+      pending.push([child(path, key), item]);
   }
-  return false;
+  if (unsafe.size)
+    inputPaths(
+      components,
+      scopes,
+      data,
+      new Set(),
+      locals,
+      (_id, _base, path) => unsafe.delete(path),
+    );
+  return unsafe.size > 0;
 }
 
 export class Reconciler {
@@ -1450,15 +1510,6 @@ export class Reconciler {
         validateReplayDepth(declaration.data);
         for (const local of Object.values(declaration.locals))
           validateReplayDepth(local.initial, 5);
-        if (
-          hasUnsafeRowId(declaration.data) ||
-          Object.values(declaration.locals).some((local) =>
-            hasUnsafeRowId(local.initial),
-          )
-        )
-          throw new Error(
-            'use a string for an integer row ID outside the safe range',
-          );
       } catch (cause) {
         throw new DeclarationError(String(cause));
       }
@@ -1491,6 +1542,7 @@ export class Reconciler {
     let previous = this.surfaces.get(surfaceId);
     const messages: A2UIMessage[] = [];
     let inputs = emptyInputs();
+    let collections: ReadonlySet<string> = inputs.collections;
     if (previous && previous.catalogId !== declaration.catalogId) {
       messages.push(wire.delete());
       previous = undefined;
@@ -1557,6 +1609,7 @@ export class Reconciler {
               registered: [] as MapBinding[][],
             };
       inputs = protection.inputs;
+      collections = protection.collections;
       const protectedParents = protection.parents;
       const changes = planChanges(
         previous.data,
@@ -1617,6 +1670,14 @@ export class Reconciler {
       messages.push(...localUpdates);
     }
 
+    if (
+      this.version === '1.0' &&
+      hasUnsafeRowId(declaration.data, locals, components, scopes, collections)
+    )
+      throw new DeclarationError(
+        'use a string for an integer row ID outside the safe range',
+      );
+
     this.surfaces.set(surfaceId, {
       catalogId: declaration.catalogId,
       components,
@@ -1648,9 +1709,25 @@ export class Reconciler {
   }
 
   syncData(surfaceId: string, data: JsonObject): void {
-    if (this.version === '1.0' && hasUnsafeRowId(data)) return;
     const surface = this.surfaces.get(surfaceId);
     if (surface) {
+      if (this.version === '1.0') {
+        try {
+          if (
+            hasUnsafeRowId(
+              data,
+              surface.locals,
+              surface.components,
+              surface.scopes,
+              surface.inputs.collections,
+            )
+          )
+            return;
+        } catch (cause) {
+          if (!(cause instanceof DeclarationError)) throw cause;
+          return;
+        }
+      }
       if (!equal(surface.data, data)) {
         // A sync confirms only changed values. Other hidden inputs
         // may still be needed by a later confirmation screen.
