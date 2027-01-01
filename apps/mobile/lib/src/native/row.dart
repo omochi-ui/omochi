@@ -139,15 +139,11 @@ class _RenderRow extends RenderBox
     var height = 0.0;
     for (final child in children) {
       final data = child.parentData! as _RowData;
-      // As with a shrink-wrapped Flutter Row, loose flex children may use
-      // natural width when the parent does not bound the horizontal axis.
+      // With no width to distribute (for example in a horizontal List),
+      // all children use their natural width.
       if (data.weight > 0 && constraints.hasBoundedWidth) {
         continue;
       }
-      assert(
-        data.weight == 0 || !data.tight,
-        'A Row with tight weighted children needs a finite width.',
-      );
       child.layout(childConstraints(), parentUsesSize: true);
       used += child.size.width;
       height = math.max(height, child.size.height);
