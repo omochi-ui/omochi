@@ -1083,22 +1083,30 @@ fn child_updates_distinguish_a_deleted_missing_key_from_a_populated_slot() {
 
 #[test]
 fn filling_a_confirmed_slot_clears_fixed_and_external_edits_alongside_bound_drafts() {
-    for (rows, value, before_edit, relative) in [
-        (json!([null]), json!("initial"), false, true),
-        (json!([null]), json!({"@path":"/selection"}), false, true),
-        (json!([]), json!({"@path":"/selection"}), false, true),
-        (json!([]), json!({"@path":"/selection"}), true, true),
+    for (rows, value, before_edit, relative, field) in [
+        (json!([null]), json!("initial"), false, true, "n"),
+        (
+            json!([null]),
+            json!({"@path":"/selection"}),
+            false,
+            true,
+            "n",
+        ),
+        (json!([]), json!({"@path":"/selection"}), false, true, "n"),
+        (json!([]), json!({"@path":"/selection"}), true, true, "n"),
         (
             json!({"A":null}),
             json!({"@path":"/selection"}),
             false,
             true,
+            "n",
         ),
         (
             json!({"A":null}),
             json!({"@path":"/selection"}),
             false,
             false,
+            "id",
         ),
     ] {
         let mut panel = Panel::default();
@@ -1146,12 +1154,15 @@ fn filling_a_confirmed_slot_clears_fixed_and_external_edits_alongside_bound_draf
         let tree = panel.tree("main").unwrap();
         let save_key = tree.children[0].children[0].children[2].key.clone();
         let array = rows.is_array();
-        let path = if array { "/groups/0/n" } else { "/groups/A/n" };
-        panel.apply(&patch(path, json!(1))).unwrap();
+        let path = format!("/groups/{}/{field}", if array { "0" } else { "A" });
+        panel.apply(&patch(&path, json!(1))).unwrap();
         let root = panel.tree("main").unwrap();
         let fields = &root.children[0].children[0].children;
         if array {
             assert!(panel.activate_instance("main", &save_key).is_err());
+        } else {
+            let action = panel.activate_instance("main", &save_key).unwrap().unwrap();
+            assert_eq!(action["action"]["context"]["input"], "memo");
         }
         if relative {
             assert_eq!(fields[0].props["value"], "local name");
@@ -1165,6 +1176,30 @@ fn filling_a_confirmed_slot_clears_fixed_and_external_edits_alongside_bound_draf
             }
         );
     }
+}
+
+#[test]
+fn a_map_row_does_not_inherit_an_array_vacancy() {
+    let mut panel = Panel::default();
+    panel.apply(&json!({"version":"1.0","createSurface":{
+        "surfaceId":"main","catalogId":BASIC_CATALOG,
+        "dataModel":{"groups":[null],"selection":"original"},
+        "components":[
+            {"id":"root","component":"List","children":{"componentId":"row","path":"/groups"}},
+            {"id":"row","component":"Column","children":["field","save"]},
+            {"id":"field","component":"TextField","label":"Name","value":{"@path":"/selection"}},
+            {"id":"save","component":"Button","child":"label","action":{"event":{
+                "name":"save","context":{"input":{"@path":"/selection"}}}}},
+            {"id":"label","component":"Text","text":"Save"}
+        ]
+    }})).unwrap();
+    panel.apply(&patch("/groups", json!({"0":null}))).unwrap();
+    panel.edit("main", "field", json!("memo")).unwrap();
+    panel.apply(&patch("/groups/0/n", json!(1))).unwrap();
+    assert_eq!(
+        panel.action("main", "save").unwrap()["action"]["context"]["input"],
+        "memo"
+    );
 }
 
 #[test]

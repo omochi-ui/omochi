@@ -121,17 +121,37 @@ pub(super) struct Ownership {
 pub(super) struct Invalidation {
     pub paths: BTreeSet<String>,
     pub local_rows: BTreeSet<String>,
-    pub record: Option<String>,
+    pub record: Option<RecordChange>,
+    pub revokes_identity: bool,
+}
+
+#[derive(Clone)]
+pub(super) struct RecordChange {
+    pub path: String,
+    first_named_row: bool,
+}
+
+impl RecordChange {
+    fn keeps_map(&self, contains: impl Fn(&str) -> bool) -> bool {
+        contains(&self.path)
+            || self.first_named_row
+                && self
+                    .path
+                    .rsplit_once('/')
+                    .is_some_and(|(parent, _)| contains(parent))
+    }
 }
 
 impl Ownership {
-    pub fn replaced_record<'a>(&self, record: Option<&'a str>) -> Option<&'a str> {
-        record.filter(|path| !self.maps.contains(*path))
+    pub fn replaced_record<'a>(&self, record: Option<&'a RecordChange>) -> Option<&'a str> {
+        record
+            .filter(|change| !change.keeps_map(|path| self.maps.contains(path)))
+            .map(|change| change.path.as_str())
     }
 
     // A former map and a new record can have simultaneous edits. Apply
     // the ID change to each edit and rule using its original collection.
-    fn affected<'a>(&self, path: &'a str, changed_record: Option<&'a str>) -> &'a str {
+    fn affected<'a>(&self, path: &'a str, changed_record: Option<&'a RecordChange>) -> &'a str {
         self.replaced_record(changed_record).unwrap_or(path)
     }
 
@@ -316,7 +336,9 @@ impl Drafts {
         let Some(displayed) = displayed else { return };
         let rows = Arc::make_mut(&mut self.vacant_rows);
         rows.retain(|row| {
-            confirmed.pointer(row).is_none_or(Value::is_null)
+            row.rsplit_once('/')
+                .is_some_and(|(parent, _)| displayed.pointer(parent).is_some_and(Value::is_array))
+                && confirmed.pointer(row).is_none_or(Value::is_null)
                 && (displayed.pointer(row).is_some()
                     || self
                         .collections
@@ -834,11 +856,12 @@ impl Drafts {
             collections: self.collections.clone(),
             ..Self::default()
         };
-        let edited_maps: BTreeSet<_> = self
-            .ownerships(local)
-            .flat_map(|ownership| &ownership.maps)
-            .map(String::as_str)
-            .collect();
+        let mut edited_maps = BTreeSet::new();
+        let mut had_local_id = false;
+        for ownership in self.ownerships(local) {
+            edited_maps.extend(ownership.maps.iter().map(String::as_str));
+            had_local_id |= ownership.local_ids.contains(&path);
+        }
         let mut reset = ambiguous_rows(self, before, after, &path, &edited_maps);
         let filled_vacancies: BTreeSet<_> = self
             .vacant_rows
@@ -848,6 +871,10 @@ impl Drafts {
                     && covers(row, &path)
                     && before.pointer(row).is_none_or(Value::is_null)
                     && after.pointer(row).is_some_and(|value| !value.is_null())
+                    && row.rsplit_once('/').is_some_and(|(parent, _)| {
+                        before.pointer(parent).is_none_or(Value::is_array)
+                            && after.pointer(parent).is_some_and(Value::is_array)
+                    })
             })
             .map(String::as_str)
             .collect();
@@ -862,12 +889,6 @@ impl Drafts {
                 && row
                     .rsplit_once('/')
                     .is_some_and(|(parent, _)| before.pointer(parent).is_some_and(Value::is_object))
-        };
-        let fills_known_named_row = |row: &str| {
-            fills_named_row(row)
-                && row.rsplit_once('/').is_some_and(|(collection, _)| {
-                    self.collections.contains_key(collection) || edited_maps.contains(collection)
-                })
         };
         let replaces_confirmed_row = |row: &str| {
             covers(row, &path)
@@ -915,7 +936,7 @@ impl Drafts {
                 }
                 let key = format!("{record}/id");
                 !self.record_id(record)
-                    || fills_known_named_row(record)
+                    || fills_named_row(record)
                     || optional_equal(id(before.pointer(&key)), id(after.pointer(&key)))
             })
         });
@@ -957,7 +978,6 @@ impl Drafts {
         let mut changed_record = None;
         if let Some(record) = path.strip_suffix("/id")
             && Self::record_candidate(record)
-            && !fills_known_named_row(record)
         {
             // A confirmed anonymous record survives cancellation of its
             // temporary ID. A record created entirely by local edits does not.
@@ -965,7 +985,10 @@ impl Drafts {
                 || (!before.pointer(record).is_some_and(Value::is_object)
                     && !optional_equal(id(self.current(before, &path)), id(after.pointer(&path))))
             {
-                changed_record = Some(record);
+                changed_record = Some(RecordChange {
+                    path: record.to_owned(),
+                    first_named_row: fills_named_row(record),
+                });
             }
         }
         let container = |v: &Value| v.is_object() || v.is_array();
@@ -983,10 +1006,14 @@ impl Drafts {
         {
             reset.insert(path.clone());
         }
+        let revokes_identity = changed_record.as_ref().is_some_and(|change| {
+            !change.keeps_map(|record| self.collections.contains_key(record)) || had_local_id
+        });
         let invalidation = |paths| Invalidation {
             paths,
             local_rows,
-            record: changed_record.map(str::to_owned),
+            record: changed_record.clone(),
+            revokes_identity,
         };
         let Some(live) = live else {
             return Ok((next, invalidation(reset)));
@@ -1019,7 +1046,7 @@ impl Drafts {
                 .any(|row| filled_vacancies.contains(row.as_str()) && !covers(row, target))
         };
         for (key, edit) in &self.edits {
-            let affected = edit.ownership.affected(&path, changed_record);
+            let affected = edit.ownership.affected(&path, changed_record.as_ref());
             if edit
                 .ownership
                 .invalidated(key, edit.scopes(), &path, affected, &reset)
@@ -1091,7 +1118,7 @@ impl Drafts {
         }
         for (binding, rule) in &self.rules {
             let ownership = &rule.ownership;
-            let affected = ownership.affected(&path, changed_record);
+            let affected = ownership.affected(&path, changed_record.as_ref());
             if next.touches(&binding.path)
                 && !ownership.invalidated(&binding.path, binding.scopes(), &path, affected, &reset)
                 && !replaced_external_owner(ownership, &binding.path)

@@ -233,8 +233,7 @@ impl Panel {
                     s.mounted_rows(),
                     s.local_ownerships(),
                 )?;
-                let path = expressions::absolute("", body["path"].as_str().unwrap_or("/"));
-                let changed = s.changes_identity(confirmed, &path, &body["value"]);
+                let changed = reset.revokes_identity;
                 (candidate, reset, changed)
             }
             Some(s) => (s.drafts.clone(), drafts::Invalidation::default(), false),
@@ -264,14 +263,14 @@ impl Panel {
                 &drafts,
                 snapshot.data_model(id).unwrap_or(&json!({})),
                 &local_reset,
-                invalidation.record.as_deref(),
+                invalidation.record.as_ref(),
             );
             changed_identity |= previous != local.len();
-            reset.extend(
-                invalidation
-                    .record
-                    .filter(|record| old.drafts.record_id(record)),
-            );
+            if invalidation.revokes_identity
+                && let Some(record) = invalidation.record
+            {
+                reset.insert(record.path);
+            }
         }
         // A callback is bound to the displayed owner. Rolling back a
         // temporary ID can change it without changing the confirmed row.

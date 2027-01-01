@@ -1,6 +1,6 @@
 use super::{
     Item, Settings,
-    drafts::{Drafts, Ownership, Template},
+    drafts::{Drafts, Ownership, RecordChange, Template},
 };
 use crate::expressions::{Context, absolute, boolean, resolve_url};
 use crate::text::dynamic_string;
@@ -323,7 +323,7 @@ impl Surface {
         next: &Drafts,
         confirmed: &Value,
         reset: &BTreeSet<String>,
-        changed_record: Option<&str>,
+        changed_record: Option<&RecordChange>,
     ) {
         local.retain(|key, edit| {
             let record = edit.ownership.replaced_record(changed_record);
