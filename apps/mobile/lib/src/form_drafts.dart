@@ -57,8 +57,9 @@ void Function() watchDraftBinding(
   String path,
   DraftBinding initial,
   List<DraftOwner> owners,
-  void Function(bool) check,
-) {
+  void Function(bool) check, {
+  bool Function()? isWriting,
+}) {
   final state = _bindings[model]?.state;
   final vacancies = captureVacantRows(
     state?.confirmed ?? model,
@@ -66,32 +67,41 @@ void Function() watchDraftBinding(
     owners,
     priorChanges: state?.changes ?? const {},
   );
+  final target = canonicalPointer(path);
   final watched = {
-    canonicalPointer(path),
+    target,
     ...?initial.rows?.keys,
     ...owners.map((owner) => owner.row),
   };
-  return watchDraftVersion(model, initial.maps, vacancies, (
-    invalidated,
-    firstNamedId,
-  ) {
-    final rows = initial.rows;
-    if (firstNamedId != null &&
-        rows != null &&
-        rows[firstNamedId] == (snapshot: false, identity: '[false,null]') &&
-        isRecordPath(firstNamedId, owners, initial.maps)) {
-      // Keep the captured key through this confirmed fill. Later ID changes
-      // still compare against the recorded value and invalidate the owner.
-      rows[firstNamedId] = (
-        snapshot: false,
-        identity: jsonEncode([false, recordId(model.get('$firstNamedId/id'))]),
+  return watchDraftVersion(
+    model,
+    initial.maps,
+    vacancies,
+    (invalidated, firstNamedId) {
+      final rows = initial.rows;
+      if (firstNamedId != null &&
+          rows != null &&
+          rows[firstNamedId] == (snapshot: false, identity: '[false,null]') &&
+          isRecordPath(firstNamedId, owners, initial.maps)) {
+        // Keep the captured key through this confirmed fill. Later ID changes
+        // still compare against the recorded value and invalidate the owner.
+        rows[firstNamedId] = (
+          snapshot: false,
+          identity: jsonEncode([
+            false,
+            recordId(model.get('$firstNamedId/id')),
+          ]),
+        );
+      }
+      check(
+        invalidated.isNotEmpty &&
+            watched.any((key) => invalidatesDraft(invalidated, key)),
       );
-    }
-    check(
-      invalidated.isNotEmpty &&
-          watched.any((key) => invalidatesDraft(invalidated, key)),
-    );
-  });
+    },
+    isOwnWrite: isWriting == null
+        ? null
+        : (path) => target == path && isWriting(),
+  );
 }
 
 // A rollback can replace rows outside the directly changed subtree.
@@ -660,6 +670,7 @@ class FormDrafts {
     final model = surface.dataModel;
     final active =
         _active[id] ?? _LiveForm(_form(surface), DraftState(model.get('/')));
+    final target = canonicalPointer(path);
     final picker = component.type == 'ChoicePicker';
     final options = picker ? _options(component) : null;
     final plan = active.state.edit(
@@ -672,13 +683,12 @@ class FormDrafts {
         options: options,
         eligible:
             (!picker || options != null) &&
-            _target(component.properties['value'], base) ==
-                canonicalPointer(path),
+            _target(component.properties['value'], base) == target,
       ),
       owners: owners,
       collections: _bindings[model]?.collections ?? const {},
       boundRows: _bindings[model]?.rows ?? const [],
-      replacesPreviousSource: active.previous.contains(canonicalPointer(path)),
+      replacesPreviousSource: active.previous.contains(target),
       incomplete:
           component.type == 'TextField' &&
           component.properties['variant'] == 'number' &&
@@ -694,15 +704,15 @@ class FormDrafts {
       } else {
         model.set(path, value);
       }
-      active.previous.remove(canonicalPointer(path));
+      active.previous.remove(target);
       _accept(id, active, plan.state);
       bindings.install(
         surface,
         plan.state,
-        edited: canonicalPointer(path),
+        edited: target,
         invalidated: invalidated,
       );
-      advanceDraftVersion(model, invalidated: invalidated);
+      advanceDraftVersion(model, invalidated: invalidated, localWrite: target);
     });
   }
 

@@ -4,6 +4,7 @@ import {
   replacedRowValue,
   isArrayIndex,
   REPLAY_BODY_DEPTH,
+  isAmbiguousRowGroup,
   planDataPatch,
   updateOwnedV1Model,
   validateReplayDepth,
@@ -1340,9 +1341,8 @@ function replayTemplateOwners(
         if (checked && siblings.size > 1) {
           const paths = [...siblings].map((i) => parent + '/' + i);
           if (
-            rowId(row) === undefined ||
-            paths.some(
-              (key) => maps.has(key) || key === '/inputs' || key === '/$local',
+            isAmbiguousRowGroup(rowId(row) !== undefined, paths, (key) =>
+              maps.has(key),
             )
           )
             for (const key of paths) collisions.add(key);
@@ -1659,18 +1659,34 @@ function orderTemplateUpdates(
   } catch (cause) {
     if (!previous || componentIndex < 0 || updates.length === 0)
       throw new DeclarationError(String(cause));
+    // Try the latest point where all preceding patches still work with the
+    // old graph. Any earlier switch must also work with the new graph here.
+    let boundary = 0;
+    let candidate: unknown = data;
+    for (const update of updates) {
+      try {
+        candidate = validateTemplateDataUpdates(
+          previous.components,
+          candidate,
+          [update],
+        );
+      } catch {
+        break;
+      }
+      boundary++;
+    }
     try {
-      const candidate = validateTemplateDataUpdates(
-        previous.components,
-        data,
-        updates,
-      );
       validateTemplatePaths(components, candidate);
+      validateTemplateDataUpdates(
+        components,
+        candidate,
+        updates.slice(boundary),
+      );
     } catch {
       throw new DeclarationError(String(cause));
     }
     const [componentUpdate] = messages.splice(componentIndex, 1);
-    messages.push(componentUpdate!);
+    messages.splice(componentIndex + boundary, 0, componentUpdate!);
   }
 }
 

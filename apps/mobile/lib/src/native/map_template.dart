@@ -64,12 +64,13 @@ ComponentProps guardFormBinding(
   // A replacement can reuse both the row ID and the displayed value.
   // Observe each accepted patch until this binding is rendered again.
   var stale = false;
+  var writing = false;
   if (previous == null) node.addCleanup(() => _bindingWatches[node]?.call());
   _bindingWatches[node] = watchDraftBinding(model, path, initial, owners, (
     invalidated,
   ) {
     if (invalidated) stale = true;
-  });
+  }, isWriting: () => writing);
   var version = draftVersion(model);
   var expected = binding.value;
   final single =
@@ -101,6 +102,8 @@ ComponentProps guardFormBinding(
           final available = choiceValues(props.list('options'));
           value = value.where(available.contains).toList();
         }
+        // The writing binding can continue after populating its own slot.
+        writing = true;
         onEdit(node, path, value);
         // More than one keystroke can belong to the same frame.
         version = draftVersion(model);
@@ -108,6 +111,8 @@ ComponentProps guardFormBinding(
       } on FormatException catch (error) {
         // Use the same error path as a rejected DataModel.set.
         throw core.A2uiDataError(error.message, path: path);
+      } finally {
+        writing = false;
       }
     }, binding.path),
   });

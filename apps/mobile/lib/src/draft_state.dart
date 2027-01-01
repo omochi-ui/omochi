@@ -120,12 +120,18 @@ class DraftInvalidation {
     return expanded ?? common;
   }
 
-  Set<String> forSite(Set<String> maps, Set<String> vacantRows) {
+  Set<String> forSite(
+    Set<String> maps,
+    Set<String> vacantRows, {
+    String? ownWrite,
+  }) {
     final common = forMaps(maps);
     if (filledRows.isEmpty || vacantRows.isEmpty) return common;
     Set<String>? expanded;
     for (final row in vacantRows) {
-      if (filledRows.contains(row) && !common.contains(row)) {
+      if (filledRows.contains(row) &&
+          !common.contains(row) &&
+          (ownWrite == null || !_covers(row, ownWrite))) {
         (expanded ??= {...common}).add(row);
       }
     }
@@ -1021,7 +1027,11 @@ class _DraftVersion {
   final watchers =
       <
         void Function(Set<String>, String?),
-        ({Set<String> maps, Set<String> vacantRows})
+        ({
+          Set<String> maps,
+          Set<String> vacantRows,
+          bool Function(String)? isOwnWrite,
+        })
       >{};
 }
 
@@ -1045,25 +1055,35 @@ void Function() watchDraftVersion(
   core.DataModel model,
   Set<String> maps,
   Set<String> vacantRows,
-  void Function(Set<String> invalidated, String? firstNamedId) check,
-) {
+  void Function(Set<String> invalidated, String? firstNamedId) check, {
+  bool Function(String)? isOwnWrite,
+}) {
   final watchers = _version(model).watchers
-    ..[check] = (maps: maps, vacantRows: vacantRows);
+    ..[check] = (maps: maps, vacantRows: vacantRows, isOwnWrite: isOwnWrite);
   return () => watchers.remove(check);
 }
 
 void advanceDraftVersion(
   core.DataModel model, {
   DraftInvalidation invalidated = const DraftInvalidation(),
+  String? localWrite,
 }) {
   final version = _version(model);
   version.number.value = version.number.peek() + 1;
+  final vacancyWrite = invalidated.filledRows.isEmpty ? null : localWrite;
   // Check each accepted change, even when two patches land before a frame.
   for (final watcher in version.watchers.keys.toList(growable: false)) {
     final site = version.watchers[watcher];
     if (site == null) continue;
     watcher(
-      invalidated.forSite(site.maps, site.vacantRows),
+      invalidated.forSite(
+        site.maps,
+        site.vacantRows,
+        ownWrite:
+            vacancyWrite != null && site.isOwnWrite?.call(vacancyWrite) == true
+            ? vacancyWrite
+            : null,
+      ),
       invalidated.keepsNamedRow(site.maps) ? invalidated.firstNamedId : null,
     );
   }

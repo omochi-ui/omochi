@@ -289,8 +289,9 @@ fn order_template_updates(
         .iter()
         .position(|message| message.get("updateComponents").is_some());
 
+    let mut default_data = data.clone();
     let default_order = validate_template_paths(&nodes, data.as_ref())
-        .and_then(|()| validate_template_data_updates(&nodes, data.clone(), &updates));
+        .and_then(|()| validate_template_data_updates(&nodes, &mut default_data, &updates));
     if let Err(first) = default_order {
         let declaration_error = || Error::Declaration(first.to_string());
         let (Some(previous), Some(index)) = (previous, component_index) else {
@@ -305,11 +306,24 @@ fn order_template_updates(
             .iter()
             .map(|(id, node)| (*id, node))
             .collect();
-        let candidate = validate_template_data_updates(&previous_nodes, data, &updates)
-            .map_err(|_| declaration_error())?;
+        // Any earlier switch must also work at the latest old-valid prefix.
+        let mut candidate = data;
+        let mut boundary = 0;
+        while boundary < updates.len()
+            && validate_template_data_updates(
+                &previous_nodes,
+                &mut candidate,
+                &updates[boundary..=boundary],
+            )
+            .is_ok()
+        {
+            boundary += 1;
+        }
         validate_template_paths(&nodes, candidate.as_ref()).map_err(|_| declaration_error())?;
+        validate_template_data_updates(&nodes, &mut candidate, &updates[boundary..])
+            .map_err(|_| declaration_error())?;
         let update = messages.remove(index);
-        messages.push(update);
+        messages.insert(index + boundary, update);
     }
     Ok(())
 }
