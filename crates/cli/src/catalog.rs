@@ -1208,16 +1208,18 @@ fn select_conversions<'a>(
     path: &str,
     layers: &[&'a Value],
     kind: analysis::Kinds,
+    inherited_call: bool,
 ) -> Result<Option<Vec<&'a Value>>> {
     let alternatives_in_kind = alternatives
         .iter()
         .filter(|(_, scope)| scope.kinds() & kind != 0);
-    let call = layers.iter().any(|layer| {
-        matches!(
-            analysis::WireType::of(layer),
-            Some(analysis::WireType::Call)
-        )
-    });
+    let call = inherited_call
+        || layers.iter().any(|layer| {
+            matches!(
+                analysis::WireType::of(layer),
+                Some(analysis::WireType::Call)
+            )
+        });
     let named_calls = Constraints::named_call_branches(alternatives, kind, call).is_some()
         || alternatives_in_kind
             .clone()
@@ -1254,7 +1256,7 @@ fn select_conversions<'a>(
             })
             .collect();
         let own = scope.conversions(path, shared.clone(), kind)?;
-        let mut sites = conversion_sites(&own, path)?;
+        let mut sites = conversion_sites_for(&own, path, named_calls)?;
         let candidate: Vec<_> = layers
             .iter()
             .copied()
@@ -1268,7 +1270,7 @@ fn select_conversions<'a>(
         if binding && expression_fields(branch, &sites, path) {
             continue;
         }
-        if sites.get(path).is_some_and(|role| is_expression_site(role)) {
+        if named_calls || sites.get(path).is_some_and(|role| is_expression_site(role)) {
             // Expression encoding already visits call arguments. Only the
             // selected branch needs to keep their additional validators.
             let args = format!("{path}.args");

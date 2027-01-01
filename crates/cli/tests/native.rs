@@ -1054,7 +1054,28 @@ async fn catalog_named_call_roles_survive_equivalent_unions() {
         .remove("$ref")
         .unwrap();
     inherited_text.as_object_mut().unwrap().remove("$ref");
+    let mut inherited_third = inherited_text.clone();
+    inherited_third["properties"]["@call"]["enum"] = json!(["getThird"]);
+    let mut third = calls[1].clone();
+    third["properties"]["@call"]["enum"] = json!(["getThird"]);
     let variants = [
+        (
+            json!({"$ref":call_reference, "oneOf": [
+                {"description":"Grouped calls", "oneOf":[&inherited_icon, &inherited_text]},
+                inherited_third
+            ]}),
+            vec![],
+        ),
+        (
+            json!({"oneOf": [
+                {"description":"Grouped calls","properties":shared["properties"],"oneOf":calls},
+                third
+            ]}),
+            vec![
+                ("name.~6.getIcon.args.shared", "binding"),
+                ("name.~6.getText.args.shared", "binding"),
+            ],
+        ),
         (
             json!({"oneOf": [&calls[1], {"description": "Icon only", "oneOf": [binding, &calls[0]]}]}),
             vec![],
@@ -1100,8 +1121,9 @@ async fn catalog_named_call_roles_survive_equivalent_unions() {
             .unwrap();
         assert!(
             output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stderr),
+            schema.pointer(name_path).unwrap()
         );
         let code = std::fs::read_to_string(&generated).unwrap();
         assert!(!code.contains("\"name.args.icon\""), "{code}");

@@ -874,6 +874,15 @@ def _validate_scoped_calls(
             visit(value, name == "action")
 
 
+def _ordinary_children(node: dict[str, Any]) -> list[str]:
+    result = [node[key] for key in ("child", "trigger", "content") if key in node]
+    result.extend(tab["child"] for tab in node.get("tabs", ()))
+    children = node.get("children")
+    if isinstance(children, list):
+        result.extend(children)
+    return result
+
+
 def _validate_template_paths(nodes: dict[str, dict[str, Any]], data: Any) -> None:
     if not isinstance(data, dict) or not any(
         isinstance(node.get("children"), dict) for node in nodes.values()
@@ -881,21 +890,15 @@ def _validate_template_paths(nodes: dict[str, dict[str, Any]], data: Any) -> Non
         return
     pending: list[tuple[str, list[str]]] = [("root", [])]
     visited = 0
-    while pending:
+    while pending and visited < 10000:
         visited += 1
-        if visited > 10000:
-            raise ValueError("template expansion exceeds limit")
         key, base = pending.pop()
         node = nodes.get(key)
         if node is None:
             continue
-        children = node.get("children", ())
-        pending.extend(
-            (node[k], base) for k in ("child", "trigger", "content") if k in node
-        )
-        pending.extend((tab["child"], base) for tab in node.get("tabs", ()))
+        children = node.get("children")
+        pending.extend((child, base) for child in _ordinary_children(node))
         if not isinstance(children, dict):
-            pending.extend((child, base) for child in children)
             continue
         path = children["path"]
         resolved = [] if path == "." else _check_binding_path(path)
@@ -907,11 +910,7 @@ def _validate_template_paths(nodes: dict[str, dict[str, Any]], data: Any) -> Non
         for segment in resolved:
             if isinstance(rows, dict):
                 rows = rows.get(segment)
-            elif (
-                isinstance(rows, list)
-                and len(segment) <= 6
-                and _is_array_index(segment)
-            ):
+            elif isinstance(rows, list) and _is_array_index(segment):
                 index = int(segment)
                 rows = rows[index] if index < len(rows) else None
             else:
@@ -930,7 +929,7 @@ def _validate_template_paths(nodes: dict[str, dict[str, Any]], data: Any) -> Non
             if len(resolved) >= 127 or not _valid_binding_segment(segment):
                 raise ValueError("invalid resolved template path")
             if len(pending) + visited >= 10000:
-                raise ValueError("template expansion exceeds limit")
+                break
             pending.append((children["componentId"], [*resolved, segment]))
 
 
@@ -943,12 +942,9 @@ def _validate_basic_tree(
     ordinary: dict[str, list[str]] = {}
     for key, node in nodes.items():
         children = node.get("children", ())
-        direct = [node[k] for k in ("child", "trigger", "content") if k in node]
-        direct.extend(tab["child"] for tab in node.get("tabs", ()))
+        direct = _ordinary_children(node)
         if isinstance(children, dict):
             graph.add(key, children["componentId"])
-        else:
-            direct.extend(children)
         ordinary[key] = direct
         graph.add(key, *direct)
     # Parents precede shared children. A template contributes an absolute
