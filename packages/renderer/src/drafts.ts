@@ -1515,6 +1515,15 @@ class SurfaceDrafts {
       throw new SessionFault('CapacityExceeded');
     const old = this.base ?? this.model;
     const liveCollections = this.collections();
+    // Preserve the collection roles captured by surviving drafts.
+    const collections = new Set(liveCollections);
+    for (const draft of this.edits.values()) {
+      for (const map of draft.maps) collections.add(map);
+      for (const editor of draft.editors.values())
+        for (const map of editor.maps) collections.add(map);
+    }
+    for (const field of this.fields)
+      if (field.incomplete) for (const map of field.maps) collections.add(map);
     const after = overlay(this.confirmed, [
       [update, { value: value ?? undefined }],
     ]);
@@ -1522,7 +1531,7 @@ class SurfaceDrafts {
     for (let row = parentPath(update); row; row = parentPath(row)) {
       const parent = parentPath(row);
       if (
-        dictionary(parent, liveCollections) &&
+        dictionary(parent, collections) &&
         fillsMapRow(
           row,
           update,
@@ -1537,16 +1546,7 @@ class SurfaceDrafts {
       update.endsWith('/id') && !filledNamedRows.has(parentPath(update))
         ? affectedIdPath(update, old, this.model, value)
         : update;
-    // Old map roles still matter when two confirmed rows become identical.
     const liveTarget = liveCollections.has(affected) ? update : affected;
-    const collections = new Set(liveCollections);
-    for (const draft of this.edits.values()) {
-      for (const map of draft.maps) collections.add(map);
-      for (const editor of draft.editors.values())
-        for (const map of editor.maps) collections.add(map);
-    }
-    for (const field of this.fields)
-      if (field.incomplete) for (const map of field.maps) collections.add(map);
     const invalidated =
       this.base || this.fields.size || this.templateScopes.size
         ? invalidatedBranches(

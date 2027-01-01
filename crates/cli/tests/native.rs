@@ -1052,6 +1052,10 @@ async fn catalog_named_call_roles_survive_equivalent_unions() {
             vec![("name.~4.args", "binding")],
         ),
         (
+            json!({"oneOf": [&calls[1], {"oneOf": [binding, &calls[0]]}]}),
+            vec![],
+        ),
+        (
             json!({"oneOf": [binding, {"oneOf": calls}], "properties": shared["properties"]}),
             vec![("name.args.shared", "binding")],
         ),
