@@ -5,7 +5,11 @@ import {
 import { validCheckPattern } from './validation-pattern.js';
 import { identifier } from './xid.js';
 import { isArrayIndex, updateAtPointer, v1PointerParts } from './data-model.js';
-import { MAX_REPLAY_DEPTH, REPLAY_BODY_DEPTH, PROHIBITED_KEYS } from './data-path.js';
+import {
+  MAX_REPLAY_DEPTH,
+  REPLAY_BODY_DEPTH,
+  PROHIBITED_KEYS,
+} from './data-path.js';
 import {
   A2uiMessageSchema,
   type A2uiMessage,
@@ -1327,7 +1331,7 @@ function basicChildren(
 // Revisit boolean consumers after the enclosing template paths are known.
 // A formatter can be coerced here, but a merge must yield a validation result.
 function checkBindingPath(path: string) {
-  const parts = v1PointerParts(path.startsWith('/') ? path : '/' + path);
+  const parts = v1PointerParts(path, true);
   if (parts.some((part) => PROHIBITED_KEYS.has(part)))
     throw new Error('invalid data binding path');
 }

@@ -43,16 +43,31 @@ fn is_array_index(value: &str) -> bool {
         && (value == "0" || !value.starts_with('0'))
 }
 
-fn pointer_parts(path: &str) -> Result<Vec<String>> {
-    let Some(rest) = path.strip_prefix('/') else {
-        return Err(Error::Protocol(format!(
-            "data model path must start with \"/\": {path:?}"
-        )));
+fn pointer_parts(path: &str, modern: bool, relative: bool) -> Result<Vec<String>> {
+    if path.len() > 8192 {
+        return Err(Error::Protocol("path too long".into()));
+    }
+    if path.is_empty() || path == "/" {
+        return Ok(Vec::new());
+    }
+    let rest = match path.strip_prefix('/') {
+        Some(rest) => rest,
+        None if relative => path,
+        None => {
+            return Err(Error::Protocol(format!(
+                "data model path must start with \"/\": {path:?}"
+            )));
+        }
     };
-    Ok(rest
+    let parts: Vec<_> = rest
         .split('/')
+        .filter(|part| !modern || !part.is_empty())
         .map(|part| part.replace("~1", "/").replace("~0", "~"))
-        .collect())
+        .collect();
+    if parts.len() > 127 || parts.iter().any(|p| p.len() > 1024) {
+        return Err(Error::Protocol("path limit exceeded".into()));
+    }
+    Ok(parts)
 }
 
 fn parse_index(part: &str) -> Result<usize> {
@@ -161,25 +176,12 @@ fn update_at_pointer(
     value: Option<Value>,
     modern: bool,
 ) -> Result<Option<Value>> {
-    if path.len() > 8192 {
-        return Err(Error::Protocol("path too long".into()));
-    }
-    let mut parts = if path.is_empty() || path == "/" {
-        vec![]
-    } else {
-        pointer_parts(path)?
-    };
-    if modern {
-        parts.retain(|s| !s.is_empty());
-    }
+    let parts = pointer_parts(path, modern, false)?;
     if parts.is_empty() {
         if modern && !value.as_ref().is_some_and(Value::is_object) {
             return Err(Error::Protocol("1.0 requires an object root".into()));
         }
         return Ok(value);
-    }
-    if parts.len() > 127 || parts.iter().any(|p| p.len() > 1024) {
-        return Err(Error::Protocol("path limit exceeded".into()));
     }
     let mut remaining = 100_000;
     let check_index = |part: &str| -> Result<usize> {
@@ -1507,15 +1509,10 @@ fn ordinary_children(node: &Map<String, Value>) -> impl Iterator<Item = &str> {
 // Revisit boolean consumers once the enclosing template paths are known.
 fn check_binding_path(path: &str) -> std::result::Result<(), &'static str> {
     let invalid = "invalid data binding path";
-    if path.len() > 8192 {
-        return Err(invalid);
-    }
-    let mut parts = path.split('/').filter(|part| !part.is_empty());
-    if parts.clone().count() > 127
-        || parts.any(|part| {
-            let part = part.replace("~1", "/").replace("~0", "~");
-            part.len() > 1024 || matches!(part.as_str(), "__proto__" | "constructor" | "prototype")
-        })
+    let parts = pointer_parts(path, true, true).map_err(|_| invalid)?;
+    if parts
+        .iter()
+        .any(|part| matches!(part.as_str(), "__proto__" | "constructor" | "prototype"))
     {
         return Err(invalid);
     }
