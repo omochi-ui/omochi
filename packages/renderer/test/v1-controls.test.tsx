@@ -1438,7 +1438,9 @@ for (const [count, topology] of [
     await view.submit('draft', true);
     view.update('/items/A0/id', 'A');
     await view.submit('draft', true);
-    view.update('/items', { B: null });
+    view.update('/items/B', { new: true });
+    await view.submit('draft', true);
+    view.update('/items', { B: { new: true } });
     if (topology === 'siblings') {
       await view.submit('draft', true);
       view.update('/other', {});
