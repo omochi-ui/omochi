@@ -28,6 +28,23 @@ import { validateExpansion } from './expansion.js';
 const modelLimit = 16 * 1024 * 1024;
 const draftLimit = 4 * 1024 * 1024;
 const blockedEditorLimit = 64 * 1024;
+const overflowWords = 1024;
+
+// The fallback only answers whether an ID might still guard a draft.
+// Collisions keep a restriction in force until its rebind can be verified.
+function overflowBits(id: string, path: string): [number, number] {
+  let first = 2166136261;
+  let second = 5381;
+  for (const value of [id, '\u0000', path]) {
+    for (let i = 0; i < value.length; i++) {
+      const ch = value.charCodeAt(i);
+      first = Math.imul(first ^ ch, 16777619);
+      second = Math.imul(second, 33) ^ ch;
+    }
+  }
+  const mask = overflowWords * 32 - 1;
+  return [first & mask, second & mask];
+}
 const fieldLimit = 10000;
 
 export function pointer(path: string) {
@@ -615,6 +632,11 @@ class SurfaceDrafts {
   private installEdits(edits: Map<string, Draft>) {
     this.edits = edits;
     this.draftBytes = undefined;
+    if (
+      this.overflow &&
+      ![...edits.values()].some((draft) => draft.capacityBlocked)
+    )
+      this.overflow = undefined;
     if (this.blockedEditors.size) {
       const paths = [...edits.keys()];
       for (const [key, editor] of this.blockedEditors)
@@ -631,6 +653,7 @@ class SurfaceDrafts {
   private constraints = new Set<Binding>();
   private blockedEditors = new Map<string, Editor>();
   private blockedEditorBytes = 0;
+  private overflow?: Uint32Array;
 
   private clearBlockedEditor(key: string) {
     const editor = this.blockedEditors.get(key);
@@ -722,9 +745,19 @@ class SurfaceDrafts {
     const confirmed = this.base ?? this.model;
     const wasVacant = (row: string) => {
       if (this.model.get(row) == null) return true;
-      for (const edit of this.edits.values())
-        if (edit.vacantRows.has(row)) return true;
-      return false;
+      let retained = false;
+      for (const [path, edit] of this.edits) {
+        retained ||= edit.vacantRows.has(row);
+        const relative = edit.owners.some((owner) => owner.row === row);
+        if (
+          !relative &&
+          ((covers(row, path) && edit.value != null) ||
+            (covers(path, row) &&
+              lookup(edit.value, row.slice(path.length)) != null))
+        )
+          return false;
+      }
+      return retained;
     };
     return new Set(
       owners
@@ -811,10 +844,10 @@ class SurfaceDrafts {
       const editor = { ...binding, key };
       // Each new editor has no saved rule. Charge just its own binding
       // once per overlapping draft, after admitting the complete addition.
-      const targets: Draft[] = [];
+      const targets: [string, Draft][] = [];
       for (const [key, draft] of this.edits)
         if (overlaps(path, key) && !draft.editors.has(editor.key))
-          targets.push(draft);
+          targets.push([key, draft]);
       if (targets.length) {
         const retained = this.retain(editor);
         const bytes = editorBytes(retained);
@@ -829,17 +862,20 @@ class SurfaceDrafts {
             this.blockedEditorBytes +
             bytes -
             (previous ? editorBytes(previous) : 0);
-          if (needed <= blockedEditorLimit) {
+          if (needed <= blockedEditorLimit - overflowWords * 4) {
             this.blockedEditors.set(editor.key, retained);
             this.blockedEditorBytes = needed;
           } else {
-            // An unrecorded restriction can't be retired by a rebind we
-            // can't associate with that editor. Keep the draft blocked.
-            for (const draft of targets) draft.capacityBlocked = true;
+            const overflow = (this.overflow ??= new Uint32Array(overflowWords));
+            for (const [target, draft] of targets) {
+              for (const bit of overflowBits(editor.id, target))
+                overflow[bit >>> 5] = overflow[bit >>> 5]! | (1 << (bit & 31));
+              draft.capacityBlocked = true;
+            }
           }
           reportCapacity(context, new SessionFault('CapacityExceeded'));
         } else {
-          for (const draft of targets) {
+          for (const [, draft] of targets) {
             draft.editors.set(editor.key, retained);
             draft.bytes += bytes;
           }
@@ -1068,6 +1104,43 @@ class SurfaceDrafts {
           reassigned(editor) || rebound(this.model, editor, editor.path),
       )
       .map((editor) => editor.key);
+    let released = false;
+    const overflow = this.overflow;
+    const models = this.surface?.componentsModel;
+    if (overflow && models) {
+      for (const [path, draft] of edits) {
+        if (!draft.capacityBlocked) continue;
+        let possible = false;
+        for (const [id, component] of models.entries) {
+          if (
+            !overflowBits(id, path).every(
+              (bit) => overflow[bit >>> 5]! & (1 << (bit & 31)),
+            )
+          )
+            continue;
+          const props = changes.get(id) ?? component.properties;
+          const binding = props.value;
+          // Hidden editors can return with another scope. Only a known
+          // absolute rebind or a fixed input proves that this ID let go.
+          if (
+            !('value' in props) ||
+            (binding &&
+              typeof binding === 'object' &&
+              '@path' in binding &&
+              (typeof binding['@path'] !== 'string' ||
+                !binding['@path'].startsWith('/') ||
+                overlaps(path, pointer(binding['@path']))))
+          ) {
+            possible = true;
+            break;
+          }
+        }
+        if (!possible) {
+          edits.set(path, { ...draft, capacityBlocked: undefined });
+          released = true;
+        }
+      }
+    }
     const reset = new Set<Field>();
     for (const field of this.fields) {
       if (!field.incomplete) continue;
@@ -1077,7 +1150,11 @@ class SurfaceDrafts {
       if (rebound(this.model, editor, field.path)) reset.add(field);
     }
     if (edits.size === this.edits.size)
-      return rulesChanged || reset.size || retired.length || cleared.length
+      return rulesChanged ||
+        released ||
+        reset.size ||
+        retired.length ||
+        cleared.length
         ? { edits, reset, retired, cleared }
         : undefined;
     const projection = this.projectRemaining(this.confirmed, edits, reset);
