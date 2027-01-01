@@ -372,19 +372,20 @@ impl<'a> Constraints<'a> {
                     );
                 for (site, role) in sites {
                     let names = named.as_ref().map(|names| &names[index]);
-                    let scoped = names.is_some_and(|names| !names.is_empty());
+                    let suffix = &site[path.len()..];
+                    let scoped = names.is_some_and(|names| !names.is_empty())
+                        && (suffix == ".args" || suffix.starts_with(".args."));
                     if site == path
                         || !(is_expression_site(role)
                             || role == "check-condition"
-                            || role == "literal"
-                                && (scoped || site[path.len()..].starts_with(".~6.")))
+                            || role == "literal" && (scoped || suffix.starts_with(".~6.")))
                     {
                         continue;
                     }
                     if let Some(names) = names.filter(|_| scoped) {
                         for name in names {
                             let selector = site_segment(name);
-                            let site = format!("{path}.~6.{selector}{}", &site[path.len()..]);
+                            let site = format!("{path}.~6.{selector}{suffix}");
                             merged.insert(site, role);
                         }
                         continue;
@@ -671,35 +672,56 @@ impl<'a> Constraints<'a> {
         (!names.is_empty()).then_some(names)
     }
 
-    pub(super) fn named_call_branches(
+    fn branch_call_names(&self, kinds: Kinds) -> Option<BTreeSet<&'a str>> {
+        if self
+            .required_masks(["@path", "@call"], Some("@call"))
+            .is_empty()
+        {
+            return Some(BTreeSet::new());
+        }
+        if let Some(names) = self.call_names(kinds) {
+            return Some(names);
+        }
+        // A pure grouping has no constraints of its own. Its callable
+        // alternatives can be selected by name just like direct branches.
+        let [(keyword, branches)] = self.alternatives.as_slice() else {
+            return None;
+        };
+        let [layer] = self.layers.as_slice() else {
+            return None;
+        };
+        if self.inherited.is_some()
+            || !layer
+                .as_object()
+                .is_some_and(|fields| fields.len() == 1 && fields.contains_key(*keyword))
+        {
+            return None;
+        }
+        Self::disjoint_call_branches(branches, kinds)
+            .map(|groups| groups.into_iter().flatten().collect())
+    }
+
+    fn disjoint_call_branches(
         alternatives: &[Branch<'a>],
         kinds: Kinds,
     ) -> Option<Vec<BTreeSet<&'a str>>> {
         let mut used = BTreeSet::new();
-        let mut call_branches = 0;
-        let mut names = Vec::new();
-        for (_, branch) in alternatives
+        alternatives
             .iter()
             .filter(|(_, branch)| branch.kinds() & kinds != 0)
-        {
-            if branch
-                .required_masks(["@path", "@call"], Some("@call"))
-                .is_empty()
-            {
-                names.push(BTreeSet::new());
-                continue;
-            }
-            let branch_names = branch.call_names(kinds)?;
-            if branch_names.iter().any(|name| !used.insert(*name)) {
-                return None;
-            }
-            call_branches += 1;
-            names.push(branch_names);
-        }
-        if call_branches < 2 {
-            return None;
-        }
-        Some(names)
+            .map(|(_, branch)| {
+                let names = branch.branch_call_names(kinds)?;
+                names.iter().all(|name| used.insert(*name)).then_some(names)
+            })
+            .collect()
+    }
+
+    pub(super) fn named_call_branches(
+        alternatives: &[Branch<'a>],
+        kinds: Kinds,
+    ) -> Option<Vec<BTreeSet<&'a str>>> {
+        let names = Self::disjoint_call_branches(alternatives, kinds)?;
+        (names.iter().filter(|names| !names.is_empty()).count() > 1).then_some(names)
     }
 
     fn expression(&self, inherited: Kinds) -> Option<Expression> {
