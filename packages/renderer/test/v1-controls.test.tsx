@@ -1261,6 +1261,57 @@ for (const {
   }
 }
 
+for (const local of [false, true]) {
+  test(`old row's external draft expires at ID change (local=${local})`, async (t) => {
+    const view = fieldView(
+      'initial',
+      {
+        ...rawInput('/$local/book'),
+        id: 'when',
+      },
+      { groups: [{ id: 'A', note: 'keep' }] },
+    );
+    t.after(view.dispose);
+    const root = { id: 'root', component: 'Column' };
+    view.replace([
+      { ...root, children: ['groups', 'save'] },
+      template('groups', 'when', '/groups'),
+    ]);
+    await view.type('draft');
+    if (local) view.model.set('/groups/0/id', 'B');
+    else view.update('/groups/0/id', 'B');
+    await view.submit('initial');
+  });
+
+  test(`hidden nested map retires on enclosing record ID change (local=${local})`, async (t) => {
+    const view = fieldView(
+      { ja: 'initial', id: 'A' },
+      {
+        ...rawInput('/$local/book/ja'),
+        id: 'when',
+      },
+      { parent: { id: 'X', groups: [{}] } },
+    );
+    t.after(view.dispose);
+    const root = { id: 'root', component: 'Column' };
+    view.replace([
+      { ...root, children: ['groups'] },
+      template('groups', 'labels', '/parent/groups'),
+      template('labels', 'text', '/$local/book'),
+      { id: 'text', component: 'Text', text: { '@path': '.' } },
+    ]);
+    await view.settle();
+    view.replace([{ ...root, children: [] }]);
+    await view.settle();
+    if (local) view.model.set('/parent/id', 'Y');
+    else view.update('/parent/id', 'Y');
+    view.replace([{ ...root, children: ['when', 'save'] }]);
+    await view.type('draft');
+    view.update('/$local/book/id', 'B');
+    await view.submit({ id: 'B', ja: 'initial' });
+  });
+}
+
 test('a rolled back picker retires a mounted array owner even when its map value is equal', async (t) => {
   const view = fieldView(
     'initial',
@@ -1424,6 +1475,8 @@ for (const [count, topology] of [
   [400, 'siblings'],
   [400, 'reassigned'],
   [400, 'array'],
+  [1, 'ancestor'],
+  [400, 'ancestor'],
 ] as const) {
   test(`named rows retain their capacity guard until their collection is removed (${topology}, rows=${count})`, async (t) => {
     const path = '/$local/book';
@@ -1449,6 +1502,7 @@ for (const [count, topology] of [
             ? Array.from({ length: count }, (_, index) => ({ id: `A${index}` }))
             : rows,
         other: rows,
+        parent: { id: 'A', items: rows },
         empty: [],
         outer: { A: {} },
       },
@@ -1479,7 +1533,13 @@ for (const [count, topology] of [
             { ...second, children: { componentId: number, path: '/items' } },
           ]
         : [
-            { ...list, children: { componentId: number, path: '/items' } },
+            {
+              ...list,
+              children: {
+                componentId: number,
+                path: topology === 'ancestor' ? '/parent/items' : '/items',
+              },
+            },
             ...(topology === 'siblings'
               ? [
                   {
@@ -1506,6 +1566,12 @@ for (const [count, topology] of [
     view.replace([list, second]);
     await view.settle();
     await view.submit('draft', true);
+    if (topology === 'ancestor') {
+      view.update('/parent/id', 'B');
+      view.update('/pad', '');
+      await view.submit('draft');
+      return;
+    }
     if (topology === 'array') {
       // The same positions now contain different records.
       view.update(
