@@ -1046,7 +1046,23 @@ async fn catalog_named_call_roles_survive_equivalent_unions() {
     dictionary_call["properties"]["args"]["properties"]["literalNote"] = json!({"type": "string"});
     dictionary_call["properties"]["args"]["additionalProperties"] = binding.clone();
     let shared = json!({"properties": {"args": {"properties": {"shared": binding}}}});
+    let mut inherited_icon = calls[0].clone();
+    let mut inherited_text = calls[1].clone();
+    let call_reference = inherited_icon
+        .as_object_mut()
+        .unwrap()
+        .remove("$ref")
+        .unwrap();
+    inherited_text.as_object_mut().unwrap().remove("$ref");
     let variants = [
+        (
+            json!({"oneOf": [&calls[1], {"description": "Icon only", "oneOf": [binding, &calls[0]]}]}),
+            vec![],
+        ),
+        (
+            json!({"$ref":call_reference, "oneOf": [inherited_text, inherited_icon]}),
+            vec![],
+        ),
         (
             json!({"oneOf": [&alternatives[0], &alternatives[1], binding, &calls[0], &calls[1]]}),
             vec![("name.~4.args", "binding")],

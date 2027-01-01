@@ -48,6 +48,13 @@ ui.component(
     targets=target,
 )
 messages = Reconciler(version="1.0").render(ui.build(), BINDINGROLES.wire_sites)
+merge_rule: V1CheckRule = {
+    "condition": {
+        "call": "omochiMergeObjects",
+        "args": {"objects": [{"valid": True}]},
+        "returnType": "object",
+    }
+}
 unhinted: V1CheckRule = {"condition": {"call": "validate", "args": {}}}
 second = BindingRolesUI("other", BINDINGROLES, lambda *args: "unused")
 second.component(
