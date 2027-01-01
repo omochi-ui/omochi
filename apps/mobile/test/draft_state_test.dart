@@ -61,9 +61,23 @@ void main() {
       owners: [(template: 'rows', collection: '/groups', row: '/groups/0')],
     );
     live.set('/', owned.data);
-    final plan = owned.state.server(live, {'path': '/groups/0/n', 'value': 1});
+    final relative = owned.state.edit(
+      live,
+      '/groups/0/note',
+      'local note',
+      source,
+      owners: [(template: 'rows', collection: '/groups', row: '/groups/0')],
+    );
+    live.set('/', relative.data);
+    final plan = relative.state.server(live, {
+      'path': '/groups/0/n',
+      'value': 1,
+    });
     expect(plan.data['selection'], 'original');
     expect(plan.data['memo'], 'pending');
+    expect(plan.data['groups'], [
+      {'note': 'local note', 'n': 1},
+    ]);
   });
 
   for (final local in [true, false]) {
@@ -95,6 +109,23 @@ void main() {
       },
     );
   }
+
+  test('a child update preserves an owner in a locally created array', () {
+    final live = core.DataModel({});
+    addTearDown(live.dispose);
+    final draft = DraftState(live.get('/'))
+        .edit(live, '/groups/0/name', 'created', source);
+    live.set('/', draft.data);
+    final plan = draft.state.server(
+      live,
+      {'path': '/groups/0/n', 'value': 1},
+      templateRows: ['/groups/0'],
+    );
+    expect(plan.invalidated.retiredRows, isEmpty);
+    expect(plan.data['groups'], [
+      {'name': 'created', 'n': 1},
+    ]);
+  });
 
   test('adding a map does not detach edits from a temporary ID', () {
     final live = core.DataModel({

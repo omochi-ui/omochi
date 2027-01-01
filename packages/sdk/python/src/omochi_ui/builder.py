@@ -714,7 +714,7 @@ class UI:
             surface_id=self.surface_id,
             catalog_id=self.catalog.id,
             root=root,
-            data=self._data,
+            data=deepcopy(self._data),
             locals=self._locals,
             required_capabilities={MERGE_OBJECTS_CAPABILITY}
             if scope.needs_merge

@@ -970,50 +970,69 @@ test('a mounted map keeps its registration when a batch restores its binding', a
   await view.submit({ id: 'B', ja: 'draft' });
 });
 
-test('an unselected tab cannot keep the map of a replaced parent', async (t) => {
-  const view = fieldView(
-    { id: 'A', ja: 'initial' },
-    {
-      ...rawInput('/$local/book/ja'),
-      id: 'when',
-    },
-    { groups: [{ id: 'X' }] },
-  );
-  t.after(view.dispose);
-  view.replace([
-    {
-      id: 'root',
-      component: 'Tabs',
-      tabs: [
-        { title: 'List', child: 'groups' },
-        { title: 'Edit', child: 'editor' },
-      ],
-    },
-    { id: 'editor', component: 'Column', children: ['when', 'save'] },
-    template('groups', 'labels', '/groups'),
-    template('labels', 'text', '/$local/book'),
-    { id: 'text', component: 'Text', text: { '@path': '.' } },
-  ]);
-  await view.settle();
-  expect(view.container.textContent).toContain('initial');
-  flushSync(() =>
+for (const batched of [false, true]) {
+  test(`an unselected tab cannot keep the map of a replaced parent (${batched})`, async (t) => {
+    const view = fieldView(
+      { id: 'A', ja: 'initial' },
+      {
+        ...rawInput('/$local/book/ja'),
+        id: 'when',
+      },
+      { groups: [{ id: 'X' }] },
+    );
+    t.after(view.dispose);
+    view.replace([
+      {
+        id: 'root',
+        component: 'Tabs',
+        tabs: [
+          { title: 'List', child: 'groups' },
+          { title: 'Edit', child: 'editor' },
+        ],
+      },
+      { id: 'editor', component: 'Column', children: ['when', 'save'] },
+      template('groups', 'labels', '/groups'),
+      template('labels', 'text', '/$local/book'),
+      { id: 'text', component: 'Text', text: { '@path': '.' } },
+    ]);
+    await view.settle();
+    expect(view.container.textContent).toContain('initial');
+    if (batched) {
+      view.replaceAndUpdate(
+        [
+          {
+            id: 'root',
+            component: 'Tabs',
+            tabs: [
+              { title: 'Edit', child: 'editor' },
+              { title: 'List', child: 'groups' },
+            ],
+          },
+        ],
+        '/groups/0/id',
+        'Y',
+      );
+    } else {
+      flushSync(() =>
+        view.container
+          .querySelectorAll<HTMLButtonElement>('[role=tab]')[1]!
+          .click(),
+      );
+      await view.settle();
+      view.update('/groups/0/id', 'Y');
+    }
+    await view.type('draft');
+    view.update('/$local/book/id', 'B');
+    await view.settle();
     view.container
-      .querySelectorAll<HTMLButtonElement>('[role=tab]')[1]!
-      .click(),
-  );
-  await view.settle();
-  view.update('/groups/0/id', 'Y');
-  await view.type('draft');
-  view.update('/$local/book/id', 'B');
-  await view.settle();
-  view.container
-    .querySelector<HTMLButtonElement>('button:not([role=tab])')!
-    .click();
-  await Promise.resolve();
-  expect(view.sent.at(-1)).toMatchObject({
-    action: { context: { input: { id: 'B', ja: 'initial' } } },
+      .querySelector<HTMLButtonElement>('button:not([role=tab])')!
+      .click();
+    await Promise.resolve();
+    expect(view.sent.at(-1)).toMatchObject({
+      action: { context: { input: { id: 'B', ja: 'initial' } } },
+    });
   });
-});
+}
 
 const templateOwners = JSON.parse(
   readFileSync(
@@ -1263,28 +1282,54 @@ test('a mounted constraint reports an oversized draft without unmounting the sur
     { id: 'row', component: 'Column', children: ['field', 'save'] },
   ]);
   await view.save(0);
+  view.replace([
+    { id: 'row', component: 'Column', children: ['field', 'number', 'save'] },
+    {
+      id: 'number',
+      component: 'TextField',
+      variant: 'number',
+      label: 'Number',
+      value: { '@path': '/other' },
+    },
+  ]);
+  await view.save(0, value);
   await view.edit(0, '3');
   await view.save(0, '3');
 });
 
-test('filling a vacant row expires its external draft alongside a relative edit', async (t) => {
-  const view = editableRows({ items: [null] });
+test('a rejected text edit restores the displayed value before saving', async (t) => {
+  const view = editableRows({ items: [{}] });
   t.after(view.dispose);
-  view.replace([
-    { id: 'row', component: 'Column', children: ['field', 'note', 'save'] },
-    {
-      id: 'note',
-      component: 'TextField',
-      label: 'Note',
-      value: { '@path': 'note' },
-    },
-  ]);
-  await view.edit(0, 'memo');
-  await view.edit(1, 'local note');
-  view.update('/items/0/name', 'A');
-  expect(view.model.get('/items/0/note')).toBe('local note');
-  await view.save(0, 'original');
+  await view.edit(0, 'confirmed');
+  await view.edit(0, 'x'.repeat(4 * 1024 * 1024 + 2));
+  expect(view.errors).toContain(
+    new core.SessionFault('CapacityExceeded').message,
+  );
+  expect(view.inputs()[0]!.value).toBe('confirmed');
+  await view.save(0, 'confirmed');
 });
+
+for (const sparse of [false, true]) {
+  test(`filling a vacant row expires its external draft alongside a relative edit (${sparse})`, async (t) => {
+    const view = editableRows({ items: sparse ? [] : [null] });
+    if (sparse) view.model.set('/items/1/name', 'later');
+    t.after(view.dispose);
+    view.replace([
+      { id: 'row', component: 'Column', children: ['field', 'note', 'save'] },
+      {
+        id: 'note',
+        component: 'TextField',
+        label: 'Note',
+        value: { '@path': 'note' },
+      },
+    ]);
+    await view.edit(0, 'memo');
+    await view.edit(1, 'local note');
+    view.update('/items/0/name', 'A');
+    expect(view.model.get('/items/0/note')).toBe('local note');
+    await view.save(0, 'original');
+  });
+}
 
 for (const initially of [null, {}]) {
   test(`a child write only expires a draft from a vacant row (${initially === null})`, async (t) => {

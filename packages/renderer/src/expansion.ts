@@ -118,6 +118,7 @@ export function validateExpansion<T extends ComponentApi>(
     owners: readonly DraftOwner[],
     path: string,
   ) => void,
+  activeTabs?: (id: string, path: string, count: number) => ReadonlySet<number>,
 ): number {
   const changes = new Map<string, Definition>();
   const ancestors = new Set<string>();
@@ -164,8 +165,16 @@ export function validateExpansion<T extends ComponentApi>(
           );
       }
     }
+    let selected = props;
+    if (activeTabs && api.name === 'Tabs' && Array.isArray(props.tabs)) {
+      const indices = activeTabs(id, path, props.tabs.length);
+      selected = {
+        ...props,
+        tabs: props.tabs.filter((_, index) => indices.has(index)),
+      };
+    }
     forEachChild(
-      props,
+      selected,
       extractRefFields(api.schema, V10_CHILD_REF_OPTIONS),
       child,
     );

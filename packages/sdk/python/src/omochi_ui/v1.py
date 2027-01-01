@@ -567,7 +567,7 @@ def _validate_hints(
     elif catalog == BASIC_V1 and not _extension(name):
         return
     if (
-        (role == "url" and hint not in (None, "string"))
+        (role == "url" and hint not in (None, "string", "any"))
         or (role == "number" and hint == "string")
         or role in ("number", "number_or_string")
         and hint in ("boolean", "object", "validationResult", "array")
@@ -725,6 +725,7 @@ _ARGUMENT_TYPES = {
     "number": _NUMBER,
     "number_or_string": _NUMBER | _STRING,
     "length": _STRING | _ARRAY,
+    "url": _STRING,
 }
 
 
@@ -1151,6 +1152,11 @@ def properties(
 
     def check_bindings(path: str, value: Any) -> None:
         kind = custom.get(path, "")
+        binding = (
+            isinstance(value, dict)
+            and value.keys() == {"path"}
+            and isinstance(value["path"], str)
+        )
         if kind in _STRICT_EXPRESSION_SITES:
             if not isinstance(value, dict):
                 if not kind.endswith("-value") and not (
@@ -1158,13 +1164,14 @@ def properties(
                 ):
                     raise DeclarationError("invalid expression value")
             else:
-                binding = value.keys() == {"path"} and isinstance(value["path"], str)
                 if (
                     "call" in kind
                     if binding
                     else "binding" in kind or not _is_call(value)
                 ):
                     raise DeclarationError("invalid binding or function call")
+        if binding and (kind == "expression" or kind in _STRICT_EXPRESSION_SITES):
+            return
         if any(site.startswith(path + ".") for site in binding_sites):
             if isinstance(value, list):
                 for item in value:

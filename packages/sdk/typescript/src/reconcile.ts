@@ -1152,30 +1152,40 @@ function needsOwnerReplay(
     for (const [, base] of chain)
       if (base) for (const path of prefixes(base)) owners.add(path);
   }
-  const ambiguous = new Set<string>();
+  const collisions = new Set<string>();
+  const arrays = new Set<string>();
   for (const path of owners) {
     for (const model of [before, after]) {
       const rows = lookup(model, path);
-      if (!Array.isArray(rows) || rows.length < 2) continue;
-      let anonymous = 0;
-      if (
-        rows.some((row, index) => {
-          if (row === null || typeof row !== 'object' || Array.isArray(row))
-            return false;
-          if (rowId(row) === undefined) anonymous += 1;
-          return anonymous >= 2 || maps.has(path + '/' + index);
-        })
-      )
-        ambiguous.add(path);
+      if (!Array.isArray(rows)) continue;
+      arrays.add(path);
+      const groups = new Map<ReturnType<typeof rowId>, string[]>();
+      rows.forEach((row, index) => {
+        if (row === null || typeof row !== 'object' || Array.isArray(row))
+          return;
+        const id = rowId(row);
+        let siblings = groups.get(id);
+        if (!siblings) groups.set(id, (siblings = []));
+        siblings.push(path + '/' + index);
+      });
+      for (const [id, siblings] of groups)
+        if (
+          siblings.length > 1 &&
+          (id === undefined || siblings.some((row) => maps.has(row)))
+        )
+          for (const row of siblings) collisions.add(row);
     }
   }
   return changes.some(
     ({ path }) =>
       owners.has(path) ||
-      (path.endsWith('/id') && owners.has(path.slice(0, -3))) ||
+      collisions.has(path) ||
+      (path.endsWith('/id') &&
+        (owners.has(path.slice(0, -3)) ||
+          arrays.has(path.slice(0, path.lastIndexOf('/', path.length - 4))))) ||
       ancestorsOf(path).some(
         (parent) =>
-          ambiguous.has(parent) ||
+          collisions.has(parent) ||
           (owners.has(parent) &&
             replacedRowValue(lookup(before, parent), lookup(after, parent))),
       ),

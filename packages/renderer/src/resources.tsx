@@ -1,6 +1,6 @@
 import { Fragment, type ReactNode } from 'react';
 import { z } from 'zod';
-import type { ImagePolicy } from '@omochi-ui/core/browser';
+import { SessionFault, type ImagePolicy } from '@omochi-ui/core/browser';
 import { sanitizeMediaUrl } from '@a2ui/web_core';
 import * as v1 from '@a2ui/web_core/catalogs/basic/v1';
 import { useSignalValue } from '@a2ui/react';
@@ -87,15 +87,42 @@ function displayElement(
 ): WebComponentImplementation {
   const Base = api.element as new () => HTMLElement & {
     controller?: { props: Record<string, unknown> };
+    context?: ComponentContext;
+    activeIndex?: number;
+    disconnectedCallback(): void;
     addController(c: { hostUpdate(): void }): void;
   };
   class DisplayElement extends Base {
+    private tabsContext?: ComponentContext;
+    private unbindTabs?: () => void;
+
+    disconnectedCallback() {
+      this.unbindTabs?.();
+      this.unbindTabs = undefined;
+      this.tabsContext = undefined;
+      super.disconnectedCallback();
+    }
+
     constructor() {
       super();
       this.addController({
         hostUpdate: () => {
           const props = this.controller?.props;
           if (!props) return;
+          if (
+            api === v1.A2uiTabs &&
+            this.context &&
+            this.context !== this.tabsContext
+          ) {
+            this.unbindTabs?.();
+            this.tabsContext = this.context;
+            const { dataContext, componentModel } = this.context;
+            this.unbindTabs = draftsFor(dataContext.dataModel).bindTabs(
+              dataContext,
+              componentModel.id,
+              () => this.activeIndex ?? 0,
+            );
+          }
           for (const key of ['label', 'description', 'placeholder'])
             if (key in props) props[key] = displayText(props[key]);
           if (api === v1.A2uiTextField && 'value' in props)
@@ -435,6 +462,52 @@ function DraftEditor({
   return <BasicView implementation={implementation} context={context} />;
 }
 
+function TextInput({
+  context,
+  setValue,
+}: {
+  context: ComponentContext;
+  setValue?: (next: string) => void;
+}) {
+  useDraftEditor(context);
+  function editText(event: Event) {
+    const field = event.target;
+    if (
+      event.type !== 'input' ||
+      !setValue ||
+      !(
+        field instanceof HTMLInputElement ||
+        field instanceof HTMLTextAreaElement
+      )
+    )
+      return;
+    event.stopPropagation();
+    try {
+      setValue(field.value);
+    } catch (error) {
+      if (!(error instanceof SessionFault) || error.code !== 'CapacityExceeded')
+        throw error;
+      const data = context.dataContext;
+      const path = inputPath(data, context.componentModel.properties.value);
+      if (path !== undefined)
+        field.value = displayText(data.dataModel.get(path));
+      if (data.surface)
+        void data.surface.dispatchError({
+          code: 'CAPACITY_EXCEEDED',
+          surfaceId: data.surface.id,
+          message: error.message,
+        });
+    }
+  }
+  return (
+    <BasicView
+      implementation={v1.A2uiTextField}
+      context={context}
+      captureEdit={editText}
+    />
+  );
+}
+
 function NumberInput({
   context,
   value,
@@ -564,7 +637,7 @@ export function createV1Catalog(policy: ImagePolicy) {
           setValue={props.setValue}
         />
       ) : (
-        <DraftEditor implementation={v1.A2uiTextField} context={context} />
+        <TextInput context={context} setValue={props.setValue} />
       ),
     ),
   );

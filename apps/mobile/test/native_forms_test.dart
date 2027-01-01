@@ -3281,39 +3281,55 @@ void _ownershipTests() {
     },
   );
 
-  testWidgets('a choice is checked as a whole after an item edit', (
-    tester,
-  ) async {
-    control(
-      ['a', 'b'],
-      {
-        'value': {'@path': '/selection/0'},
+  for (final restoredValue in ['b', 'c']) {
+    testWidgets(
+      'a hidden choice validates a restored item edit ($restoredValue)',
+      (tester) async {
+        control(
+          ['a', 'b'],
+          {
+            'value': {'@path': '/selection/0'},
+          },
+        );
+        component('root')['children'] = ['field', 'choice', 'save', 'cancel'];
+        components.add({
+          'id': 'choice',
+          'component': 'ChoicePicker',
+          'variant': 'multipleSelection',
+          'value': {'@path': '/selection'},
+          'options': [
+            for (final value in ['a', 'b', 'c'])
+              {'label': value, 'value': value},
+          ],
+        });
+        await mount(tester);
+        await edit(tester, value: 'x');
+        await onlyCancel(tester);
+        replace({
+          ...component('root'),
+          'children': ['field', 'save', 'cancel'],
+        });
+        await tester.pumpAndSettle();
+        await edit(tester, value: 'b');
+        await onlyCancel(tester);
+        if (restoredValue != 'b') await edit(tester, value: restoredValue);
+        await tester.pumpWidget(const SizedBox());
+        client.onRetract(channelOf(counterId));
+        client.scope = TestScope('second');
+        component('root')['children'] = ['field', 'save', 'cancel'];
+        client.onMessage(_create(components, data: data));
+        expect(hub.canRestore(counterId), restoredValue == 'c');
+        if (restoredValue == 'b') {
+          expect(hub.skippedDrafts(counterId), ['/selection/0']);
+        } else {
+          hub.reviewInput(counterId, restore: true);
+          await _mount(tester, hub);
+          await save(tester);
+          expect(saved()['input'], ['c', 'b']);
+        }
       },
     );
-    component('root')['children'] = ['field', 'choice', 'save', 'cancel'];
-    components.add({
-      'id': 'choice',
-      'component': 'ChoicePicker',
-      'variant': 'multipleSelection',
-      'value': {'@path': '/selection'},
-      'options': [
-        for (final value in ['a', 'b', 'c']) {'label': value, 'value': value},
-      ],
-    });
-    await mount(tester);
-    await edit(tester, value: 'x');
-    await onlyCancel(tester);
-    replace({
-      ...component('root'),
-      'children': ['field', 'save', 'cancel'],
-    });
-    await tester.pumpAndSettle();
-    await edit(tester, value: 'b');
-    await onlyCancel(tester);
-    await edit(tester, value: 'c');
-    await save(tester);
-    expect(saved()['input'], ['c', 'b']);
-  });
+  }
 
   testWidgets('reselecting drops obsolete choices but keeps available ones', (
     tester,
@@ -3336,6 +3352,14 @@ void _ownershipTests() {
     await onlyCancel(tester);
     await tester.tap(find.text('c'));
     await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox());
+    client.onRetract(channelOf(counterId));
+    client.scope = TestScope('second');
+    component('field')['options'] = options('c');
+    client.onMessage(_create(components, data: data));
+    expect(hub.canRestore(counterId), isTrue);
+    hub.reviewInput(counterId, restore: true);
+    await _mount(tester, hub);
     await save(tester);
     expect(saved()['input'], ['a', 'c']);
     client.scope!.actions.clear();

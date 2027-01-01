@@ -13,9 +13,16 @@ typedef _Draft = ({
   Map<String, _Edit> edits,
   bool omitted,
   Map<TemplateScope, DraftBinding> templates,
+  List<_ReconnectRule> rules,
 });
 
 typedef _Editor = ({String component, String base, TemplateScope? scope});
+typedef _ReconnectRule = ({
+  String path,
+  _Editor editor,
+  _Rule rule,
+  DraftBinding binding,
+});
 
 typedef FormUpdate = ({
   Json data,
@@ -331,6 +338,16 @@ class _ReconnectRows {
       snapshots: _snapshots,
     );
   }
+
+  DraftBinding editor(String path, _Editor editor, Set<String> maps) =>
+      draftBinding(
+        model,
+        editor.base,
+        path,
+        owners: _Bindings._owners(editor.base, editor.scope),
+        collections: maps,
+        snapshots: _snapshots,
+      );
 
   DraftBinding capture(String path, DraftChange change) => draftBinding(
     model,
@@ -748,11 +765,38 @@ class FormDrafts {
       );
     }
     final bindings = _bindings[surface.dataModel];
+    final restorablePaths = edits.entries
+        .where((entry) => entry.value.change != null)
+        .map((entry) => entry.key)
+        .toList();
+    final rules = <_ReconnectRule>[];
+    if (bindings != null) {
+      for (final entry in bindings.editors.entries) {
+        if (!restorablePaths.any(
+          (path) => overlappingDraftPaths(path, entry.key),
+        ))
+          continue;
+        for (final editor in entry.value) {
+          final maps =
+              bindings._identities[editor]?.maps ?? bindings.collections;
+          final binding = rows.editor(entry.key, editor, maps);
+          if (binding.rows != null) {
+            rules.add((
+              path: entry.key,
+              editor: editor,
+              rule: bindings.rules[editor.component]!,
+              binding: binding,
+            ));
+          }
+        }
+      }
+    }
     if (_pending.length >= 16) _pending.remove(_pending.keys.first);
     _pending[id] = (
       form: draft.form,
       edits: edits,
       omitted: state.changes.length > edits.length,
+      rules: rules,
       templates: {
         if (bindings != null)
           for (final scope in bindings.templates)
@@ -796,6 +840,18 @@ class FormDrafts {
       }
       result[entry.key] = change;
     }
+    final retained = draft.rules.where((saved) {
+      final field = surface.componentsModel.get(saved.editor.component);
+      if (field == null) return false;
+      if (field.properties.containsKey('value') &&
+          _editorPath(field.type, saved.editor.base, field.properties) !=
+              saved.path) {
+        return false;
+      }
+      final current = rows.editor(saved.path, saved.editor, saved.binding.maps);
+      return current.present == saved.binding.present &&
+          sameDraftRows(current.rows, saved.binding.rows);
+    }).toList();
     // Dropping an edit can grow a collection. Replay from the server on
     // every pass so each remaining edit must still fit the expansion budget.
     // Each pass removes at least one of the (at most 32) edits or finishes.
@@ -819,6 +875,17 @@ class FormDrafts {
           if (!entry.value.dependencies.values.every(result.containsKey))
             entry.key,
       };
+      for (final saved in retained) {
+        if (!result.keys.any((path) => overlappingDraftPaths(path, saved.path)))
+          continue;
+        final field = surface.componentsModel.get(saved.editor.component)!;
+        if (field.properties.containsKey('value')) {
+          bindings.bind(saved.path, saved.editor, field.type, field.properties);
+        } else {
+          (bindings.editors[saved.path] ??= {}).add(saved.editor);
+          bindings.rules.putIfAbsent(saved.editor.component, () => saved.rule);
+        }
+      }
       if (rejected.isEmpty) {
         final candidate = core.DataModel(model);
         try {

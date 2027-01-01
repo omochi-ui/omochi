@@ -25,6 +25,7 @@ ui.component(
     caption={"path": "/name"},
     label=label,
     name={"path": "/icon"},
+    rule={"condition": {"path": "/valid"}, "message": "Check"},
     targets=["a"],
     selection=["abc"],
     choice={"label": "Tea"},
@@ -37,7 +38,7 @@ ui.component(
     layout={"filtered": target, "single": target, "nested": target, "shared": target},
     caption=caption,
     label=label,
-    name={"svgPath": {"path": "/svg"}},
+    name={"svgPath": {"path": "/svg"}, "path": {"path": "/title"}},
     targets=target,
 )
 messages = Reconciler(version="1.0").render(ui.build(), BINDINGROLES.wire_sites)

@@ -1043,30 +1043,32 @@ def _needs_owner_replay(
         for path in _prefixes(base)
     }
     maps = {chain[-1][2] for chain in registered}
-    ambiguous = set()
-    # Only equal rows can collide. With no map role, they must both lack IDs.
+    collisions = set()
+    arrays = set()
     for path in owners:
         for model in (before, after):
             rows = _lookup(model, path)
-            if not isinstance(rows, (list, tuple)) or len(rows) < 2:
+            if not isinstance(rows, (list, tuple)):
                 continue
-            anonymous = 0
+            arrays.add(path)
+            groups: dict[Any, list[str]] = {}
             for index, row in enumerate(rows):
-                if not isinstance(row, dict):
-                    continue
-                anonymous += row_id(row) is ...
-                if anonymous >= 2 or f"{path}/{index}" in maps:
-                    ambiguous.add(path)
-                    break
+                if isinstance(row, dict):
+                    groups.setdefault(row_id(row), []).append(f"{path}/{index}")
+            for identity, siblings in groups.items():
+                if len(siblings) > 1 and (
+                    identity is ... or not maps.isdisjoint(siblings)
+                ):
+                    collisions.update(siblings)
     return any(
         path in owners
         or path.endswith("/id")
-        and path[:-3] in owners
+        and (path[:-3] in owners or path[:-3].rsplit("/", 1)[0] in arrays)
         or any(
-            parent in ambiguous
+            parent in collisions
             or parent in owners
             and _replaced_row_value(_lookup(before, parent), _lookup(after, parent))
-            for parent in _ancestors(path)
+            for parent in _ancestors(path) | {path}
         )
         for path, _, _ in changes
     )
