@@ -54,6 +54,26 @@ def node(value: dict[str, Any] | str) -> Node:
 
 
 class WireTests(unittest.TestCase):
+    def test_build_detaches_choices_and_selected_values(self) -> None:
+        options = [{"label": "a", "value": "a"}]
+        values = ["a"]
+        ui = UI("main", BASIC_CATALOG, lambda *_: "unused")
+        ui.choice_picker("letters", options=options, default=values)
+        declaration = ui.build()
+        options[0] = {"label": "b", "value": "b"}
+        values[0] = "b"
+
+        messages = Reconciler(version="1.0").render(declaration)
+        picker = next(
+            item
+            for item in messages[1]["updateComponents"]["components"]
+            if item["component"] == "ChoicePicker"
+        )
+        self.assertEqual(picker["options"], [{"label": "a", "value": "a"}])
+        self.assertEqual(
+            messages[-1]["updateDataModel"]["value"]["inputs"]["letters"], ["a"]
+        )
+
     def test_ids_and_expressions(self) -> None:
         for case in fixture("component-ids"):
             self.assertEqual(component_id(case["key"]), case["id"])
@@ -615,6 +635,21 @@ class WireTests(unittest.TestCase):
         for message in r.render(d):
             snapshot.apply(message)
         self.assertEqual(snapshot.messages()[-1]["updateDataModel"]["value"]["z"], 1)
+
+    def test_explicit_any_return_hint_does_not_restrict_a_url(self) -> None:
+        root = node(fixture("snapshot")["unknownUrlRoot"])
+        messages = Reconciler(version="1.0").render(
+            Declaration("main", STANDARD_CATALOG, root, {})
+        )
+        root = next(
+            c
+            for c in messages[1]["updateComponents"]["components"]
+            if c["id"] == "root"
+        )
+        self.assertEqual(
+            root["action"]["functionCall"]["args"]["url"],
+            {"@call": "myCheck", "args": {"value": "x"}},
+        )
 
     def test_rejected_basic_declaration_preserves_unsent_data(self) -> None:
         r = Reconciler({"omochi.mergeObjects/1"}, version="1.0")

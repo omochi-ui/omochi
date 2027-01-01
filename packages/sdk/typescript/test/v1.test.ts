@@ -489,6 +489,23 @@ test('a missing slot index is rejected before a JSON round trip or diff commit',
   }
 });
 
+test('an explicit any return hint does not restrict a URL', () => {
+  const { declaration } = fixture('basic');
+  const { unknownUrlRoot } = fixture('snapshot');
+  const messages = new Reconciler([], '1.0').render({
+    ...declaration,
+    root: unknownUrlRoot,
+  });
+  const components = messages[1]?.updateComponents?.components as JsonObject[];
+  const root = components.find((component) => component.id === 'root');
+  assert.deepEqual(root?.action, {
+    functionCall: {
+      '@call': 'openUrl',
+      args: { url: { '@call': 'myCheck', args: { value: 'x' } } },
+    },
+  });
+});
+
 test('a rejected Basic declaration leaves the pending data change for retry', () => {
   const { declaration } = fixture('basic');
   const r = new Reconciler(['omochi.mergeObjects/1'], '1.0');

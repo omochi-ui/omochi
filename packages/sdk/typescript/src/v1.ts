@@ -337,11 +337,9 @@ function validateHints(
   }
   for (const [key, item] of Object.entries(args)) {
     const expected =
-      catalog === BASIC_V1 && name === 'openUrl' && key === 'url'
-        ? 'url'
-        : catalog === BASIC_V1 || name === '@index'
-          ? basicArgumentRole(name, key)
-          : 'value';
+      catalog === BASIC_V1 || name === '@index'
+        ? basicArgumentRole(name, key)
+        : 'value';
     if (expected === 'boolean' && key === 'values' && Array.isArray(item)) {
       for (const operand of item)
         validateHints(operand, catalog, scope, 'boolean');
@@ -351,7 +349,10 @@ function validateHints(
   const hint = name === '@index' ? 'number' : returnType;
   const source = role === 'source' || role === 'object';
   if (
-    (role === 'url' && hint !== undefined && hint !== 'string') ||
+    (role === 'url' &&
+      hint !== undefined &&
+      hint !== 'string' &&
+      hint !== 'any') ||
     (role === 'number' && hint === 'string') ||
     ((role === 'number' || role === 'numberOrString') &&
       (hint === 'boolean' ||
@@ -472,29 +473,35 @@ export function properties(
     .map(([path]) => path);
   function checkBindings(path: string, value: JsonValue): void {
     const kind = custom.get(path);
+    const object =
+      !!value && typeof value === 'object' && !Array.isArray(value);
+    const keys = object ? definedEntries(value).map(([key]) => key) : [];
+    const binding =
+      object &&
+      keys.length === 1 &&
+      keys[0] === 'path' &&
+      typeof value.path === 'string';
     if (kind && strictExpressionSites.has(kind)) {
-      const object =
-        !!value && typeof value === 'object' && !Array.isArray(value);
       if (!object) {
         if (
           !kind.endsWith('-value') &&
           !(value === null && kind.startsWith('nullable-'))
         )
           throw new DeclarationError('invalid expression value');
-      } else {
-        const keys = definedEntries(value).map(([key]) => key);
-        const binding =
-          keys.length === 1 &&
-          keys[0] === 'path' &&
-          typeof value.path === 'string';
-        if (
-          binding
-            ? kind.includes('call')
-            : kind.includes('binding') || !isCall(value, keys)
-        )
-          throw new DeclarationError('invalid binding or function call');
+      } else if (
+        binding
+          ? kind.includes('call')
+          : kind.includes('binding') || !isCall(value, keys)
+      ) {
+        throw new DeclarationError('invalid binding or function call');
       }
     }
+    if (
+      binding &&
+      kind &&
+      (kind === 'expression' || strictExpressionSites.has(kind))
+    )
+      return;
     if (!bindingSites.some((site) => site.startsWith(path + '.'))) return;
     if (Array.isArray(value))
       for (const item of value) checkBindings(path + '.*', item);

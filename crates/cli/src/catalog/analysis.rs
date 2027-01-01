@@ -69,7 +69,7 @@ impl WireType {
                     Record(&[("userMessage", Dynamic(STRING)), ("context", Fields)]),
                 ),
             ]),
-            "CheckRule" => Record(&[("condition", Dynamic(BOOLEAN))]),
+            "CheckRule" => Record(&[("condition", Dynamic(0))]),
             "AccessibilityAttributes" => Record(&[
                 ("label", Dynamic(STRING)),
                 ("description", Dynamic(STRING)),
@@ -123,6 +123,7 @@ impl WireType {
                     let role = match member {
                         Self::Binding => Some("binding"),
                         Self::Call => Some("call"),
+                        Self::Dynamic(0) => Some("expression-object"),
                         Self::Dynamic(_) => Some("expression-value"),
                         _ => None,
                     };
@@ -315,10 +316,15 @@ impl<'a> Constraints<'a> {
     }
 
     pub(super) fn sites(&self, path: &str, out: &mut Sites) -> Result<()> {
-        let layers = self.conversions(path, Vec::new(), ALL)?;
-        layer_sites(&layers, path, out, self.kinds(), self.inherited)?;
+        self.sites_for(path, out, ALL)
+    }
+
+    fn sites_for(&self, path: &str, out: &mut Sites, inherited: Kinds) -> Result<()> {
+        let kinds = self.kinds() & inherited;
+        let layers = self.conversions(path, Vec::new(), kinds)?;
+        layer_sites(&layers, path, out, kinds, self.inherited)?;
         if out.get(path).is_some_and(|role| is_expression_site(role))
-            && let Some(role) = self.expression_site()
+            && let Some(role) = self.expression_site(kinds)
         {
             out.insert(path.to_owned(), role);
         }
@@ -327,11 +333,11 @@ impl<'a> Constraints<'a> {
         for (_, branches) in &self.alternatives {
             let mut merged = Sites::new();
             for (_, branch) in branches.iter() {
-                if branch.kinds() & self.kinds() == 0 {
+                if branch.kinds() & kinds == 0 {
                     continue;
                 }
                 let mut sites = Sites::new();
-                branch.sites(path, &mut sites)?;
+                branch.sites_for(path, &mut sites, kinds)?;
                 for (site, role) in sites {
                     if site == path || !is_expression_site(role) {
                         continue;
@@ -355,12 +361,12 @@ impl<'a> Constraints<'a> {
             }
         }
         if !self.alternatives.is_empty() {
-            self.narrow_sites(path, out)?;
+            self.narrow_sites(path, out, kinds)?;
         }
         let item = format!("{path}.*");
         let component = format!("{path}.componentId");
         if out.get(&component) != Some(&"child")
-            || self.kinds() & OBJECT == 0
+            || kinds & OBJECT == 0
             || !self.has_child_array(false)
         {
             return Ok(());
@@ -375,7 +381,7 @@ impl<'a> Constraints<'a> {
         if masks.len() != 1 || binding.nullable || binding.kinds() != STRING {
             bail!("{path}: ambiguous template path");
         }
-        if self.kinds() & ARRAY != 0 && out.get(&item) != Some(&"child") {
+        if kinds & ARRAY != 0 && out.get(&item) != Some(&"child") {
             bail!("{path}: ambiguous child array conversion");
         }
         add_site(out, path.to_owned(), "children")?;
@@ -399,10 +405,10 @@ impl<'a> Constraints<'a> {
 
     // Joining alternatives retains their conversions. Revisit each nested
     // site with all its projected constraints to keep conjunctive narrowing.
-    fn narrow_sites(&self, path: &str, out: &mut Sites) -> Result<()> {
+    fn narrow_sites(&self, path: &str, out: &mut Sites, kinds: Kinds) -> Result<()> {
         if let Some(role) = out.get_mut(path)
             && is_expression_site(role)
-            && let Some(narrowed) = self.expression_site()
+            && let Some(narrowed) = self.expression_site(kinds)
         {
             *role = narrowed;
         }
@@ -428,27 +434,27 @@ impl<'a> Constraints<'a> {
             let field = format!("{prefix}{}", site_segment(&self.sdk_property(name)?));
             if has_site(out, &field) {
                 self.child(Position::Property(name))
-                    .narrow_sites(&field, out)?;
+                    .narrow_sites(&field, out, ALL)?;
             }
         }
         for (suffix, position) in [("*", Position::Item), ("~3", Position::Extra(&Value::Null))] {
             let field = format!("{prefix}{suffix}");
             if has_site(out, &field) {
-                self.child(position).narrow_sites(&field, out)?;
+                self.child(position).narrow_sites(&field, out, ALL)?;
             }
         }
         Ok(())
     }
 
-    fn expression_site(&self) -> Option<&'static str> {
-        let shape = match self.expression(OBJECT)? {
+    fn expression_site(&self, kinds: Kinds) -> Option<&'static str> {
+        let shape = match self.expression(kinds & OBJECT)? {
             Expression::Binding => 1,
             Expression::Call => 2,
             Expression::BindingOrCall => 3,
         };
         Some(expression_site(
             shape,
-            self.kinds() & !OBJECT != 0,
+            self.kinds() & kinds & !OBJECT != 0,
             self.nullable,
         ))
     }
@@ -567,7 +573,11 @@ impl<'a> Constraints<'a> {
 
     fn expression(&self, inherited: Kinds) -> Option<Expression> {
         let kind = self.kinds() & inherited;
-        if kind == OBJECT && self.has_role(OBJECT, |w| matches!(w, WireType::DynamicValue)) {
+        if kind == OBJECT
+            && self.has_role(OBJECT, |w| {
+                matches!(w, WireType::Dynamic(_) | WireType::DynamicValue)
+            })
+        {
             let masks = self.required_masks(["@path", "@call"], None);
             if !masks.is_empty() && !masks.contains(&0) {
                 return Some(if masks.iter().all(|mask| mask & FIRST_KEY != 0) {
