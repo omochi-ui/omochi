@@ -1356,6 +1356,47 @@ test('a mounted constraint reports an oversized draft without unmounting the sur
   await view.save(0, '3');
 });
 
+test('a named row keeps its hidden capacity guard when it receives its first ID', async (t) => {
+  const path = '/$local/book';
+  const value = { '@path': path };
+  const number = 'n'.repeat(110);
+  const list = { id: 'list', component: 'Column', children: [] };
+  const view = fieldView(
+    'initial',
+    { ...rawInput(path), id: 'when' },
+    {
+      items: { A: null },
+    },
+  );
+  t.after(view.dispose);
+  view.replace([
+    { id: 'root', component: 'Column', children: ['when', 'list', 'save'] },
+    list,
+    {
+      id: number,
+      component: 'TextField',
+      variant: 'number',
+      label: 'Qty',
+      value,
+    },
+  ]);
+  await view.type('draft');
+  view.model.set('/pad', '1'.repeat(4 * 1024 * 1024 - 96));
+  view.replace([
+    { ...list, children: { componentId: number, path: '/items' } },
+  ]);
+  await view.settle();
+  expect(view.errors).toContain(
+    new core.SessionFault('CapacityExceeded').message,
+  );
+  await view.submit('draft', true);
+  view.replace([list]);
+  await view.settle();
+  await view.submit('draft', true);
+  view.update('/items/A/id', 'A');
+  await view.submit('draft', true);
+});
+
 for (const [binding, destination] of [
   ['/selection', '/other'],
   ['/selection', 'other'],
