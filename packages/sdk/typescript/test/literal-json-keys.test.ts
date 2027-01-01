@@ -92,7 +92,12 @@ test('public builder retains prototype names as local and default input keys', (
   assert.deepEqual(serialized, result);
   assert.equal(Object.getPrototypeOf(result.locals), Object.prototype);
   assert.equal(Object.getPrototypeOf(result.data.inputs), Object.prototype);
-  const messages = new Reconciler([], '1.0').render(result);
+  const reconciler = new Reconciler([], '1.0');
+  assert.throws(() => reconciler.render(result), /invalid data binding path/);
+  const messages = reconciler.render({
+    ...result,
+    root: { key: 'root', component: 'Text', props: { text: 'Literal keys' } },
+  });
   assert.deepEqual(messages.at(-1)!.updateDataModel, {
     surfaceId: 'main',
     path: '/',
