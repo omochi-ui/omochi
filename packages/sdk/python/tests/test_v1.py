@@ -920,6 +920,108 @@ class WireTests(unittest.TestCase):
                             snapshot.apply(update)
                         self.assertEqual(snapshot.messages(), before)
 
+    def test_resolved_template_bindings_and_expansion_limit(self) -> None:
+        case = fixture("snapshot")
+
+        def check(leaf: dict[str, Any], rows: Any, accepted: bool) -> None:
+            snapshot = A2uiSnapshot()
+            snapshot.apply(case["messages"][0])
+            snapshot.apply(
+                {
+                    "version": "1.0",
+                    "updateComponents": {
+                        "surfaceId": "main",
+                        "components": [
+                            {
+                                "id": "root",
+                                "component": "Column",
+                                "children": {"path": "/rows", "componentId": "leaf"},
+                            },
+                            leaf,
+                        ],
+                    },
+                }
+            )
+            before = snapshot.messages()
+            update = {
+                "version": "1.0",
+                "updateDataModel": {
+                    "surfaceId": "main",
+                    "path": "/rows",
+                    "value": rows,
+                },
+            }
+            if accepted:
+                snapshot.apply(update)
+            else:
+                with self.assertRaisesRegex(
+                    ValueError,
+                    "resolved (binding|template) path|template expansion limit",
+                ):
+                    snapshot.apply(update)
+                self.assertEqual(snapshot.messages(), before)
+
+        for entry in case["templateBindingDepths"]:
+            path = ("/" if entry["absolute"] else "") + "/".join(
+                ["x"] * entry["segments"]
+            )
+            check(
+                {
+                    "id": "leaf",
+                    "component": "TextField",
+                    "label": "Row",
+                    "value": {"@path": path},
+                },
+                [{}],
+                entry["accepted"],
+            )
+        for entry in case["templateTraversal"]:
+            data = {str(i): None for i in range(entry["rows"])}
+            if entry["unsafeKey"]:
+                data["constructor"] = None
+            check(
+                {"id": "leaf", "component": "Text", "text": "row"},
+                data,
+                entry["accepted"],
+            )
+
+    def test_render_validates_template_update_order_before_advancing_baseline(
+        self,
+    ) -> None:
+        lengths = fixture("snapshot")["templatePathKeyLengths"]
+        invalid = next(entry["length"] for entry in lengths if not entry["accepted"])
+        root = Node("root", "Text", {"text": "before"})
+        declaration = Declaration(
+            "main", STANDARD_CATALOG, root, {"rows": {"あ" * invalid: "tea"}}
+        )
+        reconciler = Reconciler(version="1.0")
+        snapshot = A2uiSnapshot()
+        for message in reconciler.render(declaration):
+            snapshot.apply(message)
+        declaration.root = Node(
+            "root",
+            "List",
+            {},
+            [
+                Slot(
+                    "/children",
+                    "template",
+                    [Node("leaf", "Text", {"text": "row"})],
+                    "/rows",
+                )
+            ],
+        )
+        for _ in range(2):
+            with self.assertRaisesRegex(DeclarationError, "resolved template path"):
+                reconciler.render(declaration)
+        declaration.data = {"rows": ["tea"]}
+        updates = reconciler.render(declaration)
+        self.assertEqual(len(updates), 2)
+        self.assertIn("updateDataModel", updates[0])
+        for message in updates:
+            snapshot.apply(message)
+        self.assertEqual(reconciler.render(declaration), [])
+
     def test_replay(self) -> None:
         snapshot = A2uiSnapshot()
         case = fixture("snapshot")

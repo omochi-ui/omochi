@@ -48,6 +48,51 @@ pub fn validate(message: &Value) -> io::Result<()> {
     Ok(())
 }
 
+pub(crate) fn valid_binding_segment(part: &str) -> bool {
+    part.len() <= 1024 && !matches!(part, "__proto__" | "constructor" | "prototype")
+}
+
+fn decoded_binding_parts(path: &str) -> io::Result<Vec<String>> {
+    let parts: Vec<_> = path
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .take(128)
+        .map(|part| part.replace("~1", "/").replace("~0", "~"))
+        .collect();
+    if parts.len() > 127 || parts.iter().any(|part| !valid_binding_segment(part)) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid data binding path",
+        ));
+    }
+    Ok(parts)
+}
+
+pub(crate) fn check_binding_path(path: &str) -> io::Result<Vec<String>> {
+    if path.len() > 8192 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid data binding path",
+        ));
+    }
+    decoded_binding_parts(path)
+}
+
+/// Validate a binding after its row scope has been prepended.
+pub fn validate_resolved(path: &str) -> io::Result<()> {
+    resolved_v1_parts(path).map(|_| ())
+}
+
+pub(crate) fn resolved_v1_parts(path: &str) -> io::Result<Vec<String>> {
+    if path.len() > 127 * (2 * 1024 + 1) || (!path.is_empty() && !path.starts_with('/')) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid resolved data binding path",
+        ));
+    }
+    decoded_binding_parts(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

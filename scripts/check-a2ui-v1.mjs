@@ -7,6 +7,7 @@ import Ajv from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 
 import {
+  isActionTimestamp,
   isCalendarDate,
   isClockTime,
   isDateTime,
@@ -14,12 +15,18 @@ import {
 
 const checkout = process.argv[2];
 assert(checkout, 'pass the pinned upstream checkout as an argument');
-const ajv = new Ajv({ strict: false, allErrors: true });
-addFormats(ajv);
-// Basic shares the same literal calendar and clock rules as replay.
-ajv.addFormat('date', isCalendarDate);
-ajv.addFormat('time', isClockTime);
-ajv.addFormat('date-time', isDateTime);
+function validator(dateTime) {
+  const ajv = new Ajv({ strict: false, allErrors: true });
+  addFormats(ajv);
+  ajv.addFormat('date', isCalendarDate);
+  ajv.addFormat('time', isClockTime);
+  ajv.addFormat('date-time', dateTime);
+  return ajv;
+}
+// Use the replay formats for Basic fields and the action timestamp format
+// for inbound messages. Both schemas call the format date-time.
+const ajv = validator(isDateTime);
+const clientAjv = validator(isActionTimestamp);
 const schemas = new Map();
 for (const entry of readFileSync('spec/a2ui-v1.sha256', 'utf8')
   .trim()
@@ -30,6 +37,7 @@ for (const entry of readFileSync('spec/a2ui-v1.sha256', 'utf8')
   const schema = JSON.parse(bytes);
   schemas.set(path.split('/').pop(), schema);
   ajv.addSchema(schema);
+  clientAjv.addSchema(schema);
 }
 const catalog = schemas.get('catalog.json');
 const common = schemas.get('common_types.json');
@@ -43,7 +51,7 @@ const numericTextSites = new Set([
 ]);
 ajv.addSchema(common, new URL('common_types.json', catalog.$id).href);
 const outbound = ajv.getSchema(schemas.get('agent_to_renderer.json').$id);
-const inbound = ajv.getSchema(schemas.get('renderer_to_agent.json').$id);
+const inbound = clientAjv.getSchema(schemas.get('renderer_to_agent.json').$id);
 const functionCall = ajv.getSchema(common.$id + '#/$defs/FunctionCall');
 const dataBinding = ajv.getSchema(common.$id + '#/$defs/DataBinding');
 // Close the combined object, so properties evaluated by either schema
@@ -132,7 +140,7 @@ function validateBasicMessage(message) {
   }
 }
 function validateBasicAction(message) {
-  assert(inbound(message), ajv.errorsText(inbound.errors));
+  assert(inbound(message), clientAjv.errorsText(inbound.errors));
   assert(message.action, 'expected a Basic action');
   if (Object.hasOwn(message.action, 'catalogId'))
     assert.equal(message.action.catalogId, catalog.$id);
@@ -152,7 +160,7 @@ const rpc = {
     callFunction: { '@call': 'example', catalogId: catalog.$id, args: {} },
   },
 };
-assert(inbound(rpc), ajv.errorsText(inbound.errors));
+assert(inbound(rpc), clientAjv.errorsText(inbound.errors));
 assert.throws(() => validateBasicAction(rpc), /expected a Basic action/);
 for (const payload of [
   { agentFunctionResponse: { functionCallId: 'test', value: 1 } },
@@ -168,6 +176,13 @@ for (const payload of [
 const invalid = fixture('invalid');
 for (const message of invalid.schema) assert(!outbound(message));
 for (const message of invalid.inbound) assert(!inbound(message));
+for (const { value, valid } of invalid.timestamps) {
+  const message = {
+    ...actions[0],
+    action: { ...actions[0].action, timestamp: value },
+  };
+  assert.equal(inbound(message), valid, value);
+}
 const dateInput = ajv.getSchema(catalog.$id + '#/components/DateTimeInput');
 const input = {
   id: 'date',
@@ -181,6 +196,7 @@ for (const [min, valid] of [
   ['0000-01-01', false],
   ['2026-02-29', false],
   ['2028-02-29', true],
+  ['2028-02-29 01:00:00Z', true],
   ['23:59:59Z', true],
   ['23:60:00+00:01', false],
   ['23:59:60Z', false],
