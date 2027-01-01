@@ -65,7 +65,7 @@ ComponentProps guardFormBinding(
   // Observe each accepted patch until this binding is rendered again.
   var stale = false;
   if (previous == null) node.addCleanup(() => _bindingWatches[node]?.call());
-  _bindingWatches[node] = watchDraftBinding(model, path, initial, (
+  _bindingWatches[node] = watchDraftBinding(model, path, initial, owners, (
     invalidated,
   ) {
     if (invalidated) stale = true;

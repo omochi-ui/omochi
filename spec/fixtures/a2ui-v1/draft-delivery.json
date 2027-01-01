@@ -5,6 +5,11 @@
     {"value": 9007199254740993, "valid": false},
     {"value": "9007199254740993", "valid": true}
   ],
+  "inputNamedId": {
+    "before": {"inputs":{"id":9007199254740992},"n":0},
+    "client": {"inputs":{"id":9007199254740992},"n":1},
+    "patches": [["/n",0]]
+  },
   "transitions": [
     {
       "source":"siblingMap", "loading":1,

@@ -126,6 +126,8 @@ def _collision_groups(
     after: list[Any] | tuple[Any, ...],
     ops: list[tuple[int, list[str]]],
     fixed: set[int],
+    *,
+    include_stationary: bool = False,
 ) -> list[list[int]]:
     # Split only containers with writes below them. Intern each segment
     # under its parent so escaped keys and nested paths remain distinct.
@@ -164,7 +166,8 @@ def _collision_groups(
     # Disjoint writes leave each path at either its old or new value.
     # Connecting those values gives a signature invariant at every step.
     signatures: dict[int, list[int]] = {}
-    for index, _ in ops:
+    candidates = range(len(rows)) if include_stationary else (index for index, _ in ops)
+    for index in candidates:
         if index in fixed or index in signatures:
             continue
         before_cells: dict[int, int] = {}
@@ -190,16 +193,37 @@ def _collision_groups(
                 classes[current] = first
                 pending.extend(links[current])
 
-    groups: dict[frozenset[int], list[int]] = {}
-    # Omit the component containing absence for both present and missing keys.
-    by_row = {
-        row: groups.setdefault(frozenset(classes[v] for v in values if classes[v]), [])
+    keys = {
+        row: frozenset(classes[v] for v in values if classes[v])
         for row, values in signatures.items()
     }
+    counts: dict[frozenset[int], int] = {}
+    for key in keys.values():
+        counts[key] = counts.get(key, 0) + 1
+    groups: dict[frozenset[int], list[int]] = {}
     for i, (index, _) in enumerate(ops):
         if index not in fixed:
-            by_row[index].append(i)
+            key = keys[index]
+            if not include_stationary or counts[key] > 1:
+                groups.setdefault(key, []).append(i)
     return list(groups.values())
+
+
+def possible_collision_rows(
+    before: list[Any],
+    after: list[Any],
+    ops: list[tuple[int, list[str]]],
+    candidates: set[int],
+) -> set[int]:
+    ops = [op for op in ops if op[0] in candidates]
+    fixed = set(range(len(before))) - candidates
+    return {
+        ops[index][0]
+        for group in _collision_groups(
+            before, after, ops, fixed, include_stationary=True
+        )
+        for index in group
+    }
 
 
 def _pending_state(done: bytearray) -> bytes:

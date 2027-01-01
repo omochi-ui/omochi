@@ -272,6 +272,13 @@ fn validate_hints(value: &Value, catalog: &str, scope: &mut IndexScope, role: Ro
             "void call outside Action.functionCall".into(),
         ));
     }
+    if role == Condition
+        && value.get("returnType").is_some()
+        && !matches!(hint, Some("boolean" | "validationResult" | "any"))
+        && !(name == "omochiMergeObjects" && hint == Some("object"))
+    {
+        return Err(Error::Declaration("invalid function return type".into()));
+    }
     if name == "omochiMergeObjects" {
         let items = args
             .get("objects")
@@ -453,17 +460,22 @@ fn check_bindings(
         if !call && role_below(&record_prefix) {
             prefix = record_prefix;
         }
+        let selected = call
+            .then(|| format!("{prefix}~6.{}.", segment(fields["call"].as_str().unwrap())))
+            .filter(|selected| role_below(selected));
         for (key, item) in fields {
-            let exact = format!("{prefix}{}", segment(key));
-            let extra = format!("{prefix}~3");
-            let field = if roles.iter().any(|(site, _)| *site == extra)
-                && !roles.iter().any(|(site, _)| *site == exact)
-            {
-                &extra
-            } else {
-                &exact
-            };
-            check_bindings(field, item, roles, catalog, scope)?;
+            for prefix in std::iter::once(&prefix).chain(selected.iter()) {
+                let exact = format!("{prefix}{}", segment(key));
+                let extra = format!("{prefix}~3");
+                let field = if roles.iter().any(|(site, _)| *site == extra)
+                    && !roles.iter().any(|(site, _)| *site == exact)
+                {
+                    &extra
+                } else {
+                    &exact
+                };
+                check_bindings(field, item, roles, catalog, scope)?;
+            }
         }
     }
     Ok(())

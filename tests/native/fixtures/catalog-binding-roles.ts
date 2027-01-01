@@ -36,7 +36,11 @@ const rule: V1CheckRule = {
   condition: Expr.reference<boolean>('/valid'),
   message: 'Check',
 };
-void [literalRule, textRule];
+const voidRule: PanelProps['rule'] = {
+  // @ts-expect-error A validation condition cannot return void.
+  condition: { call: 'validate', args: {}, returnType: 'void' },
+};
+void [literalRule, textRule, voidRule];
 const pathAndCall = { path: '/name', call: 'now', args: {} };
 // @ts-expect-error Both expression branches are exclusive even in nested alternatives.
 const nestedMixed: PanelProps['details'] = pathAndCall;
@@ -98,4 +102,14 @@ const messages = new Reconciler([], '1.0').render(
   ui.build(),
   BINDINGROLES.wireSites,
 );
+const second = new UI<BindingRolesComponentMap>('other', BINDINGROLES);
+second.component('Panel', {
+  key: 'first',
+  caption,
+  label,
+  rule: { condition: { call: 'validate', args: {} } },
+  name: { call: 'getText', args: { icon: 'Tea' }, returnType: 'string' },
+  targets: false,
+});
+new Reconciler([], '1.0').render(second.build(), BINDINGROLES.wireSites);
 console.log(JSON.stringify(messages[1]!.updateComponents));

@@ -330,7 +330,16 @@ impl<'a> Constraints<'a> {
     fn sites_for(&self, path: &str, out: &mut Sites, inherited: Kinds) -> Result<()> {
         let kinds = self.kinds() & inherited;
         let layers = self.conversions(path, Vec::new(), kinds)?;
-        layer_sites(&layers, path, out, kinds, self.inherited)?;
+        let named = self.has_named_calls(kinds);
+        if named {
+            // The root conversion and any conjunctive sites are shared.
+            // Chosen conversion layers must not publish one call's arguments
+            // as constraints on all other calls.
+            layer_sites(&self.layers, path, out, kinds, self.inherited)?;
+            add_site(out, path.to_owned(), "expression")?;
+        } else {
+            layer_sites(&layers, path, out, kinds, self.inherited)?;
+        }
         if out.get(path).is_some_and(|role| is_expression_site(role))
             && let Some(role) = self.expression_site(kinds)
         {
@@ -340,10 +349,12 @@ impl<'a> Constraints<'a> {
         // for the same child. Keep the union of those admissible forms.
         for (_, branches) in &self.alternatives {
             let mut merged = Sites::new();
-            for (schema, branch) in branches.iter() {
-                if branch.kinds() & kinds == 0 {
-                    continue;
-                }
+            let named = Self::named_call_branches(branches, kinds);
+            for (index, (schema, branch)) in branches
+                .iter()
+                .filter(|(_, branch)| branch.kinds() & kinds != 0)
+                .enumerate()
+            {
                 let mut sites = Sites::new();
                 branch.sites_for(path, &mut sites, kinds)?;
                 let record = out.get(path) == Some(&"expression")
@@ -357,6 +368,14 @@ impl<'a> Constraints<'a> {
                     );
                 for (site, role) in sites {
                     if site == path || !(is_expression_site(role) || role == "check-condition") {
+                        continue;
+                    }
+                    if let Some(names) = &named {
+                        for name in &names[index] {
+                            let selector = site_segment(name);
+                            let site = format!("{path}.~6.{selector}{}", &site[path.len()..]);
+                            merged.insert(site, role);
+                        }
                         continue;
                     }
                     // These constraints belong only to the literal record.
@@ -454,7 +473,7 @@ impl<'a> Constraints<'a> {
         }
         // The outer shape already selects which set of child roles applies.
         // Projecting same-named fields across both branches would mix them.
-        if has_site(out, &format!("{prefix}~4")) {
+        if has_site(out, &format!("{prefix}~4")) || has_site(out, &format!("{prefix}~6")) {
             return Ok(());
         }
         let mut names = BTreeSet::new();
@@ -596,8 +615,65 @@ impl<'a> Constraints<'a> {
         Ok(true)
     }
 
-    pub(super) fn binding(&self, kinds: Kinds) -> bool {
-        self.expression(kinds) == Some(Expression::Binding)
+    pub(super) fn expression_shape(&self, kinds: Kinds) -> bool {
+        self.expression(kinds).is_some()
+    }
+
+    pub(super) fn admits_binding(&self, kinds: Kinds) -> bool {
+        matches!(
+            self.expression(kinds),
+            Some(Expression::Binding | Expression::BindingOrCall)
+        )
+    }
+
+    fn has_named_calls(&self, kinds: Kinds) -> bool {
+        self.alternatives.iter().any(|(_, branches)| {
+            Self::named_call_branches(branches, kinds).is_some()
+                || branches
+                    .iter()
+                    .any(|(_, branch)| branch.has_named_calls(kinds))
+        })
+    }
+
+    // Only a finite, disjoint set of names can select a call's argument roles.
+    fn call_names(&self, kinds: Kinds) -> Option<BTreeSet<&'a str>> {
+        if self.expression(kinds) != Some(Expression::Call) {
+            return None;
+        }
+        let mut sets = self.layers.iter().filter_map(|layer| {
+            let name = layer.get("properties")?.get("@call")?;
+            if let Some(value) = name.get("const") {
+                return Some(value.as_str().into_iter().collect());
+            }
+            let values = name.get("enum")?.as_array()?;
+            Some(
+                values
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<BTreeSet<_>>(),
+            )
+        });
+        let mut names = sets.next()?;
+        for set in sets {
+            names.retain(|name| set.contains(name));
+        }
+        (!names.is_empty()).then_some(names)
+    }
+
+    pub(super) fn named_call_branches(
+        alternatives: &[Branch<'a>],
+        kinds: Kinds,
+    ) -> Option<Vec<BTreeSet<&'a str>>> {
+        let mut used = BTreeSet::new();
+        let names: Vec<_> = alternatives
+            .iter()
+            .filter(|(_, branch)| branch.kinds() & kinds != 0)
+            .map(|(_, branch)| branch.call_names(kinds))
+            .collect::<Option<_>>()?;
+        if names.len() < 2 || names.iter().flatten().any(|name| !used.insert(*name)) {
+            return None;
+        }
+        Some(names)
     }
 
     fn expression(&self, inherited: Kinds) -> Option<Expression> {

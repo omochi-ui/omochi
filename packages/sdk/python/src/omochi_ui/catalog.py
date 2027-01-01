@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Generic, Literal, Required, TypedDict, TypeVar
+from typing import Any, Generic, Literal, NotRequired, Required, TypedDict, TypeVar
 
 from .expression import Expr
 from .references import ReadBinding
@@ -23,9 +23,14 @@ class Accessibility(TypedDict, total=False):
     live: Literal["off", "polite", "assertive"]
 
 
+_CheckReturn = Literal["boolean", "validationResult", "any"]
+
+
 class _CheckCall(TypedDict):
     call: str
     args: dict[str, Any]
+    returnType: NotRequired[_CheckReturn]
+    catalogId: NotRequired[str]
 
 
 class _ValidationStatus(TypedDict):
@@ -43,7 +48,6 @@ class CheckRule(TypedDict, total=False):
         DataBinding
         | ReadBinding[bool | _ValidationStatus]
         | Expr[bool | _ValidationStatus]
-        | FunctionCall
         | _CheckCall
     ]
     message: str

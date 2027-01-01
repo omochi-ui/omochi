@@ -1183,14 +1183,25 @@ fn select_conversions<'a>(
     layers: &[&'a Value],
     kind: analysis::Kinds,
 ) -> Result<Option<Vec<&'a Value>>> {
+    let named_calls = Constraints::named_call_branches(alternatives, kind).is_some();
     let alternatives = alternatives
         .iter()
         .filter(|(_, scope)| scope.kinds() & kind != 0);
-    let binding = alternatives.clone().any(|(_, scope)| scope.binding(kind));
-    let split_arguments = binding
-        && alternatives.clone().any(|(branch, _)| {
-            branch["additionalProperties"] == false && branch["properties"].get("args").is_some()
-        });
+    let binding = alternatives
+        .clone()
+        .any(|(_, scope)| scope.admits_binding(kind));
+    let split_arguments = named_calls
+        || (alternatives
+            .clone()
+            .any(|(_, scope)| scope.expression_shape(kind))
+            && alternatives.clone().all(|(_, scope)| {
+                scope.kinds() & analysis::OBJECT == 0 || scope.expression_shape(kind)
+            }))
+        || binding
+            && alternatives.clone().any(|(branch, _)| {
+                branch["additionalProperties"] == false
+                    && branch["properties"].get("args").is_some()
+            });
     let mut literal_string = false;
     let mut candidates = Vec::new();
     for (branch, scope) in alternatives {
@@ -2003,6 +2014,8 @@ mod tests {
                 json!([binding, record]),
                 json!([record, binding]),
                 json!([record, {"allOf":[binding]}]),
+                json!([binding, common_ref("FunctionCall"), record]),
+                json!([{"oneOf":[binding, common_ref("FunctionCall")]}, record]),
             ] {
                 for keyword in ["oneOf", "anyOf"] {
                     let mut sites = Sites::new();

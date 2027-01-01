@@ -39,8 +39,13 @@ export interface Accessibility {
   label?: DynamicString;
   description?: DynamicString;
 }
+export const checkResultHints = ['boolean', 'validationResult', 'any'] as const;
+type CheckCall = Omit<FunctionCall, 'returnType'> & {
+  returnType?: (typeof checkResultHints)[number];
+  catalogId?: string;
+};
 export interface CheckRule {
-  condition: ReadBinding<boolean | { valid: boolean }> | FunctionCall;
+  condition: ReadBinding<boolean | { valid: boolean }> | CheckCall;
   message?: string;
 }
 export type V1CheckRule = CheckRule;
