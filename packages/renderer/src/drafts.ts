@@ -1524,6 +1524,8 @@ class SurfaceDrafts {
     }
     for (const field of this.fields)
       if (field.incomplete) for (const map of field.maps) collections.add(map);
+    for (const editor of this.blockedEditors.values())
+      for (const map of editor.maps) collections.add(map);
     const after = overlay(this.confirmed, [
       [update, { value: value ?? undefined }],
     ]);
