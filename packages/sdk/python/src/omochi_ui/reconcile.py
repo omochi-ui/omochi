@@ -7,7 +7,7 @@ from typing import Any
 from .errors import CapabilityError, DeclarationError
 from .expression import MERGE_OBJECTS_CAPABILITY
 from .ir import Declaration, validate_declaration_surface_id
-from .snapshot import _clone
+from .snapshot import _clone, _validate_template_data_updates, _validate_template_paths
 from .v1 import BASIC_V1
 from .wire import (
     PROTOCOL_VERSION,
@@ -62,6 +62,54 @@ def _data_diff(before: Any, after: Any, path: str = "") -> list[tuple[str, bool,
     return [(path or "/", True, deepcopy(after))]
 
 
+def _order_template_updates(
+    messages: list[dict[str, Any]],
+    components: dict[str, dict[str, Any]],
+    previous: SurfaceSnapshot | None,
+) -> None:
+    if not any(
+        isinstance(node.get("children"), dict)
+        for nodes in (components, previous.components if previous else {})
+        for node in nodes.values()
+    ):
+        return
+    updates = [
+        message["updateDataModel"]
+        for message in messages
+        if "updateDataModel" in message
+    ]
+    component_index = next(
+        (
+            index
+            for index, message in enumerate(messages)
+            if "updateComponents" in message
+        ),
+        None,
+    )
+    data = (
+        {
+            **previous.data,
+            "$local": {key: local["initial"] for key, local in previous.locals.items()},
+        }
+        if previous
+        else None
+    )
+    try:
+        _validate_template_paths(components, data)
+        _validate_template_data_updates(components, data, updates)
+    except ValueError as exc:
+        if previous is None or component_index is None or not updates:
+            raise DeclarationError(str(exc)) from exc
+        try:
+            candidate = _validate_template_data_updates(
+                previous.components, data, updates
+            )
+            _validate_template_paths(components, candidate)
+        except ValueError:
+            raise DeclarationError(str(exc)) from exc
+        messages.append(messages.pop(component_index))
+
+
 class Reconciler:
     def __init__(
         self, capabilities: set[str] | None = None, *, version: WireVersion = "v0.9"
@@ -103,6 +151,7 @@ class Reconciler:
                 f"renderer lacks required capabilities: {', '.join(sorted(missing))}"
             )
 
+        locals_ = deepcopy(declaration.locals)
         previous = self._surfaces.get(surface_id)
         messages: list[dict[str, Any]] = []
 
@@ -149,12 +198,19 @@ class Reconciler:
                     messages.append(wire.data(path, True, deepcopy(after["initial"])))
                 elif after is None:
                     messages.append(wire.data(path, False, None))
+                elif before is not None:
+                    locals_[key] = before
 
+        if self._version == "1.0" and declaration.catalog_id in (
+            STANDARD_CATALOG,
+            BASIC_V1,
+        ):
+            _order_template_updates(messages, components, previous)
         self._surfaces[surface_id] = SurfaceSnapshot(
             catalog_id=declaration.catalog_id,
             components=components,
             data=data,
-            locals=deepcopy(declaration.locals),
+            locals=locals_,
         )
         return messages
 

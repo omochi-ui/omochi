@@ -1,4 +1,8 @@
-import { validateReplayDepth } from '@omochi-ui/core/browser';
+import {
+  validateReplayDepth,
+  validateTemplateDataUpdates,
+  validateTemplatePaths,
+} from '@omochi-ui/core/browser';
 import { MERGE_OBJECTS_CAPABILITY } from './expression.js';
 import {
   assertDeclarationSurfaceId,
@@ -84,6 +88,61 @@ function dataDiff(
   return [{ path: path || '/', value: clone(after) }];
 }
 
+function orderTemplateUpdates(
+  messages: A2UIMessage[],
+  components: Map<string, JsonObject>,
+  previous: SurfaceSnapshot | undefined,
+) {
+  const updates = messages
+    .filter((message) => 'updateDataModel' in message)
+    .map(
+      (message) => message.updateDataModel as { path: string; value: unknown },
+    );
+  const hasTemplate = (nodes: Map<string, JsonObject>) =>
+    [...nodes.values()].some(
+      (node) =>
+        node.children !== null &&
+        typeof node.children === 'object' &&
+        !Array.isArray(node.children),
+    );
+  if (
+    !hasTemplate(components) &&
+    (!previous || !hasTemplate(previous.components))
+  )
+    return;
+  const componentIndex = messages.findIndex(
+    (message) => 'updateComponents' in message,
+  );
+  const data = previous && {
+    ...previous.data,
+    $local: Object.fromEntries(
+      Object.entries(previous.locals).map(([key, local]) => [
+        key,
+        local.initial,
+      ]),
+    ),
+  };
+  try {
+    validateTemplatePaths(components, data);
+    validateTemplateDataUpdates(components, data, updates);
+  } catch (cause) {
+    if (!previous || componentIndex < 0 || updates.length === 0)
+      throw new DeclarationError(String(cause));
+    try {
+      const candidate = validateTemplateDataUpdates(
+        previous.components,
+        data,
+        updates,
+      );
+      validateTemplatePaths(components, candidate);
+    } catch {
+      throw new DeclarationError(String(cause));
+    }
+    const [componentUpdate] = messages.splice(componentIndex, 1);
+    messages.push(componentUpdate!);
+  }
+}
+
 export class Reconciler {
   readonly capabilities: Set<string>;
   private readonly surfaces = new Map<string, SurfaceSnapshot>();
@@ -136,6 +195,7 @@ export class Reconciler {
         `renderer lacks required capabilities: ${missing.sort().join(', ')}`,
       );
 
+    const locals = clone(declaration.locals);
     let previous = this.surfaces.get(surfaceId);
     const messages: A2UIMessage[] = [];
     if (previous && previous.catalogId !== declaration.catalogId) {
@@ -179,14 +239,21 @@ export class Reconciler {
         if (!after) messages.push(wire.data(path));
         else if (!before || !equal(before.resetKey, after.resetKey))
           messages.push(wire.data(path, clone(after.initial)));
+        else locals[key] = before;
       }
     }
 
+    if (
+      this.version === '1.0' &&
+      (declaration.catalogId === BASIC_V1 ||
+        declaration.catalogId === BASIC_CATALOG.id)
+    )
+      orderTemplateUpdates(messages, components, previous);
     this.surfaces.set(surfaceId, {
       catalogId: declaration.catalogId,
       components,
       data: clone(declaration.data),
-      locals: clone(declaration.locals),
+      locals,
     });
     return messages;
   }

@@ -4,6 +4,7 @@ use serde_json::Value;
 
 use crate::{Declaration, Error, JsonObject, LocalDeclaration, Result};
 
+use crate::snapshot::{BASIC_V1, validate_template_data_updates, validate_template_paths};
 use crate::wire::{SurfaceWire, WireVersion, flatten};
 
 #[derive(Clone)]
@@ -12,6 +13,74 @@ struct Snapshot {
     components: BTreeMap<String, JsonObject>,
     data: JsonObject,
     locals: BTreeMap<String, LocalDeclaration>,
+}
+
+fn order_template_updates(
+    messages: &mut Vec<Value>,
+    components: &BTreeMap<String, JsonObject>,
+    previous: Option<&Snapshot>,
+) -> Result<()> {
+    let has_template = |nodes: &BTreeMap<String, JsonObject>| {
+        nodes
+            .values()
+            .any(|node| node.get("children").is_some_and(Value::is_object))
+    };
+    if !has_template(components)
+        && !previous.is_some_and(|surface| has_template(&surface.components))
+    {
+        return Ok(());
+    }
+
+    let values: Vec<_> = components
+        .iter()
+        .map(|(id, node)| (id.as_str(), Value::Object(node.clone())))
+        .collect();
+    let nodes = values.iter().map(|(id, node)| (*id, node)).collect();
+    let data = previous.map(|surface| {
+        let mut data = surface.data.clone();
+        data.insert(
+            "$local".into(),
+            Value::Object(
+                surface
+                    .locals
+                    .iter()
+                    .map(|(key, local)| (key.clone(), local.initial.clone()))
+                    .collect(),
+            ),
+        );
+        Value::Object(data)
+    });
+    let updates: Vec<_> = messages
+        .iter()
+        .filter_map(|message| message.get("updateDataModel"))
+        .collect();
+    let component_index = messages
+        .iter()
+        .position(|message| message.get("updateComponents").is_some());
+
+    let default_order = validate_template_paths(&nodes, data.as_ref())
+        .and_then(|()| validate_template_data_updates(&nodes, data.clone(), &updates));
+    if let Err(first) = default_order {
+        let declaration_error = || Error::Declaration(first.to_string());
+        let (Some(previous), Some(index)) = (previous, component_index) else {
+            return Err(declaration_error());
+        };
+        let previous_values: Vec<_> = previous
+            .components
+            .iter()
+            .map(|(id, node)| (id.as_str(), Value::Object(node.clone())))
+            .collect();
+        let previous_nodes = previous_values
+            .iter()
+            .map(|(id, node)| (*id, node))
+            .collect();
+        let candidate = validate_template_data_updates(&previous_nodes, data, &updates)
+            .map_err(|_| declaration_error())?;
+        validate_template_paths(&nodes, candidate.as_ref()).map_err(|_| declaration_error())?;
+        let update = messages.remove(index);
+        messages.push(update);
+    }
+    Ok(())
 }
 
 #[derive(Default)]
@@ -100,7 +169,8 @@ impl Reconciler {
                 .map_err(|reason| Error::Declaration(reason.into()))?;
             }
         }
-        let mut previous = self.surfaces.get(&surface_id).cloned();
+        let mut locals = declaration.locals.clone();
+        let mut previous = self.surfaces.get(&surface_id);
         let mut messages = vec![];
         if previous
             .as_ref()
@@ -123,7 +193,7 @@ impl Reconciler {
                 messages.push(wire.components(changed));
             }
             for change in data_diff(
-                &Value::Object(previous.data),
+                &Value::Object(previous.data.clone()),
                 &Value::Object(declaration.data.clone()),
                 "",
             ) {
@@ -138,11 +208,11 @@ impl Reconciler {
             for key in local_keys {
                 let before = previous.locals.get(&key);
                 let after = declaration.locals.get(&key);
-                if after.is_some()
-                    && before.is_some()
-                    && before.unwrap().reset_key == after.unwrap().reset_key
-                {
-                    continue;
+                if let (Some(before), Some(after)) = (before, after) {
+                    if before.reset_key == after.reset_key {
+                        locals.insert(key, before.clone());
+                        continue;
+                    }
                 }
                 let path = format!("/$local/{}", key.replace('~', "~0").replace('/', "~1"));
                 messages.push(wire.data(&path, after.map(|local| local.initial.clone()))?);
@@ -169,13 +239,21 @@ impl Reconciler {
                 wire.data("/", Some(Value::Object(initial_data)))?,
             ]);
         }
+        if self.version == WireVersion::V1
+            && matches!(
+                declaration.catalog_id.as_str(),
+                crate::STANDARD_CATALOG | BASIC_V1
+            )
+        {
+            order_template_updates(&mut messages, &components, previous)?;
+        }
         self.surfaces.insert(
             surface_id,
             Snapshot {
                 catalog_id: declaration.catalog_id,
                 components,
                 data: declaration.data,
-                locals: declaration.locals,
+                locals,
             },
         );
         Ok(messages)
