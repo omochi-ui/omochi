@@ -52,6 +52,23 @@ function overflowBits(
   const mask = overflowWords * 32 - 1;
   return [first & mask, second & mask];
 }
+function hasOverflowMember(
+  buffer: Uint8Array,
+  used: number,
+  member: Uint8Array,
+): boolean {
+  for (let start = 0; start < used;) {
+    const end = buffer.indexOf(10, start) + 1;
+    if (
+      end - start === member.length &&
+      member.every((byte, index) => byte === buffer[start + index])
+    )
+      return true;
+    start = end;
+  }
+  return false;
+}
+
 const fieldLimit = 10000;
 
 export function pointer(path: string) {
@@ -998,9 +1015,15 @@ class SurfaceDrafts {
                 for (const bit of overflowBits(editor.id, target, key))
                   overflow.bits[bit >>> 5] =
                     overflow.bits[bit >>> 5]! | (1 << (bit & 31));
+              draft.capacityBlocked ??= 'tracked';
               if (draft.capacityBlocked !== 'unknown') {
                 const key = JSON.stringify([target, collections]);
                 const prior = overflow.owners.get(key);
+                if (
+                  prior &&
+                  hasOverflowMember(prior.members, prior.used, members)
+                )
+                  continue;
                 const bytes = prior ? 0 : 64 + jsonStringBytes(key) * 2;
                 const required = (prior?.used ?? 0) + members.length;
                 const capacity = prior?.members.length ?? 0;
@@ -1037,7 +1060,6 @@ class SurfaceDrafts {
                   }
                 }
               }
-              draft.capacityBlocked ??= 'tracked';
             }
           }
           reportEditorError(context, new SessionFault('CapacityExceeded'));
