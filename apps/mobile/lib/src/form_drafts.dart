@@ -346,7 +346,8 @@ class _ReconnectRows {
         path,
         owners: _Bindings._owners(editor.base, editor.scope),
         collections: maps,
-        snapshots: _snapshots,
+        snapshots: {},
+        identityLimit: DraftState.maxSize,
       );
 
   DraftBinding capture(String path, DraftChange change) => draftBinding(
@@ -770,24 +771,63 @@ class FormDrafts {
         .map((entry) => entry.key)
         .toList();
     final rules = <_ReconnectRule>[];
+    final retainedRules = <String>{};
+    var ruleBudget = DraftState.maxSize;
     if (bindings != null) {
       for (final entry in bindings.editors.entries) {
-        if (!restorablePaths.any(
-          (path) => overlappingDraftPaths(path, entry.key),
-        ))
-          continue;
+        final touched = restorablePaths
+            .where((path) => overlappingDraftPaths(path, entry.key))
+            .toList();
+        if (touched.isEmpty) continue;
         for (final editor in entry.value) {
           final maps =
               bindings._identities[editor]?.maps ?? bindings.collections;
+          final rule = bindings.rules[editor.component]!;
+          final declarationSize = retainedRules.contains(editor.component)
+              ? 0
+              : utf8.encode(jsonEncode(rule.properties)).length;
           final binding = rows.editor(entry.key, editor, maps);
-          if (binding.rows != null) {
-            rules.add((
-              path: entry.key,
-              editor: editor,
-              rule: bindings.rules[editor.component]!,
-              binding: binding,
-            ));
+          final identities = binding.rows;
+          var size =
+              declarationSize +
+              editor.component.length +
+              entry.key.length +
+              editor.base.length;
+          for (var scope = editor.scope; scope != null; scope = scope.parent) {
+            size +=
+                scope.id.length + scope.base.length + scope.collection.length;
           }
+          for (final path in binding.maps) {
+            size += path.length;
+          }
+          if (identities != null) {
+            for (final identity in identities.entries) {
+              size +=
+                  identity.key.length +
+                  utf8.encode(identity.value.identity).length;
+            }
+          }
+          if (identities == null || size > ruleBudget) {
+            // Without the previous constraint we cannot safely restore
+            // edits that touched its binding.
+            for (final path in touched) {
+              edits[path] = (
+                original: null,
+                change: null,
+                binding: edits[path]!.binding,
+              );
+              restorablePaths.remove(path);
+            }
+            break;
+          }
+          ruleBudget -= size;
+          retainedRules.add(editor.component);
+          rules.add((
+            path: entry.key,
+            editor: editor,
+            rule: rule,
+            binding: binding,
+          ));
         }
       }
     }
