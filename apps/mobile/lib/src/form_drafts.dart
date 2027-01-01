@@ -78,7 +78,8 @@ void Function() watchDraftBinding(
     final rows = initial.rows;
     if (firstNamedId != null &&
         rows != null &&
-        rows[firstNamedId]?.snapshot == false) {
+        rows[firstNamedId] == (snapshot: false, identity: '[false,null]') &&
+        isRecordPath(firstNamedId, owners, initial.maps)) {
       // Keep the captured key through this confirmed fill. Later ID changes
       // still compare against the recorded value and invalidate the owner.
       rows[firstNamedId] = (
