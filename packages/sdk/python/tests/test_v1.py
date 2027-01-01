@@ -1170,6 +1170,55 @@ class WireTests(unittest.TestCase):
         (accepted,) = r.render(declaration)
         snapshot.apply(accepted)
 
+    def test_component_order_revisits_a_prefix_without_a_continuation(self) -> None:
+        blocked = fixture("snapshot")["templateComponentOrdering"]["blockedPrefixes"]
+        invalid = {"あ" * 342: None}
+
+        def items(prefix: str) -> dict:
+            return {
+                f"c{bit}": invalid if f"{prefix}{bit}" in blocked else []
+                for bit in (0, 1)
+            }
+
+        data = {
+            f"b{bit}": [{"a0": [items(f"{bit}0")], "a1": [items(f"{bit}1")]}]
+            for bit in (0, 1)
+        }
+
+        def listing(key: str, path: str, child: Node) -> Node:
+            return Node(key, "List", {}, [Slot("/children", "template", [child], path)])
+
+        def tree(bit: int) -> Node:
+            return listing(
+                "root",
+                f"/b{bit}",
+                listing(
+                    "a",
+                    f"a{bit}",
+                    listing("c", f"c{bit}", Node("leaf", "Text", {"text": "row"})),
+                ),
+            )
+
+        declaration = Declaration("main", STANDARD_CATALOG, tree(0), data)
+        r = Reconciler(version="1.0")
+        snapshot = A2uiSnapshot()
+        for message in r.render(declaration):
+            snapshot.apply(message)
+        declaration.root = tree(1)
+        (batch,) = r.render(declaration)
+        updates = batch["updateComponents"]["components"]
+        self.assertEqual(
+            [node["children"]["path"] for node in updates], ["a1", "c1", "/b1"]
+        )
+        for node in updates:
+            snapshot.apply(
+                {
+                    "version": "1.0",
+                    "updateComponents": {"surfaceId": "main", "components": [node]},
+                }
+            )
+        self.assertEqual(r.render(declaration), [])
+
     def test_replay(self) -> None:
         snapshot = A2uiSnapshot()
         case = fixture("snapshot")
