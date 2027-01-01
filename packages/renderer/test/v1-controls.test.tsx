@@ -1463,13 +1463,19 @@ test('a rejected write from another row restores the field before Save', async (
   });
 });
 
-test('a child write preserves the external draft of a named null row', async (t) => {
-  const view = editableRows({ items: { A: null } });
-  t.after(view.dispose);
-  await view.edit(0, 'memo');
-  view.update('/items/A/name', 'A');
-  await view.save(0, 'memo');
-});
+for (const staticChildren of [false, true]) {
+  test(`a child write preserves a named null row draft (static=${staticChildren})`, async (t) => {
+    const view = editableRows({ items: { A: null } });
+    t.after(view.dispose);
+    await view.edit(0, 'memo');
+    if (staticChildren) {
+      view.replace([{ id: 'root', component: 'Column', children: ['row'] }]);
+      await view.settle();
+    }
+    view.update('/items/A/name', 'A');
+    await view.save(0, 'memo');
+  });
+}
 
 for (const variant of ['shortText', 'number']) {
   test(`a rejected ${variant} edit restores the displayed value before saving`, async (t) => {
