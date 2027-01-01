@@ -846,10 +846,35 @@ impl Drafts {
         } else {
             Some(self.compose(before.clone())?)
         };
-        // Fixed-value edits belong to the confirmed row. Bound edits also
-        // contribute to the displayed row and can survive a sibling write.
+        // A write to a later slot can expose a missing confirmed row.
+        // A draft from another scope may instead have created an actual row.
+        let vacant = live.as_ref().map_or_else(BTreeSet::new, |live| {
+            prefixes(&path)
+                .filter(|row| {
+                    before.pointer(row).is_none()
+                        && row.rsplit_once('/').is_some_and(|(parent, _)| {
+                            live.pointer(parent).is_some_and(Value::is_array)
+                        })
+                        && !self.edits.iter().any(|(key, edit)| {
+                            !edit.scopes().any(|owner| owner == *row)
+                                && ((covers(row, key) && !edit.value.is_null())
+                                    || (covers(key, row)
+                                        && edit
+                                            .value
+                                            .pointer(&row[key.len()..])
+                                            .is_some_and(|value| !value.is_null())))
+                        })
+                })
+                .collect()
+        });
+        // Bound relative edits can keep contributing to the displayed row.
+        // The confirmed vacancy still retires external edits and callbacks.
         let replaces_confirmed_row = |row: &str| {
-            covers(row, &path) && replaced_row_value(before.pointer(row), after.pointer(row))
+            let new = after.pointer(row);
+            let old = before
+                .pointer(row)
+                .or_else(|| (new.is_some() && vacant.contains(row)).then_some(&Value::Null));
+            covers(row, &path) && replaced_row_value(old, new)
         };
         let local_rows = mounted
             .clone()
@@ -928,7 +953,7 @@ impl Drafts {
         }
         let replaced_external_owner = |row: &str, target: &str| {
             row != path
-                && before.pointer(row).is_some_and(Value::is_null)
+                && (before.pointer(row).is_some_and(Value::is_null) || vacant.contains(row))
                 && !covers(row, target)
                 && replaces_confirmed_row(row)
         };
