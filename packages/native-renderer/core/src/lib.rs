@@ -287,6 +287,9 @@ impl Panel {
                     && (only_removed_map_key || !s.revokes_callbacks(&reset))
             })
             .map_or(state.next_generation, |s| s.generation);
+        if existing.is_none_or(|before| before.generation != generation) {
+            drafts.forget_retired_map_rows();
+        }
         let mut surface = Surface::compile(
             Arc::new(snapshot),
             drafts,
@@ -490,7 +493,7 @@ impl PanelHandle {
             let revoke = s.revokes_row_callbacks(path, scope)
                 || s.changes_identity(confirmed, path, &value)
                 || (!value.is_null()
-                    && drafts.introduces_named_row(confirmed, path, |row| {
+                    && drafts.recreates_named_row(path, |row| {
                         !s.mounted_rows().any(|mounted| mounted == row)
                     }));
             // Editing the current scalar row replaces its other drafts
@@ -516,6 +519,9 @@ impl PanelHandle {
                     ownership: drafts.ownership(confirmed, s.input_scopes(key)),
                 },
             );
+        }
+        if generation != s.generation {
+            drafts.forget_retired_map_rows();
         }
         let mut updated = Surface::compile(
             s.snapshot.clone(),

@@ -162,7 +162,7 @@ export function validateExpansion<T extends ComponentApi>(
         for (const row of templateRows(base, rows))
           visit(
             value.componentId,
-            modern ? pointer(row) : row,
+            pointer(row),
             onTemplateInstance
               ? [...owners, { template: id, binding: base || '/', row }]
               : owners,

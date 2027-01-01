@@ -14,12 +14,19 @@ pub(super) struct Drafts {
     edits: BTreeMap<String, Edit>,
     // A mounted array hole can acquire local data without changing its owner.
     vacant_rows: Arc<BTreeSet<String>>,
+    retired_map_rows: Arc<RetiredMapRows>,
     // A collection's "id" is a row until the last template reading it
     // redirects, even while both the list and its external editor are hidden.
     collections: Arc<BTreeMap<String, CollectionSources>>,
     // Different editors can constrain the same input, including when the
     // user last typed into an unconstrained alias of a date or selection.
     rules: BTreeMap<Binding, Rule>,
+}
+
+#[derive(Clone, Default)]
+struct RetiredMapRows {
+    paths: BTreeSet<String>,
+    bytes: usize,
 }
 
 // Preserve the last declaration, not resolved bounds. All template rows
@@ -576,22 +583,28 @@ impl Drafts {
                     .any(|owner| owner.local_ids.contains(path)))
     }
 
-    // A newly mounted named member may reuse an earlier structural key.
-    // Advance the generation before it can resolve a previous callback.
-    pub fn introduces_named_row(
-        &self,
-        before: &Value,
-        path: &str,
-        present: impl Fn(&str) -> bool,
-    ) -> bool {
-        prefixes(path).any(|row| {
-            row.rsplit_once('/').is_some_and(|(parent, _)| {
-                self.collections.contains_key(parent)
-                    && before.pointer(parent).is_some_and(Value::is_object)
-                    && before.pointer(row).is_none()
-                    && present(row)
-            })
-        })
+    fn remember_retired_map_row(&mut self, path: &str) -> bool {
+        let retired = Arc::make_mut(&mut self.retired_map_rows);
+        if retired.paths.contains(path) {
+            return true;
+        }
+        let bytes = path.len() + 64;
+        if retired.bytes + bytes > 64 * 1024 {
+            // The caller falls back to invalidating the callback generation.
+            return false;
+        }
+        retired.bytes += bytes;
+        retired.paths.insert(path.to_owned());
+        true
+    }
+
+    pub fn forget_retired_map_rows(&mut self) {
+        self.retired_map_rows = Arc::default();
+    }
+
+    // A removed member can reuse its old structural key when recreated.
+    pub fn recreates_named_row(&self, path: &str, present: impl Fn(&str) -> bool) -> bool {
+        prefixes(path).any(|row| self.retired_map_rows.paths.contains(row) && present(row))
     }
 
     fn field_ownership(
@@ -887,6 +900,7 @@ impl Drafts {
         let path = absolute("", body["path"].as_str().unwrap_or("/"));
         let mut next = Self {
             collections: self.collections.clone(),
+            retired_map_rows: self.retired_map_rows.clone(),
             ..Self::default()
         };
         let mut edited_maps = BTreeSet::new();
@@ -1029,7 +1043,8 @@ impl Drafts {
             && before.pointer(parent).is_some_and(Value::is_object)
             && after.pointer(parent).is_some_and(Value::is_object)
             && before.pointer(&path).is_some()
-            && after.pointer(&path).is_none())
+            && after.pointer(&path).is_none()
+            && next.remember_retired_map_row(&path))
         .then(|| path.clone());
         if before.pointer(&path).is_some_and(container)
             || live
@@ -1048,8 +1063,8 @@ impl Drafts {
             && id_change.as_ref().is_some_and(|change| {
                 !change.keeps_map(|record| self.collections.contains_key(record)) || had_local_id
             });
-        let revokes_identity = revokes_identity
-            || self.introduces_named_row(before, &path, |row| after.pointer(row).is_some());
+        let revokes_identity =
+            revokes_identity || self.recreates_named_row(&path, |row| after.pointer(row).is_some());
         let invalidation = |paths| Invalidation {
             paths,
             local_rows,

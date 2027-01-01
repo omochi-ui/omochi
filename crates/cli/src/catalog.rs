@@ -1131,10 +1131,6 @@ fn conjuncts<'a>(schema: &'a Value, layers: &mut Vec<&'a Value>) {
 
 // A literal marker only changes conversion when it prevents a typed
 // dictionary fallback from matching this field or one of its descendants.
-fn conversion_sites(layers: &[&Value], path: &str) -> Result<Sites> {
-    conversion_sites_for(layers, path, false)
-}
-
 fn conversion_sites_for(layers: &[&Value], path: &str, conjunctive: bool) -> Result<Sites> {
     let mut sites = Sites::new();
     layer_sites(layers, path, &mut sites, analysis::ALL, None, conjunctive)?;
