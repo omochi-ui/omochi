@@ -1179,6 +1179,71 @@ fn filling_a_confirmed_slot_clears_fixed_and_external_edits_alongside_bound_draf
 }
 
 #[test]
+fn map_first_id_and_temporary_array_id_rollback_have_distinct_callbacks() {
+    for (groups, row, kept) in [
+        (json!({"A":null}), "/groups/A/id", true),
+        (json!([{}]), "/groups/0/id", false),
+    ] {
+        let mut panel = Panel::default();
+        panel.apply(&json!({"version":"1.0","createSurface":{
+            "surfaceId":"main","catalogId":BASIC_CATALOG,
+            "dataModel":{"groups":groups},
+            "components":[
+                {"id":"root","component":"List","children":{"componentId":"row","path":"/groups"}},
+                {"id":"row","component":"Column","children":["field","save"]},
+                {"id":"field","component":"TextField","label":"ID","value":{"@path":"id"}},
+                {"id":"save","component":"Button","child":"label","action":{"event":{
+                    "name":"save","context":{"id":{"@path":"id"}}}}},
+                {"id":"label","component":"Text","text":"Save"}
+            ]
+        }})).unwrap();
+        let held = panel.tree("main").unwrap().children[0].children[1]
+            .key
+            .clone();
+        panel.edit("main", "field", json!("tmp")).unwrap();
+        if kept {
+            assert!(panel.activate_instance("main", &held).is_ok());
+        } else {
+            let temporary = panel.tree("main").unwrap().children[0].children[1]
+                .key
+                .clone();
+            panel.apply(&patch(row, Value::Null)).unwrap();
+            assert!(panel.activate_instance("main", &temporary).is_err());
+        }
+    }
+}
+
+#[test]
+fn deleting_a_map_key_does_not_retarget_a_sibling_callback() {
+    let mut panel = Panel::default();
+    panel
+        .apply(&json!({"version":"1.0","createSurface":{
+            "surfaceId":"main","catalogId":BASIC_CATALOG,
+            "dataModel":{"groups":{"A":{"name":"A"},"B":{"name":"B"}}},
+            "components":[
+                {"id":"root","component":"List","children":{"componentId":"save","path":"/groups"}},
+                {"id":"save","component":"Button","child":"label","action":{"event":{
+                    "name":"save","context":{"name":{"@path":"name"}}}}},
+                {"id":"label","component":"Text","text":"Save"}
+            ]
+        }}))
+        .unwrap();
+    let tree = panel.tree("main").unwrap();
+    let removed = &tree.children[0].key;
+    let survivor = &tree.children[1].key;
+    panel.apply(&patch("/groups/A", Value::Null)).unwrap();
+    assert!(panel.activate_instance("main", removed).is_err());
+    assert_eq!(
+        panel.activate_instance("main", survivor).unwrap().unwrap()["action"]["context"]["name"],
+        "B"
+    );
+    panel
+        .apply(&patch("/groups/A", json!({"name":"another"})))
+        .unwrap();
+    assert!(panel.activate_instance("main", removed).is_err());
+}
+
+#[test]
 fn a_map_row_does_not_inherit_an_array_vacancy() {
     let mut panel = Panel::default();
     panel.apply(&json!({"version":"1.0","createSurface":{

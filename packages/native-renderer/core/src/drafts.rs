@@ -123,6 +123,7 @@ pub(super) struct Invalidation {
     pub local_rows: BTreeSet<String>,
     pub record: Option<RecordChange>,
     pub revokes_identity: bool,
+    pub removed_map_key: Option<String>,
 }
 
 #[derive(Clone)]
@@ -166,6 +167,16 @@ impl Ownership {
         let replaced = |key: &str| covers(affected, key) || invalidated(reset, key);
         self.local_ids.contains(path) || replaced(target) || scopes.any(replaced)
     }
+}
+
+fn fills_named_row(before: &Value, row: &str, write: &str, filled: bool) -> bool {
+    filled
+        && row != write
+        && covers(row, write)
+        && before.pointer(row).is_some_and(Value::is_null)
+        && row
+            .rsplit_once('/')
+            .is_some_and(|(parent, _)| before.pointer(parent).is_some_and(Value::is_object))
 }
 
 fn owning_rows<'a>(scope: &'a str, templates: &'a [Template]) -> impl Iterator<Item = &'a str> {
@@ -552,10 +563,14 @@ impl Drafts {
         let Some(record) = path.strip_suffix("/id") else {
             return false;
         };
-        // A hidden map can mask an older temporary ID. Its dependents can
-        // themselves supply IDs, so the whole projection needs rechecking.
+        let change = RecordChange {
+            path: record.to_owned(),
+            first_named_row: fills_named_row(confirmed, record, path, !value.is_null())
+                && id(self.current(confirmed, path)).is_none(),
+        };
         self.id_changed(confirmed, path, Some(value))
-            && (self.record_id(record)
+            && ((Self::record_candidate(record)
+                && !change.keeps_map(|path| self.collections.contains_key(path)))
                 || self
                     .ownerships(local)
                     .any(|owner| owner.local_ids.contains(path)))
@@ -881,19 +896,18 @@ impl Drafts {
         if !path.is_empty() {
             next.vacant_rows = self.vacant_rows.clone();
         }
-        let fills_named_row = |row: &str| {
-            row != path
-                && covers(row, &path)
-                && before.pointer(row).is_some_and(Value::is_null)
-                && after.pointer(row).is_some_and(|value| !value.is_null())
-                && row
-                    .rsplit_once('/')
-                    .is_some_and(|(parent, _)| before.pointer(parent).is_some_and(Value::is_object))
+        let fills_row = |row: &str| {
+            fills_named_row(
+                before,
+                row,
+                &path,
+                after.pointer(row).is_some_and(|value| !value.is_null()),
+            )
         };
         let replaces_confirmed_row = |row: &str| {
             covers(row, &path)
                 && (filled_vacancies.contains(row)
-                    || (!fills_named_row(row)
+                    || (!fills_row(row)
                         && replaced_row_value(before.pointer(row), after.pointer(row))))
         };
         // A hidden list can outlive every editor. Keep its original map role
@@ -918,7 +932,7 @@ impl Drafts {
                 if covers(&path, record) || covers(record, &path) {
                     let old = before.pointer(record);
                     let new = after.pointer(record);
-                    let replaced = !fills_named_row(record)
+                    let replaced = !fills_row(record)
                         && if record == source.scope {
                             if covers(record, &path) {
                                 replaces_confirmed_row(record)
@@ -936,7 +950,7 @@ impl Drafts {
                 }
                 let key = format!("{record}/id");
                 !self.record_id(record)
-                    || fills_named_row(record)
+                    || fills_row(record)
                     || optional_equal(id(before.pointer(&key)), id(after.pointer(&key)))
             })
         });
@@ -975,24 +989,30 @@ impl Drafts {
                 })
                 .map(str::to_owned),
         );
-        let mut changed_record = None;
-        if let Some(record) = path.strip_suffix("/id")
-            && Self::record_candidate(record)
-        {
-            // A confirmed anonymous record survives cancellation of its
-            // temporary ID. A record created entirely by local edits does not.
-            if !optional_equal(id(after.pointer(&path)), id(before.pointer(&path)))
-                || (!before.pointer(record).is_some_and(Value::is_object)
-                    && !optional_equal(id(self.current(before, &path)), id(after.pointer(&path))))
-            {
-                changed_record = Some(RecordChange {
-                    path: record.to_owned(),
-                    first_named_row: fills_named_row(record),
-                });
-            }
-        }
+        let id_record = path
+            .strip_suffix("/id")
+            .filter(|record| Self::record_candidate(record));
+        let displayed_id_changed =
+            id_record.is_some() && self.id_changed(before, &path, after.pointer(&path));
+        let id_change = id_record.map(|record| RecordChange {
+            path: record.to_owned(),
+            first_named_row: fills_row(record),
+        });
+        let changed_record = id_change.as_ref().filter(|change| {
+            // Confirming the original ID revokes callbacks captured while a
+            // temporary ID was displayed, but preserves older record edits.
+            !optional_equal(id(after.pointer(&path)), id(before.pointer(&path)))
+                || (!before.pointer(&change.path).is_some_and(Value::is_object)
+                    && displayed_id_changed)
+        });
         let container = |v: &Value| v.is_object() || v.is_array();
         let parent = path.rsplit_once('/').unwrap().0;
+        let removed_map_key = (self.collections.contains_key(parent)
+            && before.pointer(parent).is_some_and(Value::is_object)
+            && after.pointer(parent).is_some_and(Value::is_object)
+            && before.pointer(&path).is_some()
+            && after.pointer(&path).is_none())
+        .then(|| path.clone());
         if before.pointer(&path).is_some_and(container)
             || live
                 .as_ref()
@@ -1006,14 +1026,16 @@ impl Drafts {
         {
             reset.insert(path.clone());
         }
-        let revokes_identity = changed_record.as_ref().is_some_and(|change| {
-            !change.keeps_map(|record| self.collections.contains_key(record)) || had_local_id
-        });
+        let revokes_identity = displayed_id_changed
+            && id_change.as_ref().is_some_and(|change| {
+                !change.keeps_map(|record| self.collections.contains_key(record)) || had_local_id
+            });
         let invalidation = |paths| Invalidation {
             paths,
             local_rows,
-            record: changed_record.clone(),
+            record: changed_record.cloned(),
             revokes_identity,
+            removed_map_key,
         };
         let Some(live) = live else {
             return Ok((next, invalidation(reset)));
@@ -1046,7 +1068,7 @@ impl Drafts {
                 .any(|row| filled_vacancies.contains(row.as_str()) && !covers(row, target))
         };
         for (key, edit) in &self.edits {
-            let affected = edit.ownership.affected(&path, changed_record.as_ref());
+            let affected = edit.ownership.affected(&path, changed_record);
             if edit
                 .ownership
                 .invalidated(key, edit.scopes(), &path, affected, &reset)
@@ -1118,7 +1140,7 @@ impl Drafts {
         }
         for (binding, rule) in &self.rules {
             let ownership = &rule.ownership;
-            let affected = ownership.affected(&path, changed_record.as_ref());
+            let affected = ownership.affected(&path, changed_record);
             if next.touches(&binding.path)
                 && !ownership.invalidated(&binding.path, binding.scopes(), &path, affected, &reset)
                 && !replaced_external_owner(ownership, &binding.path)

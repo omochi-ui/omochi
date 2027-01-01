@@ -274,8 +274,18 @@ impl Panel {
         }
         // A callback is bound to the displayed owner. Rolling back a
         // temporary ID can change it without changing the confirmed row.
+        // The removed map key is absent from the new callback table. Other
+        // keys still address the same rows, even when their indices shift.
+        let only_removed_map_key = invalidation
+            .removed_map_key
+            .as_ref()
+            .is_some_and(|key| reset.len() == 1 && reset.contains(key));
         let generation = existing
-            .filter(|s| !rebound && !changed_identity && !s.revokes_callbacks(&reset))
+            .filter(|s| {
+                !rebound
+                    && !changed_identity
+                    && (only_removed_map_key || !s.revokes_callbacks(&reset))
+            })
             .map_or(state.next_generation, |s| s.generation);
         let mut surface = Surface::compile(
             Arc::new(snapshot),
