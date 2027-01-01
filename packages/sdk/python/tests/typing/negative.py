@@ -35,7 +35,10 @@ run.call(
     )
 )  # error: wrong merged input
 
-from omochi_ui.catalog import Accessibility, TextFieldProps
+from omochi_ui.catalog import Accessibility, TextFieldProps, V1CheckRule
 
 bad_label: Accessibility = {"label": False}  # error: expected dynamic string
 missing_value: TextFieldProps = {"label": "A"}  # error: required value
+bad_check: V1CheckRule = {
+    "condition": {"call": "validate", "args": {}, "returnType": "void"}
+}  # error: void condition

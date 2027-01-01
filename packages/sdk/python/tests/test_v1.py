@@ -874,7 +874,9 @@ class WireTests(unittest.TestCase):
                     "version": "1.0",
                     "updateComponents": {
                         "surfaceId": "main",
-                        "components": [{"id": "root", "component": "Text", "text": {"@path": path}}],
+                        "components": [
+                            {"id": "root", "component": "Text", "text": {"@path": path}}
+                        ],
                     },
                 }
                 if entry["accepted"]:
@@ -1061,6 +1063,7 @@ class WireTests(unittest.TestCase):
 
     def test_draft_delivery_rechecks_only_possible_row_collisions(self) -> None:
         from unittest.mock import patch
+
         from omochi_ui.reconcile import _InputHistory, _update_at_pointer
 
         root = node(fixture("draft-delivery")["views"]["nested"]["root"])

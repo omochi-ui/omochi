@@ -863,6 +863,12 @@ impl Drafts {
                     .rsplit_once('/')
                     .is_some_and(|(parent, _)| before.pointer(parent).is_some_and(Value::is_object))
         };
+        let fills_known_named_row = |row: &str| {
+            fills_named_row(row)
+                && row.rsplit_once('/').is_some_and(|(collection, _)| {
+                    self.collections.contains_key(collection) || edited_maps.contains(collection)
+                })
+        };
         let replaces_confirmed_row = |row: &str| {
             covers(row, &path)
                 && (filled_vacancies.contains(row)
@@ -909,6 +915,7 @@ impl Drafts {
                 }
                 let key = format!("{record}/id");
                 !self.record_id(record)
+                    || fills_known_named_row(record)
                     || optional_equal(id(before.pointer(&key)), id(after.pointer(&key)))
             })
         });
@@ -950,6 +957,7 @@ impl Drafts {
         let mut changed_record = None;
         if let Some(record) = path.strip_suffix("/id")
             && Self::record_candidate(record)
+            && !fills_known_named_row(record)
         {
             // A confirmed anonymous record survives cancellation of its
             // temporary ID. A record created entirely by local edits does not.

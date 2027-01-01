@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from datetime import date
 from graphlib import TopologicalSorter
-from typing import Any, Callable
+from typing import Any
 
 from ._xid import IDENTIFIER
 from .v1 import (

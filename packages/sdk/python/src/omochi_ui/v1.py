@@ -791,7 +791,12 @@ class _MergeBindings:
                     for mount in self.excluded_by.get(provider, ()):
                         exclusions.setdefault(mount, set()).add(provider)
 
-                def fails_with(mounts: set[_Path]) -> bool:
+                def fails_with(
+                    mounts: set[_Path],
+                    exclusions: dict[_Path, set[_Path]] = exclusions,
+                    required: list[set[_Path]] = required,
+                    exclusive: list[set[_Path]] = exclusive,
+                ) -> bool:
                     return _MergeBindings(
                         forbidden=self.forbidden.union(
                             *(exclusions[m] for m in mounts)
