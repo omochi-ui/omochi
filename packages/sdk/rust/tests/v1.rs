@@ -811,6 +811,95 @@ fn component_order_checks_path_depth_and_middle_shrink() {
 }
 
 #[test]
+fn component_order_revisits_a_prefix_without_a_continuation() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/snapshot.json"
+    ))
+    .unwrap();
+    let blocked = fixture["templateComponentOrdering"]["blockedPrefixes"]
+        .as_array()
+        .unwrap();
+    let items = |prefix: &str| {
+        Value::Object(
+            (0..=1)
+                .map(|bit| {
+                    let rows = if blocked.contains(&json!(format!("{prefix}{bit}"))) {
+                        json!({"あ".repeat(342):null})
+                    } else {
+                        json!([])
+                    };
+                    (format!("c{bit}"), rows)
+                })
+                .collect(),
+        )
+    };
+    let model = (0..=1)
+        .map(|bit| {
+            (
+                format!("b{bit}"),
+                json!([{
+                    "a0":[items(&format!("{bit}0"))], "a1":[items(&format!("{bit}1"))],
+                }]),
+            )
+        })
+        .collect();
+    let mut declaration: Declaration = serde_json::from_value(
+        serde_json::from_str::<Value>(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json"))
+            .unwrap()["declaration"]
+            .clone(),
+    )
+    .unwrap();
+    let list = |key: &str, path: String, child: Value| {
+        json!({
+            "key":key,"component":"List","props":{},"slots":[
+                {"path":"/children","kind":"template","nodes":[child],"dataPath":path}
+            ]
+        })
+    };
+    let tree = |bit| {
+        serde_json::from_value(list(
+            "root",
+            format!("/b{bit}"),
+            list(
+                "a",
+                format!("a{bit}"),
+                list(
+                    "c",
+                    format!("c{bit}"),
+                    json!({"key":"leaf","component":"Text","props":{"text":"row"}}),
+                ),
+            ),
+        ))
+        .unwrap()
+    };
+    declaration.data = model;
+    declaration.root = tree(0);
+    let mut r = Reconciler::with_version([], WireVersion::V1);
+    let mut snapshot = omochi_ui::A2uiSnapshot::new();
+    for message in r.render(declaration.clone()).unwrap() {
+        snapshot.apply(&message).unwrap();
+    }
+    declaration.root = tree(1);
+    let batch = r.render(declaration.clone()).unwrap();
+    let updates = batch[0]["updateComponents"]["components"]
+        .as_array()
+        .unwrap();
+    let paths: Vec<_> = updates
+        .iter()
+        .map(|node| node["children"]["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths, ["a1", "c1", "/b1"]);
+    for node in updates {
+        snapshot
+            .apply(&json!({
+                "version":"1.0", "updateComponents":{"surfaceId":"main","components":[node]}
+            }))
+            .unwrap();
+    }
+    assert!(r.render(declaration).unwrap().is_empty());
+}
+
+#[test]
 fn v1_replay() {
     use omochi_ui::{A2uiSnapshot, SnapshotCursor};
     let case: Value = serde_json::from_str(include_str!(

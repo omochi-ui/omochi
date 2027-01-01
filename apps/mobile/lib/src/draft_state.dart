@@ -88,6 +88,7 @@ class DraftInvalidation {
       retiredRows = null,
       filledRows = const {},
       firstNamedId = null,
+      templateRecords = const {},
       identifiedGroups = const {},
       _recordPaths = paths;
   DraftInvalidation.patch(
@@ -96,6 +97,7 @@ class DraftInvalidation {
     this.retiredRows,
     this.filledRows = const {},
     this.firstNamedId,
+    this.templateRecords = const {},
     this.identifiedGroups = const {},
   }) : _recordPaths = record == null ? paths : {...paths, record};
   final Set<String> paths;
@@ -105,6 +107,7 @@ class DraftInvalidation {
   final Set<String>? retiredRows;
   final Set<String> filledRows;
   final String? firstNamedId;
+  final Set<String> templateRecords;
   final Map<String, Set<String>> identifiedGroups;
 
   bool keepsNamedRow(Set<String> maps) =>
@@ -130,8 +133,21 @@ class DraftInvalidation {
   }
 
   Set<String> forTemplates(Set<String> maps) {
-    final common = retiredRows ?? forMaps(maps);
-    return filledRows.isEmpty ? common : {...common, ...filledRows};
+    final common = retiredRows;
+    if (common == null) return {...forMaps(maps), ...filledRows};
+    if (filledRows.isEmpty &&
+        templateRecords.isEmpty &&
+        identifiedGroups.isEmpty)
+      return common;
+    return {
+      ...common,
+      ...filledRows,
+      for (final record in templateRecords)
+        if (!maps.contains(record) &&
+            !(record == firstNamedId && keepsNamedRow(maps)))
+          record,
+      for (final map in maps) ...?identifiedGroups[map],
+    };
   }
 
   Set<String> forSite(
@@ -287,7 +303,7 @@ Set<String> choiceValues(Object? options) => {
 (Set<String>, Map<String, Set<String>>) _invalidatedRows(
   core.DataModel before,
   core.DataModel after,
-  String path,
+  Iterable<String> paths,
   Set<String> rowMaps,
   Iterable<String> templateRows, {
   core.DataModel? live,
@@ -295,29 +311,31 @@ Set<String> choiceValues(Object? options) => {
   final invalidated = <String>{};
   final identifiedGroups = <String, Set<String>>{};
   final arrays = <String>{};
-  var prefix = '';
-  for (final segment in path.split('/').where((s) => s.isNotEmpty)) {
-    final rows = after.get(prefix);
-    // A local child write may have created a list where the first server
-    // child creates a map, or vice versa. Never reinterpret its row keys.
-    final local = live?.get(prefix);
-    if (live != null &&
-        (rows is Map && local is List || rows is List && local is Map) &&
-        after.hasPath(path)) {
-      invalidated.add(prefix);
-      break;
+  for (final path in paths) {
+    var prefix = '';
+    for (final segment in path.split('/').where((s) => s.isNotEmpty)) {
+      final rows = after.get(prefix);
+      // A local child write may have created a list where the first server
+      // child creates a map, or vice versa. Never reinterpret its row keys.
+      final local = live?.get(prefix);
+      if (live != null &&
+          (rows is Map && local is List || rows is List && local is Map) &&
+          after.hasPath(path)) {
+        invalidated.add(prefix);
+        break;
+      }
+      if (rows is List) arrays.add(prefix);
+      prefix = '$prefix/$segment';
     }
-    if (rows is List) arrays.add(prefix);
-    prefix = '$prefix/$segment';
+    // Compare the final siblings for both leaf patches and array replacements.
+    arrays.addAll(
+      rowMaps
+          .followedBy(templateRows)
+          .where((entry) => _covers(path, entry))
+          .expand((entry) => _ancestors(entry, const []))
+          .where((entry) => _covers(path, entry)),
+    );
   }
-  // Compare the final siblings for both leaf patches and array replacements.
-  arrays.addAll(
-    rowMaps
-        .followedBy(templateRows)
-        .where((entry) => _covers(path, entry))
-        .expand((entry) => _ancestors(entry, const []))
-        .where((entry) => _covers(path, entry)),
-  );
   for (final parent in arrays) {
     final rows = after.get(parent);
     if (rows is! List || rows.length < 2) continue;
@@ -383,7 +401,7 @@ DraftInvalidation _invalidated(
   final (invalidated, identifiedGroups) = _invalidatedRows(
     before,
     after,
-    path,
+    [path],
     rowMaps,
     templateRows,
     live: live,
@@ -391,10 +409,7 @@ DraftInvalidation _invalidated(
   // Compare enclosing records on the confirmed models, including when the
   // server replaced a whole array. A retained map's id is still a row key.
   final retired = {...invalidated};
-  for (final group
-      in collections.map((map) => identifiedGroups[map]).nonNulls.toSet()) {
-    retired.addAll(group);
-  }
+  final templateRecords = <String>{};
   for (final row in templateRows) {
     if (!overlappingDraftPaths(path, row)) continue;
     if (before.hasPath(row) && missingDraftRow(before, after, row)) {
@@ -413,27 +428,26 @@ DraftInvalidation _invalidated(
                         replacedRowValue(live.get(record), next))
           : (old is List) != (next is List) &&
                 (!childWrite || (live.get(record) is List) != (next is List));
-      if (replaced ||
-          isRecordPath(record, const [], collections) &&
-              !fillsKnownNamedRow(record) &&
-              recordId(before.get('$record/id')) !=
-                  recordId(after.get('$record/id'))) {
-        if (replaced && childWrite) invalidated.add(record);
+      if (replaced) {
+        if (childWrite) invalidated.add(record);
         retired.add(record);
         break;
+      }
+      if (_recordCandidate(record) &&
+          !fillsKnownNamedRow(record) &&
+          recordId(before.get('$record/id')) !=
+              recordId(after.get('$record/id'))) {
+        templateRecords.add(record);
       }
     }
   }
   final record = changedId ? observedRecord : null;
-  if (record != null &&
-      !collections.contains(record) &&
-      !(record == firstNamedId && collections.contains(_parent(record)))) {
-    retired.add(record);
-  }
+  if (record != null) templateRecords.add(record);
   return DraftInvalidation.patch(
     invalidated..add(path),
     record,
     retiredRows: retired,
+    templateRecords: templateRecords,
     filledRows: filledRows,
     firstNamedId: firstNamedId,
     identifiedGroups: identifiedGroups,
@@ -676,25 +690,47 @@ class DraftState {
     Map<String, DraftChange> edits,
     core.DataModel server,
     core.DataModel projection,
-  ) => {
-    for (final entry in edits.entries)
-      if (entry.value.owners.isNotEmpty &&
-          _ancestors(entry.value.owners.first.row, entry.value.owners).any((
-            record,
-          ) {
-            final key = '$record/id';
-            return isRecordPath(record, const [], entry.value.maps) &&
-                !_covers(entry.key, key) &&
-                !entry.value.dependencies.containsKey(key) &&
-                !(entry.value.maps.contains(
-                      record.isEmpty ? '' : _parent(record),
-                    ) &&
-                    server.hasPath(record) &&
-                    server.get(record) == null) &&
-                recordId(server.get(key)) != recordId(projection.get(key));
-          }))
-        entry.key,
-  };
+    Set<String> inactive,
+  ) {
+    bool isInactive(String path, DraftChange edit) {
+      bool losesRecord(String record, {required bool ownsRow}) {
+        final key = '$record/id';
+        if (_covers(path, key) ||
+            edit.dependencies.containsKey(key) ||
+            !isRecordPath(record, const [], edit.maps) ||
+            recordId(server.get(key)) == recordId(projection.get(key))) {
+          return false;
+        }
+        if (edit.maps.contains(record.isEmpty ? '' : _parent(record)) &&
+            server.hasPath(record) &&
+            server.get(record) == null) {
+          return false;
+        }
+        if (ownsRow) return true;
+        final provider = _nearest(key, edits.containsKey);
+        final owners = edits[provider]?.owners;
+        return owners != null &&
+            owners.isNotEmpty &&
+            !owners.any((owner) => overlappingDraftPaths(record, owner.row));
+      }
+
+      return edit.dependencies.values.any(inactive.contains) ||
+          (edit.owners.isNotEmpty &&
+              _ancestors(
+                edit.owners.first.row,
+                edit.owners,
+              ).any((record) => losesRecord(record, ownsRow: true))) ||
+          _ancestors(
+            path,
+            const [],
+          ).any((record) => losesRecord(record, ownsRow: false));
+    }
+
+    return {
+      for (final entry in edits.entries)
+        if (isInactive(entry.key, entry.value)) entry.key,
+    };
+  }
 
   DraftPlan _plan(
     core.DataModel server,
@@ -710,44 +746,46 @@ class DraftState {
     // changed or removed. Only confirm edits against the server model.
     if (_inactive.isNotEmpty) data = null;
     var rebuild = data == null;
-    var inactive = <String>{};
-    if (data != null) {
-      final projection = core.DataModel(data);
-      try {
-        inactive = _inactiveEdits(edits, server, projection);
-        if (inactive.isNotEmpty || receivedMaps != null) {
-          data = null;
-          rebuild = true;
-        }
-      } finally {
-        projection.dispose();
-      }
-    }
-    final dependents = rebuild
+    var dependents = rebuild
         ? _dropDependents(edits)
         : const <String, List<String>>{};
     if (edits.values.fold(0, (sum, edit) => sum + edit.size) > maxSize) {
       throw core.A2uiDataError('Form edit limit exceeded');
     }
+    var inactive = <String>{};
+    var identityPasses = edits.length + 1;
     var collisions = invalidated;
-    while (data == null) {
-      final projection = core.DataModel(server.get('/'));
+    while (data == null || edits.isNotEmpty) {
+      final projection = core.DataModel(data ?? server.get('/'));
       try {
-        for (final entry in edits.entries) {
-          if (!inactive.contains(entry.key))
-            projection.set(entry.key, entry.value.value);
+        if (data == null) {
+          for (final entry in edits.entries) {
+            if (!inactive.contains(entry.key)) {
+              projection.set(entry.key, entry.value.value);
+            }
+          }
         }
-        final hidden = _inactiveEdits(edits, server, projection)
-          ..removeAll(inactive);
-        if (hidden.isNotEmpty) {
-          inactive.addAll(hidden);
+        final hidden = _inactiveEdits(edits, server, projection, inactive);
+        if (hidden.length != inactive.length || !inactive.containsAll(hidden)) {
+          if (--identityPasses == 0) {
+            throw core.A2uiDataError('Conflicting temporary row owners');
+          }
+          inactive = hidden;
+          data = null;
+          rebuild = true;
           continue;
         }
         if (previous != null && receivedMaps != null) {
           final (rows, groups) = _invalidatedRows(
             previous,
             projection,
-            changedPath,
+            {
+              changedPath,
+              for (final key in changes.keys)
+                if (!edits.containsKey(key) ||
+                    inactive.contains(key) != _inactive.contains(key))
+                  key,
+            },
             receivedMaps,
             templateRows,
           );
@@ -760,10 +798,8 @@ class DraftState {
             collisions = DraftInvalidation.patch(
               {...collisions.paths, ...rows},
               collisions.record,
-              retiredRows: {
-                ...?collisions.retiredRows,
-                ...ambiguity.forMaps(receivedMaps),
-              },
+              retiredRows: {...?collisions.retiredRows, ...rows},
+              templateRecords: collisions.templateRecords,
               filledRows: collisions.filledRows,
               firstNamedId: collisions.firstNamedId,
               identifiedGroups: {...collisions.identifiedGroups, ...groups},
@@ -774,21 +810,28 @@ class DraftState {
                   _losesOwner(key, edit, ambiguity.forMaps(edit.maps)),
             );
             if (count != edits.length) {
-              _dropDependents(edits);
+              dependents = _dropDependents(edits);
               inactive = {};
+              identityPasses = edits.length + 1;
+              data = null;
+              rebuild = true;
               continue;
             }
           }
         }
-        // A child edit can create its owning row. Recheck the projected
-        // rows after any rollback, including rows created by removed edits.
-        final count = edits.length;
-        _dropMissingOwners(edits, server, projection, previous, dependents);
-        if (edits.length == count) {
+        if (data == null) {
+          // A child edit can create its owning row. Recheck the projected
+          // rows after any rollback, including rows created by removed edits.
+          final count = edits.length;
+          _dropMissingOwners(edits, server, projection, previous, dependents);
+          if (edits.length != count) {
+            inactive = {};
+            identityPasses = edits.length + 1;
+            continue;
+          }
           data = Map<String, dynamic>.from(projection.get('/') as Map);
-        } else {
-          inactive = {};
         }
+        break;
       } finally {
         projection.dispose();
       }
@@ -895,10 +938,10 @@ class DraftState {
         ? record
         : null;
     final firstNamedId =
-        retiredRecord != null &&
+        changedId &&
             recordId(live.get(path)) == null &&
-            _fillsNamedSlot(confirmed, retiredRecord, path, value != null)
-        ? retiredRecord
+            _fillsNamedSlot(confirmed, record, path, value != null)
+        ? record
         : null;
     final identityChange = DraftInvalidation.patch(
       const {},
@@ -916,7 +959,7 @@ class DraftState {
     final (ambiguous, groups) = _invalidatedRows(
       live,
       proposed,
-      path,
+      [path],
       rowMaps,
       boundRows,
     );

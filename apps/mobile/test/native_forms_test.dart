@@ -2871,54 +2871,75 @@ void _ownershipTests() {
       expect(saved()['input'], 'initial');
     });
 
-    testWidgets('an ancestor ID change retires a hidden map (local=$local)', (
-      tester,
-    ) async {
-      control(
-        {'id': 'A', 'ja': 'initial'},
-        {
-          'value': {'@path': '/selection/ja'},
+    for (final newMap in [false, true]) {
+      testWidgets(
+        'an ancestor ID change retires a hidden map (local=$local, newMap=$newMap)',
+        (tester) async {
+          control(
+            {'id': 'A', 'ja': 'initial'},
+            {
+              'value': {'@path': '/selection/ja'},
+            },
+          );
+          data['parent'] = {
+            'id': 'X',
+            'groups': [{}],
+          };
+          component('root')['children'] = ['list', 'writer', 'field', 'save'];
+          components.addAll([
+            {
+              'component': 'List',
+              'id': 'list',
+              'children': {'path': '/parent/groups', 'componentId': 'map'},
+            },
+            {
+              'component': 'List',
+              'id': 'map',
+              'children': {'path': '/selection', 'componentId': 'label'},
+            },
+            {
+              ...component('field'),
+              'id': 'writer',
+              'value': {'@path': '/parent/id'},
+            },
+          ]);
+          await mount(tester);
+          component('root')['children'] = ['writer', 'field', 'save'];
+          replace(component('root'));
+          await tester.pumpAndSettle();
+          if (newMap) {
+            component('root')['children'] = [
+              'writer',
+              'field',
+              'save',
+              'parentMap',
+            ];
+            replace(component('root'));
+            replace({
+              'id': 'parentMap',
+              'component': 'List',
+              'children': {'path': '/parent', 'componentId': 'label'},
+            });
+            await tester.pumpAndSettle();
+          }
+          if (local) {
+            await edit(tester, value: 'Y');
+          } else {
+            update('/parent/id', 'Y');
+            await tester.pumpAndSettle();
+          }
+          expect(
+            hub.contextForSurface(counterId).dataModel.get('/parent/id'),
+            'Y',
+          );
+          await edit(tester, index: 1, value: 'draft');
+          update('/selection/id', 'B');
+          await tester.pumpAndSettle();
+          await save(tester);
+          expect(saved()['input'], {'id': 'B', 'ja': 'initial'});
         },
       );
-      data['parent'] = {
-        'id': 'X',
-        'groups': [{}],
-      };
-      component('root')['children'] = ['list', 'writer', 'field', 'save'];
-      components.addAll([
-        {
-          'component': 'List',
-          'id': 'list',
-          'children': {'path': '/parent/groups', 'componentId': 'map'},
-        },
-        {
-          'component': 'List',
-          'id': 'map',
-          'children': {'path': '/selection', 'componentId': 'label'},
-        },
-        {
-          ...component('field'),
-          'id': 'writer',
-          'value': {'@path': '/parent/id'},
-        },
-      ]);
-      await mount(tester);
-      component('root')['children'] = ['writer', 'field', 'save'];
-      replace(component('root'));
-      await tester.pumpAndSettle();
-      if (local) {
-        await edit(tester, value: 'Y');
-      } else {
-        update('/parent/id', 'Y');
-        await tester.pumpAndSettle();
-      }
-      expect(hub.contextForSurface(counterId).dataModel.get('/parent/id'), 'Y');
-      await edit(tester, index: 1, value: 'draft');
-      update('/selection/id', 'B');
-      await tester.pumpAndSettle();
-      await save(tester);
-      expect(saved()['input'], {'id': 'B', 'ja': 'initial'});
-    });
+    }
   }
 
   Future<void> onlyCancel(WidgetTester tester) async {

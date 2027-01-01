@@ -154,6 +154,7 @@ DraftInvalidation _invalidatedRows(
       retiredRows: retired,
       filledRows: plan.invalidated.filledRows,
       firstNamedId: plan.invalidated.firstNamedId,
+      templateRecords: plan.invalidated.templateRecords,
       identifiedGroups: plan.invalidated.identifiedGroups,
     );
   } finally {
@@ -208,6 +209,7 @@ class _Bindings {
 
   final editors = <String, Set<_Editor>>{};
   final templates = <TemplateScope>{};
+  final _templateMaps = <TemplateScope, Set<String>>{};
   final _identities = <_Editor, DraftOwnership>{};
   // Freeze the ownership index only after merging visible and retained
   // bindings. An unrelated editor must not observe a partial set of maps.
@@ -244,7 +246,6 @@ class _Bindings {
     final previous = _bindings[model];
     if (previous != null || restored.isNotEmpty) {
       final prior = previous ?? _Bindings();
-      final current = invalidated.forTemplates(prior.collections);
       bool live(String base, Set<String> reset) =>
           base == '/' ||
           model.hasPath(base) &&
@@ -252,7 +253,12 @@ class _Bindings {
 
       bool retained(TemplateScope? scope, {Set<String>? ruleReset}) {
         for (var owner = scope; owner != null; owner = owner.parent) {
-          if (!live(owner.base, ruleReset ?? current)) return false;
+          final reset =
+              ruleReset ??
+              invalidated.forTemplates(
+                prior._templateMaps[owner] ?? prior.collections,
+              );
+          if (!live(owner.base, reset)) return false;
           final children = surface.componentsModel
               .get(owner.id)
               ?.properties['children'];
@@ -328,8 +334,11 @@ class _Bindings {
       // A visible occurrence under another parent cannot replace a hidden one.
       templates.addAll(prior.templates.followedBy(restored).where(retained));
     }
+    collections.addAll(templates.map((scope) => scope.collection));
     for (final scope in templates) {
-      collections.add(scope.collection);
+      _templateMaps[scope] =
+          previous?._templateMaps[scope] ??
+          draftMaps(scope.base, _owners(scope.base, scope.parent), collections);
       for (final owner in _owners(scope.base, scope.parent)) {
         rows.add(owner.row);
       }
@@ -783,9 +792,10 @@ class FormDrafts {
           (owner) => owner.vacantRows,
         ),
       ],
-      ruleMaps:
-          _bindings[model]?._identities.values.expand((owner) => owner.maps) ??
-          const [],
+      ruleMaps: [
+        ...?_bindings[model]?._identities.values.expand((owner) => owner.maps),
+        ...?_bindings[model]?._templateMaps.values.expand((maps) => maps),
+      ],
     );
     return (
       data: plan.data,
@@ -948,7 +958,10 @@ class FormDrafts {
       templates: {
         if (bindings != null)
           for (final scope in bindings.templates)
-            scope: rows.template(scope, bindings.collections),
+            scope: rows.template(
+              scope,
+              bindings._templateMaps[scope] ?? bindings.collections,
+            ),
       },
     );
   }

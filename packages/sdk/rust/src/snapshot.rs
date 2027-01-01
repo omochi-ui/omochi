@@ -1801,38 +1801,50 @@ pub(crate) fn order_template_components(
         return Ok(());
     };
     let mut candidate = nodes.clone();
-    let mut remaining: Vec<_> = (0..updates.len()).collect();
-    let mut ordered = Vec::with_capacity(updates.len());
-    // A blocked definition can wait for another distinct ID to release
-    // capacity or shorten a mounted path.
-    let mut retries = 10_000;
-    while !remaining.is_empty() {
-        let mut accepted = None;
-        for (position, &index) in remaining.iter().enumerate() {
-            let node = &updates[index];
-            let id = node["id"].as_str().unwrap();
-            let previous = candidate.insert(id, node);
-            let valid = previous.is_some_and(|old| same_traversal(old, node).unwrap_or(false))
-                || validate_template_paths(&candidate, data).is_ok();
-            if valid {
-                accepted = Some(position);
-                break;
-            }
-            if let Some(previous) = previous {
-                candidate.insert(id, previous);
-            } else {
-                candidate.remove(id);
-            }
-            retries -= 1;
-            if retries == 0 {
-                return Err(cause);
-            }
+    let mut remaining: Vec<_> = (0..updates.len()).rev().collect();
+    let mut accepted: Vec<(usize, Option<&Value>, usize)> = Vec::with_capacity(updates.len());
+    let restore = |candidate: &mut HashMap<_, _>, index: usize, previous| {
+        let id = updates[index]["id"].as_str().unwrap();
+        if let Some(previous) = previous {
+            candidate.insert(id, previous);
+        } else {
+            candidate.remove(id);
         }
-        let Some(position) = accepted else {
+    };
+    // Prefer parent-first order. If a legal choice leaves no safe
+    // continuation, undo it and try the next independent definition.
+    let mut position = 0;
+    let mut probes = updates.len() + 10_000;
+    while !remaining.is_empty() {
+        if position == remaining.len() {
+            let Some((index, previous, prior_position)) = accepted.pop() else {
+                return Err(cause);
+            };
+            restore(&mut candidate, index, previous);
+            remaining.insert(prior_position, index);
+            position = prior_position + 1;
+            continue;
+        }
+        if probes == 0 {
             return Err(cause);
-        };
-        ordered.push(remaining.remove(position));
+        }
+        probes -= 1;
+        let index = remaining[position];
+        let node = &updates[index];
+        let id = node["id"].as_str().unwrap();
+        let previous = candidate.insert(id, node);
+        if previous.is_some_and(|old| same_traversal(old, node).unwrap_or(false))
+            || validate_template_paths(&candidate, data).is_ok()
+        {
+            accepted.push((index, previous, position));
+            remaining.remove(position);
+            position = 0;
+        } else {
+            restore(&mut candidate, index, previous);
+            position += 1;
+        }
     }
+    let ordered: Vec<_> = accepted.into_iter().map(|(index, _, _)| index).collect();
     let mut original: Vec<_> = updates.iter_mut().map(std::mem::take).collect();
     for (slot, index) in updates.iter_mut().zip(ordered) {
         *slot = std::mem::take(&mut original[index]);
