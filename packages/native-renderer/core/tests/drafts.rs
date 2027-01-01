@@ -2350,3 +2350,72 @@ fn editing_a_maximum_length_relative_binding_uses_its_resolved_path() {
         }
     }
 }
+
+#[test]
+fn local_and_server_id_changes_retire_the_same_owner() {
+    for local in [false, true] {
+        let mut panel = Panel::default();
+        panel.apply(&json!({"version":"1.0","createSurface":{
+            "surfaceId":"main","catalogId":BASIC_CATALOG,
+            "dataModel":{"groups":[{"id":"A"}],"ext":"initial"},
+            "components":[
+                {"component":"Column","id":"root","children":["list","writer","save"]},
+                {"component":"List","id":"list","children":{"path":"/groups","componentId":"field"}},
+                {"component":"TextField","id":"field","label":"External","value":{"@path":"/ext"}},
+                {"component":"TextField","id":"writer","label":"Id","value":{"@path":"/groups/0/id"}},
+                {"component":"Button","id":"save","child":"label","action":{"event":{"name":"save","context":{"input":{"@path":"/ext"}}}}},
+                {"component":"Text","id":"label","text":"Save"}
+            ]
+        }})).unwrap();
+        panel.edit("main", "field", json!("draft")).unwrap();
+        if local {
+            panel.edit("main", "writer", json!("B")).unwrap();
+        } else {
+            panel.apply(&patch("/groups/0/id", json!("B"))).unwrap();
+        }
+        assert_eq!(
+            panel.action("main", "save").unwrap()["action"]["context"]["input"],
+            "initial",
+            "local={local}"
+        );
+    }
+}
+
+#[test]
+fn local_and_server_ancestor_id_changes_retire_the_same_map() {
+    for local in [false, true] {
+        let mut panel = Panel::default();
+        panel.apply(&json!({"version":"1.0","createSurface":{
+            "surfaceId":"main","catalogId":BASIC_CATALOG,
+            "dataModel":{"parent":{"id":"X","groups":[{}]},"labels":{"id":"A","ja":"initial"}},
+            "components":[
+                {"component":"Column","id":"root","children":["list","writer","field","save"]},
+                {"component":"List","id":"list","children":{"path":"/parent/groups","componentId":"map"}},
+                {"component":"List","id":"map","children":{"path":"/labels","componentId":"label"}},
+                {"component":"TextField","id":"field","label":"External","value":{"@path":"/labels/ja"}},
+                {"component":"TextField","id":"writer","label":"Id","value":{"@path":"/parent/id"}},
+                {"component":"Button","id":"save","child":"label","action":{"event":{"name":"save","context":{"input":{"@path":"/labels"}}}}},
+                {"component":"Text","id":"label","text":"Save"}
+            ]
+        }})).unwrap();
+        panel
+            .apply(
+                &json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
+                    {"component":"Column","id":"root","children":["writer","field","save"]}
+                ]}}),
+            )
+            .unwrap();
+        if local {
+            panel.edit("main", "writer", json!("Y")).unwrap();
+        } else {
+            panel.apply(&patch("/parent/id", json!("Y"))).unwrap();
+        }
+        panel.edit("main", "field", json!("draft")).unwrap();
+        panel.apply(&patch("/labels/id", json!("B"))).unwrap();
+        assert_eq!(
+            panel.action("main", "save").unwrap()["action"]["context"]["input"],
+            json!({"id":"B","ja":"initial"}),
+            "local={local}"
+        );
+    }
+}

@@ -515,16 +515,20 @@ impl PanelHandle {
                     generation = state.next_generation;
                 }
             }
-            let (edited, filled) =
+            let (edited, invalidation) =
                 drafts.edit(confirmed, path, scope, s.input_templates(key), &value)?;
             drafts = edited;
-            if !filled.is_empty() {
+            if !invalidation.paths.is_empty() {
                 generation = state.next_generation;
-                reset.extend(filled);
+                reset.extend(invalidation.paths);
             }
-            if replaces_rows || !reset.is_empty() {
+            let record = invalidation.record.as_ref();
+            if replaces_rows || !reset.is_empty() || record.is_some() {
                 drafts.prune_scopes(confirmed, &s.drafts, &mut reset, s.mounted_rows())?;
-                s.retain_local(&mut local, &drafts, confirmed, &reset, None);
+                s.retain_local(&mut local, &drafts, confirmed, &reset, record);
+            }
+            if let Some(record) = record.filter(|record| s.drafts.replaces_record(record)) {
+                reset.insert(record.path.clone());
             }
         } else {
             local.insert(

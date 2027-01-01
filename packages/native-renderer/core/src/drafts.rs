@@ -140,6 +140,20 @@ pub(super) struct RecordChange {
 }
 
 impl RecordChange {
+    fn at(before: &Value, path: &str, populated: bool) -> Option<Self> {
+        let record = path
+            .strip_suffix("/id")
+            .filter(|record| Drafts::record_candidate(record))?;
+        Some(Self {
+            path: record.to_owned(),
+            first_named_row: fills_named_row(before, record, path, populated),
+        })
+    }
+
+    fn owns(&self, scope: &str) -> bool {
+        !scope.is_empty() && covers(&self.path, scope)
+    }
+
     fn keeps_map(&self, contains: impl Fn(&str) -> bool) -> bool {
         contains(&self.path)
             || self.first_named_row
@@ -155,6 +169,17 @@ impl Ownership {
         record
             .filter(|change| !change.keeps_map(|path| self.maps.contains(path)))
             .map(|change| change.path.as_str())
+    }
+
+    fn replaced_scopes<'a>(
+        &self,
+        record: Option<&RecordChange>,
+        mut scopes: impl Iterator<Item = &'a str>,
+    ) -> bool {
+        record.is_some_and(|change| {
+            !change.keeps_map(|path| self.maps.contains(path))
+                && scopes.any(|scope| change.owns(scope))
+        })
     }
 
     fn external_to_filled_row(&self, target: &str, filled: &BTreeSet<String>) -> bool {
@@ -333,7 +358,9 @@ impl Drafts {
 
     fn retire_collection_owners(&mut self, retired: &BTreeSet<String>) {
         if !retired.is_empty() {
-            self.retain_collections(|source| !invalidated(retired, &source.scope));
+            self.retain_collections(|source| {
+                source.scope.is_empty() || !invalidated(retired, &source.scope)
+            });
         }
     }
 
@@ -603,6 +630,17 @@ impl Drafts {
         !optional_equal(id(self.current(confirmed, path)), id(next))
     }
 
+    fn local_record_change(
+        &self,
+        confirmed: &Value,
+        path: &str,
+        value: &Value,
+    ) -> Option<RecordChange> {
+        let first_id = !value.is_null() && id(self.current(confirmed, path)).is_none();
+        RecordChange::at(confirmed, path, first_id)
+            .filter(|_| self.id_changed(confirmed, path, Some(value)))
+    }
+
     pub fn changes_identity<'a>(
         &'a self,
         confirmed: &Value,
@@ -610,20 +648,13 @@ impl Drafts {
         value: &Value,
         local: impl Iterator<Item = &'a Ownership>,
     ) -> bool {
-        let Some(record) = path.strip_suffix("/id") else {
-            return false;
-        };
-        let change = RecordChange {
-            path: record.to_owned(),
-            first_named_row: fills_named_row(confirmed, record, path, !value.is_null())
-                && id(self.current(confirmed, path)).is_none(),
-        };
-        self.id_changed(confirmed, path, Some(value))
-            && ((Self::record_candidate(record)
-                && !change.keeps_map(|path| self.collections.contains_key(path)))
-                || self
-                    .ownerships(local)
-                    .any(|owner| owner.local_ids.contains(path)))
+        self.local_record_change(confirmed, path, value)
+            .is_some_and(|change| {
+                self.replaces_record(&change)
+                    || self
+                        .ownerships(local)
+                        .any(|owner| owner.local_ids.contains(path))
+            })
     }
 
     fn remember_retired_map_row(&mut self, path: &str) -> bool {
@@ -893,7 +924,7 @@ impl Drafts {
         scope: &str,
         templates: Vec<Template>,
         value: &Value,
-    ) -> Result<(Self, BTreeSet<String>), String> {
+    ) -> Result<(Self, Invalidation), String> {
         let path = absolute("", path);
         for (key, entry) in &self.edits {
             if key != &path
@@ -903,7 +934,14 @@ impl Drafts {
                 return Err("conflicting row for nested input".into());
             }
         }
-        let changed = path.ends_with("/id") && self.id_changed(confirmed, &path, Some(value));
+        let change = self.local_record_change(confirmed, &path, value);
+        // A write from a different row can disappear when that row is
+        // replaced. Its temporary ID only owns edits made while it is shown.
+        let record = change.as_ref().filter(|change| {
+            scope.is_empty()
+                || owning_rows(scope, &templates)
+                    .any(|row| covers(row, &change.path) || covers(&change.path, row))
+        });
         let before = self.compose(confirmed.clone())?;
         let vacancies: Vec<_> = self
             .vacancies_before(&before, &path)
@@ -915,7 +953,8 @@ impl Drafts {
         let count = self.edits.len();
         self.edits.retain(|key, edit| {
             !covers(&path, key)
-                && !(changed && edit.ownership.local_ids.contains(&path))
+                && !(change.is_some() && edit.ownership.local_ids.contains(&path))
+                && !edit.ownership.replaced_scopes(record, edit.scopes())
                 && !edit.ownership.external_to_filled_row(key, &filled)
         });
         if self.edits.len() != count {
@@ -938,15 +977,26 @@ impl Drafts {
             .filter(|(binding, rule)| {
                 !covers(&path, &binding.path)
                     && self.touches(&binding.path)
-                    && !(changed && rule.ownership.local_ids.contains(&path))
+                    && !(change.is_some() && rule.ownership.local_ids.contains(&path))
+                    && !rule.ownership.replaced_scopes(record, binding.scopes())
                     && !rule
                         .ownership
                         .external_to_filled_row(&binding.path, &filled)
             })
             .collect();
         self.retire_collection_owners(&filled);
+        if let Some(record) = record.filter(|record| self.replaces_record(record)) {
+            self.retain_collections(|source| !record.owns(&source.scope));
+        }
         self.check_size()?;
-        Ok((self, filled))
+        Ok((
+            self,
+            Invalidation {
+                paths: filled,
+                record: record.cloned(),
+                ..Default::default()
+            },
+        ))
     }
 
     // A child can undo the last difference in a larger local write.
@@ -1082,15 +1132,13 @@ impl Drafts {
                 })
                 .map(str::to_owned),
         );
-        let id_record = path
-            .strip_suffix("/id")
-            .filter(|record| Self::record_candidate(record));
+        let id_change = RecordChange::at(
+            before,
+            &path,
+            after.pointer(&path).is_some_and(|value| !value.is_null()),
+        );
         let displayed_id_changed =
-            id_record.is_some() && self.id_changed(before, &path, after.pointer(&path));
-        let id_change = id_record.map(|record| RecordChange {
-            path: record.to_owned(),
-            first_named_row: fills_row(record),
-        });
+            id_change.is_some() && self.id_changed(before, &path, after.pointer(&path));
         let changed_record = id_change.as_ref().filter(|change| {
             // Confirming the original ID revokes callbacks captured while a
             // temporary ID was displayed, but preserves older record edits.
