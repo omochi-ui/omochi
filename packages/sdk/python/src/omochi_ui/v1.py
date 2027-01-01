@@ -590,8 +590,17 @@ def properties(
                     site.startswith(record_path + ".") for site in binding_sites
                 ):
                     path = record_path
+                name = path + ".~6." + segment(value["call"]) if call else None
+                selected = (
+                    name
+                    if name
+                    and any(site.startswith(name + ".") for site in binding_sites)
+                    else None
+                )
                 for key, item in value.items():
                     check_bindings(field_path(path, key), item)
+                    if selected:
+                        check_bindings(field_path(selected, key), item)
 
     def encode(path: str, value: Any) -> Any:
         kind = custom.get(path)
