@@ -921,8 +921,6 @@ def _relative_binding_depth(node: dict[str, Any]) -> int:
 
 
 def _validate_template_paths(nodes: dict[str, dict[str, Any]], data: Any) -> None:
-    if not any(isinstance(node.get("children"), dict) for node in nodes.values()):
-        return
     pending: list[tuple[str, list[str]]] = []
     count = 0
 
@@ -975,6 +973,9 @@ def _validate_template_paths(nodes: dict[str, dict[str, Any]], data: Any) -> Non
 def _validate_template_data_updates(
     nodes: dict[str, dict[str, Any]], data: Any, updates: list[dict[str, Any]]
 ) -> Any:
+    has_template = any(
+        isinstance(node.get("children"), dict) for node in nodes.values()
+    )
     for update in updates:
         path, value = update["path"], update["value"]
         if isinstance(value, (str, bool, int, float)) and isinstance(
@@ -982,8 +983,57 @@ def _validate_template_data_updates(
         ):
             continue
         data = _update_at_pointer(data, path, value is not None, value, True)
-        _validate_template_paths(nodes, data)
+        if has_template:
+            _validate_template_paths(nodes, data)
     return data
+
+
+def _template_updates_commute(data: Any, left: str, right: str) -> bool:
+    if "/" in (left, right):
+        return False
+    left_parts, right_parts = _pointer_parts(left), _pointer_parts(right)
+    for at, (a, b) in enumerate(zip(left_parts, right_parts)):
+        if a != b:
+            return isinstance(_read_template_model(data, left_parts[:at]), dict)
+    return False
+
+
+def _order_template_components(
+    nodes: dict[str, dict[str, Any]], data: Any, updates: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    def edges(node: dict[str, Any]) -> tuple[Any, ...]:
+        children = node.get("children")
+        return (
+            *_ordinary_children(node),
+            children if isinstance(children, dict) else None,
+        )
+
+    def validate(order: list[dict[str, Any]]) -> None:
+        candidate = nodes.copy()
+        pending = False
+        for node in order:
+            previous = candidate.get(node["id"])
+            if previous is not None and edges(previous) == edges(node):
+                candidate[node["id"]] = node
+                continue
+            # New definitions can only increase expansion. Before a change
+            # that might remove mounted edges, check the staged prefix.
+            if previous is not None and pending:
+                _validate_template_paths(candidate, data)
+            candidate[node["id"]] = node
+            pending = True
+        if pending:
+            _validate_template_paths(candidate, data)
+
+    try:
+        validate(updates)
+        return updates
+    except ValueError:
+        # Flattening usually emits children first. Changing parents first
+        # can remove stale reachability before a child expands.
+        reverse = updates[::-1]
+        validate(reverse)
+        return reverse
 
 
 def _validate_basic_tree(

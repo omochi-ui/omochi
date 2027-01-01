@@ -1386,7 +1386,6 @@ export function validateTemplatePaths(
   nodes: ReadonlyMap<string, Record<string, unknown>>,
   data: unknown,
 ) {
-  if (![...nodes.values()].some((node) => record(node.children))) return;
   const limit = 10_000;
   const pending: [string, readonly string[]][] = [];
   let count = 0;
@@ -1447,13 +1446,75 @@ export function validateTemplateDataUpdates(
     typeof value === 'string' ||
     typeof value === 'number' ||
     typeof value === 'boolean';
+  const hasTemplate = [...nodes.values()].some((node) => record(node.children));
   for (const { path, value } of updates) {
     if (scalar(value) && scalar(readTemplateModel(data, v1PointerParts(path))))
       continue;
     data = updateAtPointer(data, path, value !== null, value, true);
-    validateTemplatePaths(nodes, data);
+    if (hasTemplate) validateTemplatePaths(nodes, data);
   }
   return data;
+}
+
+export function templateUpdatesCommute(
+  data: unknown,
+  left: string,
+  right: string,
+) {
+  if (left === '/' || right === '/') return false;
+  const a = pointerParts(left);
+  const b = pointerParts(right);
+  const at = a.findIndex((part, i) => i < b.length && part !== b[i]);
+  return at >= 0 && record(readTemplateModel(data, a.slice(0, at)));
+}
+
+export function orderTemplateComponents<T extends Record<string, unknown>>(
+  nodes: ReadonlyMap<string, T>,
+  data: unknown,
+  updates: T[],
+): T[] {
+  function edges(node: T) {
+    const result: [string, string | undefined][] = [];
+    basicChildren(node, (id, path) => result.push([id, path]));
+    return result;
+  }
+  function validate(order: T[]) {
+    const candidate = new Map(nodes);
+    let pending = false;
+    for (const node of order) {
+      const id = node.id as string;
+      const previous = candidate.get(id);
+      if (previous) {
+        const before = edges(previous);
+        const after = edges(node);
+        if (
+          before.length === after.length &&
+          before.every(
+            ([id, path], i) => id === after[i]![0] && path === after[i]![1],
+          )
+        ) {
+          candidate.set(id, node);
+          continue;
+        }
+        // New definitions only grow expansion. Check the staged prefix
+        // before a changed definition can remove mounted edges.
+        if (pending) validateTemplatePaths(candidate, data);
+      }
+      candidate.set(id, node);
+      pending = true;
+    }
+    if (pending) validateTemplatePaths(candidate, data);
+  }
+  try {
+    validate(updates);
+    return updates;
+  } catch {
+    // Flattening normally emits children first. Updating parents first
+    // can remove stale reachability before a child expands.
+    const reverse = [...updates].reverse();
+    validate(reverse);
+    return reverse;
+  }
 }
 
 // Revisit boolean consumers after the enclosing template paths are known.

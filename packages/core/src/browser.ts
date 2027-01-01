@@ -36,6 +36,8 @@ export {
   validMetadata,
   validateReplayDepth,
   validateTemplatePaths,
+  orderTemplateComponents,
+  templateUpdatesCommute,
   validateTemplateDataUpdates,
   type ParsedSurfaceMessage,
   type V1Message,
