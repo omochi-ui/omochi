@@ -31,7 +31,8 @@
       ]}
     ]},
     "prospectiveBefore": {"rows":[],"labels":{}},
-    "prospectiveAfter": {"rows":[],"labels":{"id":9007199254740992}},
+    "prospectiveAfter": {"rows":[],"labels":{"id":9007199254740992},"n":0},
+    "prospectiveConfirmed": {"rows":[],"labels":{"id":9007199254740992},"n":1},
     "hidden": {"labels":{"id":9007199254740992},"n":0},
     "confirmed": {"labels":{"id":9007199254740992},"n":1},
     "beforeRedirect": {"profile":{"rows":[{"id":123,"name":"Old"}]}},

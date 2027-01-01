@@ -1378,6 +1378,7 @@ def _has_unsafe_row_id(
     components: dict[str, dict[str, Any]],
     scopes: dict[str, IndexScope],
     live_maps: Callable[[], set[str]],
+    inherited: set[str] | None = None,
 ) -> bool:
     def child(path: str, key: str) -> str:
         return path + "/" + key.replace("~", "~0").replace("/", "~1")
@@ -1408,7 +1409,7 @@ def _has_unsafe_row_id(
             components,
             scopes,
             data,
-            set(),
+            inherited or set(),
             locals_,
             lambda _id, _base, path, _owners: unsafe.discard(path),
         )
@@ -1607,6 +1608,11 @@ class Reconciler:
                         surface.components,
                         surface.scopes,
                         live_maps,
+                        {
+                            p
+                            for p in surface.inputs.rows
+                            if _json_equal(_lookup(surface.data, p), _lookup(data, p))
+                        },
                     ):
                         return
                 except DeclarationError:

@@ -1299,13 +1299,14 @@ test('drafts survive loading screens and each intermediate row update', () => {
     root: maps.prospectiveWriter,
     data: maps.prospectiveBefore,
   });
-  assert.ok(
-    prospective.render({
-      ...form,
-      root: maps.prospectiveRoot,
-      data: maps.prospectiveAfter,
-    }).length,
-  );
+  const prospect = {
+    ...form,
+    root: maps.prospectiveRoot,
+    data: maps.prospectiveAfter,
+  };
+  assert.ok(prospective.render(prospect).length);
+  prospective.syncData(prospect.surfaceId, maps.prospectiveConfirmed);
+  assert.deepEqual(patches(prospective.render(prospect)), [['/n', 0]]);
   const hiddenRuntime = new Reconciler([], '1.0');
   const mounted = { ...form, root: maps.readOnlyRoot, data: maps.hidden };
   hiddenRuntime.render(mounted);

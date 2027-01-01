@@ -482,11 +482,18 @@ impl Reconciler {
             ]);
         }
         if self.version == WireVersion::V1
-            && has_unsafe_row_id(&after, &declaration.locals, &components, &scopes, || {
-                let mut maps = registration_paths(&protection.inputs.map_bindings);
-                maps.extend(protection.live_maps.iter().cloned());
-                maps
-            })?
+            && has_unsafe_row_id(
+                &after,
+                &declaration.locals,
+                &components,
+                &scopes,
+                &BTreeSet::new(),
+                || {
+                    let mut maps = registration_paths(&protection.inputs.map_bindings);
+                    maps.extend(protection.live_maps.iter().cloned());
+                    maps
+                },
+            )?
         {
             return Err(Error::Declaration(
                 "use a string for an integer row ID outside the safe range".into(),
@@ -537,6 +544,15 @@ impl Reconciler {
                     &surface.locals,
                     &surface.components,
                     &surface.scopes,
+                    &surface
+                        .inputs
+                        .rows
+                        .iter()
+                        .filter(|path| {
+                            optional_equal(surface.data.pointer(path), data.pointer(path))
+                        })
+                        .cloned()
+                        .collect(),
                     || {
                         let mut retained = InputHistory {
                             map_bindings: surface.inputs.map_bindings.clone(),
@@ -1821,6 +1837,7 @@ fn has_unsafe_row_id(
     locals: &BTreeMap<String, LocalDeclaration>,
     components: &BTreeMap<String, JsonObject>,
     scopes: &BTreeMap<String, crate::v1::IndexScope>,
+    inherited: &BTreeSet<String>,
     live_maps: impl FnOnce() -> BTreeSet<String>,
 ) -> Result<bool> {
     let child =
@@ -1861,7 +1878,7 @@ fn has_unsafe_row_id(
             components,
             scopes,
             data,
-            &BTreeSet::new(),
+            inherited,
             locals,
             &mut SparseRanges::new(),
             |_, _, path, _| {

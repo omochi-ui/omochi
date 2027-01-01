@@ -883,14 +883,15 @@ fn draft_delivery() {
             &maps["prospectiveBefore"],
         ))
         .unwrap();
-    assert!(
-        !prospective
-            .render(declaration(
-                &maps["prospectiveRoot"],
-                &maps["prospectiveAfter"]
-            ))
-            .unwrap()
-            .is_empty()
+    let prospect = declaration(&maps["prospectiveRoot"], &maps["prospectiveAfter"]);
+    assert!(!prospective.render(prospect.clone()).unwrap().is_empty());
+    prospective.sync_data(
+        "main",
+        maps["prospectiveConfirmed"].as_object().unwrap().clone(),
+    );
+    assert_eq!(
+        prospective.render(prospect).unwrap()[0]["updateDataModel"],
+        json!({"surfaceId":"main", "path":"/n", "value":0})
     );
     let mut reconciler = Reconciler::with_version([], WireVersion::V1);
     reconciler

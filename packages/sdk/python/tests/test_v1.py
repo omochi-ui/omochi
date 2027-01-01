@@ -1187,14 +1187,16 @@ class WireTests(unittest.TestCase):
             cases["prospectiveBefore"],
         )
         prospective.render(writer)
-        self.assertTrue(
-            prospective.render(
-                replace(
-                    writer,
-                    root=node(cases["prospectiveRoot"]),
-                    data=cases["prospectiveAfter"],
-                )
-            )
+        prospect = replace(
+            writer,
+            root=node(cases["prospectiveRoot"]),
+            data=cases["prospectiveAfter"],
+        )
+        self.assertTrue(prospective.render(prospect))
+        prospective.sync_data("main", cases["prospectiveConfirmed"])
+        self.assertEqual(
+            [m["updateDataModel"] for m in prospective.render(prospect)],
+            [{"surfaceId": "main", "path": "/n", "value": 0}],
         )
         r = Reconciler(version="1.0")
         mounted = Declaration(

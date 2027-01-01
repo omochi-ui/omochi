@@ -1,5 +1,6 @@
 import {
   ambiguousRows,
+  canonicalRow,
   replacedRowValue,
   isArrayIndex,
   planDataPatch,
@@ -303,7 +304,7 @@ function inputPaths(
   components: Map<string, JsonObject>,
   scopes: Map<string, IndexScope>,
   data: JsonObject,
-  inherited: Set<string>,
+  inherited: ReadonlySet<string>,
   locals: Declaration['locals'],
   register: (
     template: string,
@@ -1236,6 +1237,137 @@ function ownerReplayIndices(
   );
 }
 
+function replayTemplateOwners(
+  history: InputHistory,
+  initial: JsonObject,
+  changes: DataChange[],
+  checkpoints: Set<number>,
+  last: number,
+) {
+  type Chain = MapBinding[];
+  const active = new Set<Chain>();
+  const owners = new Map<string, Set<Chain>>();
+  const maps = new Map<string, number>();
+  const identities = new Map<string, Map<string, Set<number>>>();
+  function indexBindings() {
+    active.clear();
+    owners.clear();
+    maps.clear();
+    identities.clear();
+    for (const chain of history.mapBindings) {
+      active.add(chain);
+      const collection = chain.at(-1)![2];
+      maps.set(collection, (maps.get(collection) ?? 0) + 1);
+      for (const [, base] of chain)
+        for (const row of prefixes(base)) {
+          const bindings = owners.get(row) ?? new Set<Chain>();
+          bindings.add(chain);
+          owners.set(row, bindings);
+        }
+    }
+  }
+  function group(
+    buckets: Map<string, Set<number>>,
+    signature: string,
+    index: number,
+  ) {
+    const siblings = buckets.get(signature) ?? new Set<number>();
+    siblings.add(index);
+    buckets.set(signature, siblings);
+    return siblings;
+  }
+  function retire(row: string) {
+    for (const chain of owners.get(row) ?? []) {
+      if (!active.delete(chain)) continue;
+      const collection = chain.at(-1)![2];
+      const count = maps.get(collection)! - 1;
+      if (count) maps.set(collection, count);
+      else maps.delete(collection);
+    }
+    owners.delete(row);
+  }
+
+  indexBindings();
+  let applied = clone(initial);
+  for (let index = 0; index <= last && active.size; index++) {
+    const { path, value } = changes[index]!;
+    const checked = checkpoints.has(index);
+    const parents = ancestorsOf(path).map(
+      (parent) => [parent, lookup(applied, parent)] as const,
+    );
+    const old = lookup(applied, path);
+    if (
+      path !== '/' &&
+      value !== undefined &&
+      (value === null || typeof value !== 'object') &&
+      (old == null || typeof old !== 'object') &&
+      !path.endsWith('/id') &&
+      !owners.has(path) &&
+      parents.every(([, node]) => node != null && typeof node === 'object')
+    ) {
+      // Scalar writes within existing containers only affect the equality
+      // signature of the enclosing array rows.
+      const touched = parents.flatMap(([parent, rows]) => {
+        if (!Array.isArray(rows)) return [];
+        const key = path.slice(parent.length + 1).split('/', 1)[0]!;
+        if (!isArrayIndex(key)) return [];
+        const position = Number(key);
+        const row = rows[position];
+        if (!object(row)) return [];
+        let buckets = identities.get(parent);
+        if (!buckets) {
+          buckets = new Map();
+          identities.set(parent, buckets);
+          rows.forEach((item, i) => {
+            if (object(item)) group(buckets!, canonicalRow(item), i);
+          });
+        }
+        return [{ parent, rows, position, before: canonicalRow(row), buckets }];
+      });
+      applied = updateOwnedV1Model(applied, path, value) as JsonObject;
+      const collisions = new Set<string>();
+      for (const { parent, rows, position, before, buckets } of touched) {
+        const row = rows[position]!;
+        const after = canonicalRow(row);
+        if (before === after) continue;
+        const prior = buckets.get(before)!;
+        prior.delete(position);
+        if (!prior.size) buckets.delete(before);
+        const siblings = group(buckets, after, position);
+        if (checked && siblings.size > 1) {
+          const paths = [...siblings].map((i) => parent + '/' + i);
+          if (
+            rowId(row) === undefined ||
+            paths.some(
+              (key) => maps.has(key) || key === '/inputs' || key === '/$local',
+            )
+          )
+            for (const key of paths) collisions.add(key);
+        }
+      }
+      // All collisions in a write see the same captured map registrations.
+      for (const row of collisions) retire(row);
+    } else if (checked) {
+      history.mapBindings = [...active];
+      const next = planDataPatch(
+        applied,
+        path,
+        value !== undefined,
+        value,
+        true,
+        'literal',
+      ).materialize() as JsonObject;
+      retainTemplates(history, applied, next, true);
+      indexBindings();
+      applied = next;
+    } else {
+      applied = updateOwnedV1Model(applied, path, value) as JsonObject;
+      identities.clear();
+    }
+  }
+  history.mapBindings = [...active];
+}
+
 function finishInputs(
   inputs: InputHistory,
   changes: DataChange[],
@@ -1456,6 +1588,7 @@ function hasUnsafeRowId(
   components: Map<string, JsonObject>,
   scopes: Map<string, IndexScope>,
   liveMaps: () => ReadonlySet<string>,
+  inherited: ReadonlySet<string> = new Set(),
 ): boolean {
   const child = (path: string, key: string) =>
     path + '/' + key.replaceAll('~', '~0').replaceAll('/', '~1');
@@ -1484,7 +1617,7 @@ function hasUnsafeRowId(
       components,
       scopes,
       data,
-      new Set(),
+      inherited,
       locals,
       (_id, _base, path) => unsafe.delete(path),
     );
@@ -1645,25 +1778,13 @@ export class Reconciler {
             ...emptyInputs(),
             mapBindings: protection.registered,
           };
-          let applied = clone(previous.data);
-          for (let i = 0; i <= checkpoints.at(-1)!; i++) {
-            const { path, value } = changes[i]!;
-            if (!replay.mapBindings.length) break;
-            if (!selected.has(i)) {
-              applied = updateOwnedV1Model(applied, path, value) as JsonObject;
-              continue;
-            }
-            const next = planDataPatch(
-              applied,
-              path,
-              value !== undefined,
-              value,
-              true,
-              'literal',
-            ).materialize() as JsonObject;
-            retainTemplates(replay, applied, next, true);
-            applied = next;
-          }
+          replayTemplateOwners(
+            replay,
+            previous.data,
+            changes,
+            selected,
+            checkpoints.at(-1)!,
+          );
           const retained = new Set(
             replay.mapBindings.map((chain) => JSON.stringify(chain)),
           );
@@ -1745,6 +1866,11 @@ export class Reconciler {
                   retained.mapBindings.map((chain) => chain.at(-1)![2]),
                 );
               },
+              new Set(
+                [...surface.inputs.rows].filter((path) =>
+                  equal(lookup(surface.data, path), lookup(data, path)),
+                ),
+              ),
             )
           )
             return;
