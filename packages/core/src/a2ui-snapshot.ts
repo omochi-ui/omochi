@@ -1462,8 +1462,8 @@ export function templateUpdatesCommute(
   right: string,
 ) {
   if (left === '/' || right === '/') return false;
-  const a = pointerParts(left);
-  const b = pointerParts(right);
+  const a = v1PointerParts(left);
+  const b = v1PointerParts(right);
   const at = a.findIndex((part, i) => i < b.length && part !== b[i]);
   return at >= 0 && record(readTemplateModel(data, a.slice(0, at)));
 }
