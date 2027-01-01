@@ -1367,25 +1367,39 @@ test('a mounted constraint reports an oversized draft without unmounting the sur
   await view.save(0, '3');
 });
 
-for (const count of [1, 400]) {
-  test(`named rows retain their capacity guard until their collection is removed (rows=${count})`, async (t) => {
+for (const [count, topology] of [
+  [1, 'single'],
+  [400, 'single'],
+  [400, 'nested'],
+  [400, 'siblings'],
+] as const) {
+  test(`named rows retain their capacity guard until their collection is removed (${topology}, rows=${count})`, async (t) => {
     const path = '/$local/book';
     const value = { '@path': path };
     const number = 'n'.repeat(110);
     const list = { id: 'list', component: 'Column', children: [] };
+    const second = { ...list, id: 'second' };
+    const rows = Object.fromEntries(
+      Array.from({ length: count }, (_, index) => [`A${index}`, null]),
+    );
     const view = fieldView(
       'initial',
       { ...rawInput(path), id: 'when' },
       {
-        items: Object.fromEntries(
-          Array.from({ length: count }, (_, index) => [`A${index}`, null]),
-        ),
+        items: rows,
+        other: rows,
+        outer: { A: {} },
       },
     );
     t.after(view.dispose);
     view.replace([
-      { id: 'root', component: 'Column', children: ['when', 'list', 'save'] },
+      {
+        id: 'root',
+        component: 'Column',
+        children: ['when', 'list', 'second', 'save'],
+      },
       list,
+      second,
       {
         id: number,
         component: 'TextField',
@@ -1396,20 +1410,39 @@ for (const count of [1, 400]) {
     ]);
     await view.type('draft');
     view.model.set('/pad', '1'.repeat(4 * 1024 * 1024 - 96));
-    view.replace([
-      { ...list, children: { componentId: number, path: '/items' } },
-    ]);
+    view.replace(
+      topology === 'nested'
+        ? [
+            { ...list, children: { componentId: 'second', path: '/outer' } },
+            { ...second, children: { componentId: number, path: '/items' } },
+          ]
+        : [
+            { ...list, children: { componentId: number, path: '/items' } },
+            ...(topology === 'siblings'
+              ? [
+                  {
+                    ...second,
+                    children: { componentId: number, path: '/other' },
+                  },
+                ]
+              : []),
+          ],
+    );
     await view.settle();
     expect(view.errors).toContain(
       new core.SessionFault('CapacityExceeded').message,
     );
     await view.submit('draft', true);
-    view.replace([list]);
+    view.replace([list, second]);
     await view.settle();
     await view.submit('draft', true);
     view.update('/items/A0/id', 'A');
     await view.submit('draft', true);
     view.update('/items', {});
+    if (topology === 'siblings') {
+      await view.submit('draft', true);
+      view.update('/other', {});
+    }
     view.update('/pad', '');
     await view.submit('draft');
   });
