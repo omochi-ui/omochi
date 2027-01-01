@@ -183,7 +183,9 @@ function restoreDraftControls(host: HTMLElement, type: string, value: unknown) {
     ) {
       input.checked = Array.isArray(value)
         ? value.includes(input.value)
-        : value === true;
+        : typeof value === 'string'
+          ? input.value === value
+          : value === true;
     } else if (type !== 'ChoicePicker') {
       input.value = displayText(value);
     }
