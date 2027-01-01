@@ -99,7 +99,9 @@
       { "condition": { "call": "omochiMergeObjects", "args": { "objects": [{ "path": "/result" }] }, "returnType": "validationResult" } }
     ]
   } },
+  "unknownUrlRoot": {"key":"root","component":"Button","props":{"action":{"functionCall":{"call":"openUrl","args":{"url":{"call":"myCheck","args":{"value":"x"},"returnType":"any"}},"returnType":"void"}}},"slots":[{"kind":"single","path":"/child","nodes":[{"key":"label","component":"Text","props":{"text":"Open"}}]}]},
   "invalidRoots": [
+    {"key":"root","component":"Button","props":{"action":{"functionCall":{"call":"openUrl","args":{"url":{"path":"/"}},"returnType":"void"}}},"slots":[{"kind":"single","path":"/child","nodes":[{"key":"label","component":"Text","props":{"text":"Open"}}]}]},
     {"key":"root","component":"Button","props":{"action":{"functionCall":{"call":"openUrl","args":{"url":{"call":"myCheck","args":{"value":"x"},"returnType":"boolean"}},"returnType":"void"}}},"slots":[{"kind":"single","path":"/child","nodes":[{"key":"label","component":"Text","props":{"text":"Open"}}]}]},
     {"key":"root","component":"Button","props":{"action":{"event":{"name":"save","context":{"input":{"call":"omochiMergeObjects","args":{"objects":[{"path":"/p"},{"call":"myCheck","args":{"value":"x"},"returnType":"validationResult"}]}},"ok":{"path":"/p/valid"}}}}},"slots":[{"kind":"single","path":"/child","nodes":[{"key":"label","component":"Text","props":{"text":"Save"}}]}]},
     {"key": "root", "component": "TextField", "props": {"label": "Name", "value": "", "checks": [{"condition": {"call": "omochiMergeObjects", "args": {"objects": [{"path": "r"}, {"path": "/r"}]}}}]}},
@@ -247,6 +249,7 @@
     }
   },
   "invalidComponents": [
+    {"id":"root","component":"Button","child":"item","action":{"functionCall":{"@call":"openUrl","args":{"url":{"@path":"/"}}}}},
     {"id":"root","component":"Button","child":"item","action":{"functionCall":{"@call":"openUrl","args":{"url":{"@call":"not","args":{"value":true}}}}}},
     {"id":"root","component":"Text","text":{"@call":"pluralize","args":{"value":{"@path":"/p"},"other":{"@path":"/p/name"}}}},
     {"id":"root","component":"Button","child":"item","action":{"functionCall":{"@call":"openUrl","args":{"url":"https://[broken/"}}}},
