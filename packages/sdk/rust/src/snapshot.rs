@@ -424,18 +424,12 @@ fn child_id(value: &Value) -> bool {
     value.as_str().is_some_and(crate::valid_identifier)
 }
 
-fn valid_clock_bound(value: &Value) -> bool {
+fn valid_calendar_date(text: &str) -> bool {
     use std::sync::LazyLock;
     static DATE: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"^([0-9]{4})-([0-9]{2})-([0-9]{2})").unwrap());
-    static TIME: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]+)?(?:[Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])$").unwrap()
-    });
-    let Some(text) = value.as_str() else {
-        return basic_expression(value, "string");
-    };
+        LazyLock::new(|| regex::Regex::new(r"^([0-9]{4})-([0-9]{2})-([0-9]{2})$").unwrap());
     let Some(parts) = DATE.captures(text) else {
-        return TIME.is_match(text);
+        return false;
     };
     let year: u32 = parts[1].parse().unwrap();
     let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
@@ -446,11 +440,30 @@ fn valid_clock_bound(value: &Value) -> bool {
         "01" | "03" | "05" | "07" | "08" | "10" | "12" => "31",
         _ => return false,
     };
-    year != 0
-        && &parts[3] != "00"
-        && &parts[3] <= days
-        && (text.len() == 10
-            || (matches!(text.as_bytes()[10], b'T' | b't' | b' ') && TIME.is_match(&text[11..])))
+    year != 0 && &parts[3] != "00" && &parts[3] <= days
+}
+
+fn valid_clock_time(text: &str) -> bool {
+    use std::sync::LazyLock;
+    static TIME: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]+)?(?:[Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])$").unwrap()
+    });
+    TIME.is_match(text)
+}
+
+fn valid_date_time(text: &str, separators: &[u8]) -> bool {
+    text.as_bytes()
+        .get(10)
+        .is_some_and(|separator| separators.contains(separator))
+        && valid_calendar_date(&text[..10])
+        && valid_clock_time(&text[11..])
+}
+
+fn valid_clock_bound(value: &Value) -> bool {
+    let Some(text) = value.as_str() else {
+        return basic_expression(value, "string");
+    };
+    valid_calendar_date(text) || valid_clock_time(text) || valid_date_time(text, b"Tt ")
 }
 
 fn valid_children(value: &Value) -> bool {
@@ -1901,42 +1914,6 @@ pub(crate) fn validate_message_surface_id(message: &Value) -> Result<()> {
     Ok(())
 }
 
-// Validate the wire grammar before jiff, which also accepts extensions such
-// as comma fractions and 24-hour offsets. Precision is not limited on wire.
-fn valid_timestamp(value: &str) -> bool {
-    let Some(main) = value.get(..19) else {
-        return false;
-    };
-    if !main.is_ascii()
-        || !main.as_bytes().iter().enumerate().all(|(i, c)| match i {
-            4 | 7 => *c == b'-',
-            10 => matches!(c, b't' | b'T'),
-            13 | 16 => *c == b':',
-            _ => c.is_ascii_digit(),
-        })
-        || &main[17..] >= "60"
-        || main.parse::<jiff::civil::DateTime>().is_err()
-    {
-        return false;
-    }
-    let mut suffix = &value[19..];
-    if let Some(rest) = suffix.strip_prefix('.') {
-        suffix = rest.trim_start_matches(|c: char| c.is_ascii_digit());
-        if suffix.len() == rest.len() {
-            return false;
-        }
-    }
-    match suffix.as_bytes() {
-        [b'Z' | b'z'] => true,
-        [b'+' | b'-', h1, h2, b':', m1, m2] => {
-            [h1, h2, m1, m2].iter().all(|c| c.is_ascii_digit())
-                && &suffix[1..3] < "24"
-                && &suffix[4..] < "60"
-        }
-        _ => false,
-    }
-}
-
 pub fn validate_client(
     message: &Map<String, Value>,
     owns: impl Fn(&str) -> bool,
@@ -1992,7 +1969,7 @@ pub fn validate_client(
         || !action
             .get("timestamp")
             .and_then(Value::as_str)
-            .is_some_and(valid_timestamp)
+            .is_some_and(|timestamp| valid_date_time(timestamp, b"Tt"))
         || action.get("userMessage").is_some_and(|v| !v.is_string())
         || action.get("catalogId").is_some_and(|v| v != catalog)
     {

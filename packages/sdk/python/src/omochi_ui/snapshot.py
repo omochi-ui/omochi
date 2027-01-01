@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-from datetime import date
 from graphlib import TopologicalSorter
 from typing import Any, Callable
 
@@ -21,6 +20,9 @@ from .v1 import (
     _non_condition_call,
     _operand_args,
     _Path,
+    _valid_calendar_date,
+    _valid_clock_time,
+    _valid_date_time,
     _valid_pattern,
     _wire_expression,
     valid_metadata,
@@ -279,23 +281,10 @@ def _child_id(value: Any) -> bool:
 def _valid_clock_bound(value: Any) -> bool:
     if not isinstance(value, str):
         return _basic_expression(value, "string")
-    if re.match(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
-        try:
-            date.fromisoformat(value[:10])
-        except ValueError:
-            return False
-        if len(value) == 10:
-            return True
-        if value[10] not in "Tt ":
-            return False
-        value = value[11:]
     return (
-        re.fullmatch(
-            r"(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:[Zz]|[+-](?:[01]\d|2[0-3]):[0-5]\d)",
-            value,
-            re.ASCII,
-        )
-        is not None
+        _valid_calendar_date(value)
+        or _valid_clock_time(value)
+        or _valid_date_time(value, "Tt ")
     )
 
 
