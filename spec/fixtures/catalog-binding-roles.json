@@ -53,6 +53,7 @@
         "label": {
           "$ref": "https://example.com/library.json#/$defs/DynamicString"
         },
+        "rule": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/CheckRule" },
         "name": {
           "description": "The name of the icon to display.",
           "oneOf": [
@@ -123,12 +124,13 @@
             {
               "type": "object",
               "properties": {
+                "path": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" },
                 "svgPath": {
                   "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
                 }
               },
               "required": [
-                "svgPath"
+                "svgPath", "path"
               ],
               "additionalProperties": false
             },

@@ -926,7 +926,7 @@ async fn catalog_v1_bindings_convert_only_the_declared_expressions_and_child_ids
         (
             "c",
             "/title",
-            json!({"svgPath":{"path":"/svg"}}),
+            json!({"svgPath":{"path":"/svg"},"path":{"path":"/title"}}),
             json!({"componentId":"a","path":"/rows"}),
         ),
     ] {
@@ -934,6 +934,7 @@ async fn catalog_v1_bindings_convert_only_the_declared_expressions_and_child_ids
             key,
             PanelProps {
                 caption: json!({"path":caption}),
+                rule: (key == "b").then(|| json!({"condition":{"path":"/valid"},"message":"Check"})),
                 label: json!({"path":"/literal"}),
                 name,
                 source: (key == "a").then(|| json!({"path":"/name"})),
@@ -958,9 +959,19 @@ async fn catalog_v1_bindings_convert_only_the_declared_expressions_and_child_ids
         )
         .unwrap();
     }
-    let messages = ui
-        .render(&mut Reconciler::with_version([], WireVersion::V1))
+    let (declaration, sites) = ui.build_with_sites();
+    let mut invalid = declaration.clone();
+    let b = invalid
+        .root
+        .slots
+        .iter_mut()
+        .flat_map(|slot| &mut slot.nodes)
+        .find(|node| node.key == "b")
         .unwrap();
+    b.props.get_mut("rule").unwrap()["condition"] = json!(true);
+    let mut reconciler = Reconciler::with_version([], WireVersion::V1);
+    assert!(reconciler.render_with_sites(invalid, &sites).is_err());
+    let messages = reconciler.render_with_sites(declaration, &sites).unwrap();
     let components = messages[1]["updateComponents"]["components"]
         .as_array()
         .unwrap();
