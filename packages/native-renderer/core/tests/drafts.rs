@@ -162,10 +162,15 @@ fn identical_server_root_revokes_mounted_instances_and_discards_drafts() {
 
 #[test]
 fn replacing_scalar_rows_cannot_retarget_a_mounted_button() {
-    let mut panel = Panel::default();
-    panel
+    for (initial, path, replacement, expected) in [
+        (json!("A"), "/items/0", json!("B"), json!("B")),
+        (Value::Null, "/items/0/n", json!(1), json!({"n":1})),
+        (Value::Null, "/items/0", json!({"n":1}), json!({"n":1})),
+    ] {
+        let mut panel = Panel::default();
+        panel
         .apply(&json!({"version":"1.0","createSurface":{
-            "surfaceId":"main","catalogId":BASIC_CATALOG,"dataModel":{"items":["A"]},
+            "surfaceId":"main","catalogId":BASIC_CATALOG,"dataModel":{"items":[initial]},
             "components":[
                 {"id":"root","component":"List","children":{"componentId":"save","path":"/items"}},
                 {"component":"Button","id":"save","child":"label","action":{"event":{
@@ -174,18 +179,15 @@ fn replacing_scalar_rows_cannot_retarget_a_mounted_button() {
             ]
         }}))
         .unwrap();
-    let tree = panel.tree("main").unwrap();
-    let old = &tree.children[0].key;
-    assert_eq!(
-        panel.activate_instance("main", old).unwrap().unwrap()["action"]["context"]["input"],
-        "A"
-    );
-    panel.apply(&patch("/items/0", json!("B"))).unwrap();
-    assert!(panel.activate_instance("main", old).is_err());
-    assert_eq!(
-        panel.activate("main", "save").unwrap().unwrap()["action"]["context"]["input"],
-        "B"
-    );
+        let tree = panel.tree("main").unwrap();
+        let old = &tree.children[0].key;
+        panel.apply(&patch(path, replacement)).unwrap();
+        assert!(panel.activate_instance("main", old).is_err());
+        assert_eq!(
+            panel.activate("main", "save").unwrap().unwrap()["action"]["context"]["input"],
+            expected
+        );
+    }
 }
 
 #[test]

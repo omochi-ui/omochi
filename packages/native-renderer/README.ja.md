@@ -16,7 +16,7 @@ egui、GPUI、Qt Widgets、Dear ImGui は共通のカタログとコンポーネ
 | レイアウトとナビゲーション | Row、Column、List、Card、Tabs、Modal、Divider |
 | アクションと入力 | Button、TextField、CheckBox、ChoicePicker、Slider、DateTimeInput |
 
-リストのテンプレート内で使う相対パスは、その行のデータを参照します。入力すると、参照先のモデル、表示、検証メッセージ、ボタンの有効状態が即座に更新されます。ボタンの操作でイベントを送信するか、クライアント関数を実行できます。文字列の入れ子の式展開、ロケールに応じた書式、URL を開く操作を含む全14関数に対応します。相対 URL の基準はホストで `panel.set_base_url(...)` に渡します。ロケールは OS の設定を使用し、`panel.set_locale(...)` で指定できます。[公式カタログと実装ガイド](https://github.com/google/A2UI/tree/43b758dfc0a0b8da2b394d3e7a37301b651eedfa/catalogs/basic/v1)
+リストのテンプレート内で使う相対パスは、その行のデータを参照します。入力すると、参照先のモデル、表示、検証メッセージ、ボタンの有効状態が即座に更新されます。ボタンの操作でイベントを送信するか、クライアント関数を実行できます。文字列の入れ子の式展開、ロケールに応じた書式、URL を開く操作を含む全14関数に対応します。`openUrl` の URL リテラルには絶対 URL が必要です。相対 URL はデータバインディング経由で渡し、ホストで `panel.set_base_url(...)` に基準 URL を設定します。ロケールは OS の設定を使用し、`panel.set_locale(...)` で指定できます。[公式カタログと実装ガイド](https://github.com/google/A2UI/tree/43b758dfc0a0b8da2b394d3e7a37301b651eedfa/catalogs/basic/v1)
 
 Rust ホストは `Panel::capabilities()` の値を A2A メタデータに載せられます。独自のアダプターでは `Panel::tree` で現在のツリーを取得し、ノードのインスタンスキーで `edit_instance` と `activate_instance` を呼びます。互換 API の `items` は最後に適用したサーバーメッセージの Text と Button を返します。不正な更新を受け取った場合は直前の状態を保持し、先に参照された子は定義が届いた時点で表示します。
 

@@ -256,6 +256,7 @@ impl Panel {
         }
         if let Some(old) = existing {
             let previous = local.len();
+            changed_identity |= old.revokes_callbacks(&invalidation.local_rows);
             let mut local_reset = invalidation.local_rows;
             local_reset.extend(reset.iter().cloned());
             old.retain_local(
