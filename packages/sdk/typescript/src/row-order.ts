@@ -216,6 +216,17 @@ export function possibleCollisionRows(
 
 // All operations affect disjoint leaves. A subset of completed operations
 // determines the same model regardless of the order that led to it.
+function modelAt(value: JsonValue | undefined, relative: string) {
+  for (const encoded of relative.split('/').slice(1)) {
+    const key = encoded.replaceAll('~1', '/').replaceAll('~0', '~');
+    if (Array.isArray(value)) value = value[Number(key)];
+    else if (value && typeof value === 'object' && Object.hasOwn(value, key))
+      value = value[key];
+    else return undefined;
+  }
+  return value;
+}
+
 export function orderRows(
   before: JsonValue[],
   after: JsonValue[],
@@ -253,6 +264,25 @@ export function orderRows(
   // Stable identified rows cannot collide here. Keep their validated
   // inner order.
   const fixed = before.map(stable);
+  const initialIds = new Set<string>();
+  for (const { path: write, value } of changes) {
+    if (
+      !write.endsWith('/id') ||
+      (typeof value !== 'string' && typeof value !== 'number')
+    )
+      continue;
+    const row = write.slice(0, -3);
+    const parent = row.slice(0, row.lastIndexOf('/'));
+    if (!protection.collections.has(parent)) continue;
+    const parentValue = modelAt(before, parent.slice(path.length));
+    if (
+      parentValue &&
+      typeof parentValue === 'object' &&
+      !Array.isArray(parentValue) &&
+      modelAt(before, row.slice(path.length)) === null
+    )
+      initialIds.add(write);
+  }
   const ops = changes.map((change) => {
     const fields = change.path.slice(path.length + 1).split('/');
     const index = Number(fields.shift());
@@ -299,6 +329,21 @@ export function orderRows(
 
   function candidate(i: number) {
     const { index, keys } = ops[i]!;
+    const write = changes[i]!.path;
+    const base = path + '/' + index;
+    for (
+      let at = write.lastIndexOf('/');
+      at > base.length;
+      at = write.lastIndexOf('/', at - 1)
+    ) {
+      const id = write.slice(0, at) + '/id';
+      if (
+        id !== write &&
+        initialIds.has(id) &&
+        modelAt(rows[index], id.slice(base.length)) === undefined
+      )
+        return;
+    }
     return apply(
       rows[index],
       keys,

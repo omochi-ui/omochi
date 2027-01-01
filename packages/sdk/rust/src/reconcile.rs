@@ -47,13 +47,29 @@ impl Occurrence {
         )
     }
 
-    fn replaced(&self, binding: &str, changed: &BTreeSet<String>) -> bool {
-        !changed.is_empty()
-            && self.sites(binding).enumerate().any(|(i, (path, maps))| {
-                prefixes(path).enumerate().any(|(depth, key)| {
-                    (i > 0 || key != path) && changed.contains(key) && !maps.contains(&depth)
-                })
+    fn replaced(
+        &self,
+        binding: &str,
+        changed: &BTreeSet<String>,
+        before: &Value,
+        after: &Value,
+        live_maps: &BTreeSet<String>,
+    ) -> bool {
+        self.sites(binding).enumerate().any(|(i, (path, depths))| {
+            prefixes(path).enumerate().any(|(depth, key)| {
+                if i == 0 && key == path || depths.contains(&depth) {
+                    return false;
+                }
+                if named_row_fill(before, after, key, live_maps.contains(parent_path(key)))
+                    && after.pointer(key).and_then(row_id).is_some()
+                {
+                    return !depth
+                        .checked_sub(1)
+                        .is_some_and(|parent| depths.contains(&parent));
+                }
+                changed.contains(key)
             })
+        })
     }
 }
 
@@ -1329,7 +1345,7 @@ fn protect_inputs(
         for site in inputs.owners.get(path).into_iter().flatten() {
             if !hidden
                 && (source.is_some() || candidates.contains(path))
-                && site.replaced(path, &changed)
+                && site.replaced(path, &changed, before, after, &protection.live_maps)
             {
                 return Err(Error::Declaration("edited row identity changed".into()));
             }

@@ -42,6 +42,16 @@
   "rowVacancies": {
     "named": {"rows":{"A":null},"selection":"initial"},
     "namedFilled": {"rows":{"A":{"caption":"note","id":"A"}},"selection":"initial"},
+    "standaloneWriter": {"key":"root","component":"TextField","props":{"label":"Name","value":{"path":"/rows/A/name"}}},
+    "namedWriter": {"key":"root","component":"List","props":{},"slots":[
+      {"path":"/children","kind":"template","dataPath":"/rows","nodes":[
+        {"key":"editor","component":"TextField","props":{"label":"Name","value":{"path":"name"}}}
+      ]}
+    ]},
+    "nestedNamedBefore": {"rows":[{"items":{"A":null}},{"items":{"A":{"id":"A"}}}]},
+    "nestedNamedUnsafe": {"rows":[{"items":{"A":{"id":"A","caption":"note"}}},{"items":{"A":{"id":"A"}}}]},
+    "nestedNamedSafeBefore": {"rows":[{"items":{"A":null}},{"items":{"A":{"id":"B"}}}]},
+    "nestedNamedSafeAfter": {"rows":[{"items":{"A":{"id":"A","caption":"note"}}},{"items":{"A":{"id":"B"}}}]},
     "array": {"rows":[null],"selection":"initial"},
     "arrayFilled": {"rows":[{"label":"A"}],"selection":"initial"},
     "arrayReplaced": {"rows":[{"label":"A","extra":null}],"selection":"initial"},

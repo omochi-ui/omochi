@@ -82,12 +82,28 @@ class _Occurrence(NamedTuple):
                 if key.count("/") in depths:
                     yield key
 
-    def replaced(self, binding: str, changed: set[str]) -> bool:
-        if not changed:
-            return False
+    def replaced(
+        self,
+        binding: str,
+        changed: set[str],
+        before: Any,
+        after: Any,
+        live_maps: set[str],
+    ) -> bool:
         for i, (path, depths) in enumerate(self.sites(binding)):
-            for key in _prefixes(path) & changed:
-                if (i or key != path) and key.count("/") not in depths:
+            for key in _prefixes(path):
+                depth = key.count("/")
+                if (i == 0 and key == path) or depth in depths:
+                    continue
+                if (
+                    _named_row_fill(
+                        before, after, key, key.rpartition("/")[0] in live_maps
+                    )
+                    and row_id(_lookup(after, key)) is not ...
+                ):
+                    if depth - 1 not in depths:
+                        return True
+                elif key in changed:
                     return True
         return False
 
@@ -958,7 +974,9 @@ def _protect_inputs(
             if (
                 not hidden
                 and (source is not None or path in protected)
-                and occurrence.replaced(path, changed)
+                and occurrence.replaced(
+                    path, changed, previous.data, data, protection.live_maps
+                )
             ):
                 raise DeclarationError("edited row identity changed")
             chain = occurrence.chain

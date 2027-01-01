@@ -716,6 +716,7 @@ function recordReplacement(
   inputs: InputHistory,
   before: JsonObject,
   after: JsonObject,
+  liveMaps: ReadonlySet<string>,
 ) {
   const changed = new Set(
     [...inputs.collections].filter(
@@ -723,14 +724,19 @@ function recordReplacement(
     ),
   );
   return (binding: string, site: Occurrence) =>
-    changed.size > 0 &&
     sites(binding, site).some(([path, depths], i) =>
-      prefixes(path).some(
-        (key, depth) =>
-          (i > 0 || key !== path) &&
-          changed.has(key) &&
-          !depths.includes(depth),
-      ),
+      prefixes(path).some((key, depth) => {
+        if ((!i && key === path) || depths.includes(depth)) return false;
+        const named = namedRowFill(
+          before,
+          after,
+          key,
+          liveMaps.has(key.slice(0, key.lastIndexOf('/'))),
+        );
+        if (named && rowId(lookup(after, key)) !== undefined)
+          return !depths.includes(depth - 1);
+        return changed.has(key);
+      }),
     );
 }
 
@@ -855,7 +861,7 @@ function protectInputs(
       }
     }
   }
-  const replaced = recordReplacement(inputs, previous.data, data);
+  const replaced = recordReplacement(inputs, previous.data, data, liveMaps);
   const isRead = (path: string) =>
     readParents.has(path) || submitsPath(reads, path);
   const rebound = (owner: Owner) => rebinds(source(owner));
