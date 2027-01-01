@@ -1326,9 +1326,16 @@ test('a mounted constraint reports an oversized draft without unmounting the sur
   await view.save(0, '3');
 });
 
-for (const destination of ['/other', 'other']) {
-  test(`rebinding overflowed numeric constraints to ${destination} releases the draft`, async (t) => {
-    const view = editableRows({ items: [{}], other: '3' });
+for (const [binding, destination] of [
+  ['/selection', '/other'],
+  ['/selection', 'other'],
+  ['selection', 'other'],
+]) {
+  test(`rebinding overflowed numeric constraints from ${binding} to ${destination} releases the draft`, async (t) => {
+    const view = editableRows(
+      { items: [{ selection: 'original', other: '3' }], other: '3' },
+      { path: binding },
+    );
     t.after(view.dispose);
     await view.edit(0, '2');
     view.model.set('/pad', '1'.repeat(4 * 1024 * 1024 - 96));
@@ -1337,7 +1344,7 @@ for (const destination of ['/other', 'other']) {
       component: 'TextField',
       variant: 'number',
       label: 'Number',
-      value: { '@path': '/selection' },
+      value: { '@path': binding },
     }));
     view.replace([
       {
@@ -1370,6 +1377,69 @@ for (const destination of ['/other', 'other']) {
     await view.save(0, '2');
   });
 }
+
+test('a rejected write from another row restores the field before Save', async (t) => {
+  const view = render(
+    [
+      { id: 'root', component: 'Column', children: ['list', 'save'] },
+      template('list', 'row', '/items'),
+      { id: 'row', component: 'Column', children: ['picker', 'text'] },
+      {
+        id: 'picker',
+        component: 'ChoicePicker',
+        variant: 'multipleSelection',
+        value: { '@path': '/selection' },
+        options: choices('a', 'b'),
+      },
+      {
+        id: 'text',
+        component: 'TextField',
+        label: 'Item',
+        value: { '@path': '/selection/0' },
+      },
+      { id: 'label', component: 'Text', text: 'Save' },
+      {
+        id: 'save',
+        component: 'Button',
+        child: 'label',
+        action: {
+          event: {
+            name: 'save',
+            context: { input: { '@path': '/selection' } },
+          },
+        },
+      },
+    ],
+    { items: [{ id: 'A' }, { id: 'B' }], selection: [] },
+  );
+  t.after(view.dispose);
+  await view.settle();
+  view.container
+    .querySelector<HTMLInputElement>('input[type=checkbox]')!
+    .click();
+  await view.settle();
+  const input =
+    view.container.querySelectorAll<HTMLInputElement>('input[type=text]')[1]!;
+  expect(input.value).toBe('a');
+  input.value = 'b';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  await view.settle();
+  expect(input.value).toBe('a');
+  expect(view.errors).toContain(new core.SessionFault('RenderError').message);
+  view.container.querySelector('button')!.click();
+  await Promise.resolve();
+  expect(view.sent.at(-1)).toMatchObject({
+    action: { context: { input: ['a'] } },
+  });
+});
+
+test('a child write preserves the external draft of a named null row', async (t) => {
+  const view = editableRows({ items: { A: null } });
+  t.after(view.dispose);
+  await view.edit(0, 'memo');
+  view.update('/items/A/name', 'A');
+  await view.save(0, 'memo');
+});
 
 for (const variant of ['shortText', 'number']) {
   test(`a rejected ${variant} edit restores the displayed value before saving`, async (t) => {

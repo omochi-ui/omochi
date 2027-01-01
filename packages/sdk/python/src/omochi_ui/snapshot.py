@@ -757,13 +757,16 @@ def _common(node: dict[str, Any], catalog: str) -> None:
             _calls(node.get(key), catalog)
 
 
-def _check_binding_path(path: str, *, sdk_input: bool = False) -> None:
-    if sdk_input and path.split("/")[:2] in (["", "inputs"], ["", "$local"]):
-        return
-    if any(
-        part.replace("~1", "/").replace("~0", "~")
-        in ("__proto__", "constructor", "prototype")
-        for part in path.split("/")
+def _check_binding_path(path: str) -> None:
+    parts = [part for part in _pointer_parts("/" + path.lstrip("/")) if part]
+    if (
+        len(path.encode()) > 8192
+        or len(parts) > 127
+        or any(
+            len(part.encode()) > 1024
+            or part in ("__proto__", "constructor", "prototype")
+            for part in parts
+        )
     ):
         raise ValueError("invalid data binding path")
 
@@ -831,7 +834,7 @@ def _validate_scoped_calls(
         if isinstance(value, dict):
             path = value.get("@path") if value is not context else None
             if isinstance(path, str):
-                _check_binding_path(path, sdk_input=True)
+                _check_binding_path(path)
             name = value.get("@call") if value is not context else None
             if at_root and name == "@index":
                 raise ValueError("@index outside a template")

@@ -6,7 +6,7 @@ import {
   validCheckPattern,
   validIndex,
 } from '@omochi-ui/core/browser';
-import { BASIC_CATALOG, type WireSites } from './catalog.js';
+import { BASIC_CATALOG, checkResultHints, type WireSites } from './catalog.js';
 import { DeclarationError } from './errors.js';
 import type { JsonObject, JsonValue, NodeIR } from './types.js';
 
@@ -322,6 +322,13 @@ function validateHints(
     (returnType === 'void' || (catalog === BASIC_V1 && name === 'openUrl'))
   )
     throw new DeclarationError('void call outside Action.functionCall');
+  if (
+    role === 'condition' &&
+    returnType !== undefined &&
+    !checkResultHints.some((hint) => hint === returnType) &&
+    !(name === 'omochiMergeObjects' && returnType === 'object')
+  )
+    throw new DeclarationError('invalid function return type');
   if (name === 'omochiMergeObjects') {
     if (Object.keys(args).length !== 1 || !Array.isArray(args.objects))
       throw new DeclarationError('invalid merge objects arguments');
@@ -486,7 +493,7 @@ export function properties(
       typeof value.path === 'string';
     const call = object && isCall(value, keys);
     if (call && custom.get(path + '.~5') === 'check-condition')
-      validateCheckCall(value, catalog);
+      validateHints(value, catalog, { ...scope }, 'condition');
     if (kind && strictExpressionSites.has(kind)) {
       if (!object) {
         if (
@@ -516,9 +523,20 @@ export function properties(
       path = recordPath;
     if (Array.isArray(value))
       for (const item of value) checkBindings(path + '.*', item);
-    else if (value && typeof value === 'object')
-      for (const [key, item] of definedEntries(value))
+    else if (value && typeof value === 'object') {
+      const name =
+        call && typeof value.call === 'string'
+          ? path + '.~6.' + segment(value.call)
+          : undefined;
+      const selected =
+        name && bindingSites.some((site) => site.startsWith(name + '.'))
+          ? name
+          : undefined;
+      for (const [key, item] of definedEntries(value)) {
         checkBindings(fieldPath(path, key), item);
+        if (selected) checkBindings(fieldPath(selected, key), item);
+      }
+    }
   }
   function encode(path: string, value: JsonValue): JsonValue {
     const kind = custom.get(path);
@@ -555,6 +573,7 @@ export function properties(
               'fields';
       const action = inAction('.functionCall');
       const check =
+        custom.get(path + '.~5') === 'check-condition' ||
         path === '@checks.*.condition' ||
         (path === 'checks.*.condition' && !custom.has('checks'));
       let role: Role = 'value';
