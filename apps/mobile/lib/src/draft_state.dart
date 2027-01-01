@@ -233,14 +233,14 @@ DraftInvalidation _invalidated(
     }
     for (final record in _ancestors(row, const [])) {
       if (!overlappingDraftPaths(path, record)) break;
-      final childWrite =
-          record == row && record != path && _covers(record, path);
+      final childWrite = record != path && _covers(record, path);
       final old = before.get(record);
       final next = after.get(record);
       final replaced = record == row
           ? replacedRowValue(old, next) &&
                 (!childWrite || replacedRowValue(live.get(record), next))
-          : (old is List) != (next is List);
+          : (old is List) != (next is List) &&
+                (!childWrite || (live.get(record) is List) != (next is List));
       if (replaced ||
           isRecordPath(record, const [], collections) &&
               recordId(before.get('$record/id')) !=
@@ -632,6 +632,10 @@ class DraftState {
         replacesPreviousSource ||
             prior == null ||
             prior.source == source ||
+            prior.source.component == source.component &&
+                prior.source.eligible &&
+                prior.source.options != null &&
+                source.options != null ||
             prior.source.base != source.base ||
             !listEquals(prior.owners, owners)
         ? source
@@ -759,10 +763,18 @@ class DraftState {
                             !server.hasPath(owner.row) ||
                         body['value'] != null &&
                             server.get(owner.row) != null &&
-                            replacedRowValue(
-                              live.get(owner.row),
-                              server.get(owner.row),
-                            )),
+                            (replacedRowValue(
+                                  live.get(owner.row),
+                                  server.get(owner.row),
+                                ) ||
+                                confirmed.hasPath(owner.row) &&
+                                    confirmed.get(owner.row) == null &&
+                                    live.get(owner.collection) is List &&
+                                    !_covers(owner.row, key) &&
+                                    replacedRowValue(
+                                      confirmed.get(owner.row),
+                                      server.get(owner.row),
+                                    ))),
           )) {
         edits.remove(key);
         rebuild = true;
