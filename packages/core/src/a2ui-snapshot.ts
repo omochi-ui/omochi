@@ -1478,42 +1478,65 @@ export function orderTemplateComponents<T extends Record<string, unknown>>(
     basicChildren(node, (id, path) => result.push([id, path]));
     return result;
   }
-  function validate(order: T[]) {
-    const candidate = new Map(nodes);
+  function sameTraversal(before: T, after: T) {
+    const left = edges(before);
+    const right = edges(after);
+    return (
+      left.length === right.length &&
+      left.every(
+        ([id, path], i) => id === right[i]![0] && path === right[i]![1],
+      ) &&
+      relativeBindingDepth(before) === relativeBindingDepth(after)
+    );
+  }
+  const candidate = new Map(nodes);
+  const put = (node: T) => candidate.set(node.id as string, node);
+  try {
+    // New definitions only grow the traversal. Check that staged prefix
+    // before any change that could shrink it, then check the change itself.
     let pending = false;
-    for (const node of order) {
-      const id = node.id as string;
-      const previous = candidate.get(id);
-      if (previous) {
-        const before = edges(previous);
-        const after = edges(node);
-        if (
-          before.length === after.length &&
-          before.every(
-            ([id, path], i) => id === after[i]![0] && path === after[i]![1],
-          )
-        ) {
-          candidate.set(id, node);
-          continue;
-        }
-        // New definitions only grow expansion. Check the staged prefix
-        // before a changed definition can remove mounted edges.
+    for (const node of updates) {
+      const previous = candidate.get(node.id as string);
+      if (previous && !sameTraversal(previous, node)) {
         if (pending) validateTemplatePaths(candidate, data);
+        put(node);
+        validateTemplatePaths(candidate, data);
+        pending = false;
+      } else {
+        put(node);
+        pending ||= previous === undefined;
       }
-      candidate.set(id, node);
-      pending = true;
     }
     if (pending) validateTemplatePaths(candidate, data);
-  }
-  try {
-    validate(updates);
     return updates;
-  } catch {
-    // Flattening normally emits children first. Updating parents first
-    // can remove stale reachability before a child expands.
-    const reverse = [...updates].reverse();
-    validate(reverse);
-    return reverse;
+  } catch (cause) {
+    candidate.clear();
+    for (const [id, node] of nodes) candidate.set(id, node);
+    const remaining = updates.slice();
+    const ordered: T[] = [];
+    // Definitions have distinct IDs. A blocked expansion can wait for any
+    // later definition that releases capacity or shortens a mounted path.
+    let retries = 10_000;
+    while (remaining.length) {
+      const index = remaining.findIndex((node) => {
+        const id = node.id as string;
+        const previous = candidate.get(id);
+        put(node);
+        try {
+          if (!previous || !sameTraversal(previous, node))
+            validateTemplatePaths(candidate, data);
+          return true;
+        } catch {
+          if (previous) put(previous);
+          else candidate.delete(id);
+          if (--retries === 0) throw cause;
+          return false;
+        }
+      });
+      if (index < 0) throw cause;
+      ordered.push(remaining.splice(index, 1)[0]!);
+    }
+    return ordered;
   }
 }
 
