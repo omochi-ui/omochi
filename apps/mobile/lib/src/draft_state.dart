@@ -24,16 +24,35 @@ Set<String> captureVacantRows(
   core.DataModel confirmed,
   core.DataModel live,
   Iterable<DraftOwner> owners, {
-  Iterable<Set<String>> priorVacancies = const [],
-}) => {
-  for (final owner in owners)
-    if (live.get(owner.collection) is List &&
-        (confirmed.hasPath(owner.row)
-            ? confirmed.get(owner.row) == null
-            : live.get(owner.row) == null ||
-                  priorVacancies.any((rows) => rows.contains(owner.row))))
-      owner.row,
-};
+  Map<String, DraftChange> priorChanges = const {},
+}) {
+  bool vacant(String row) {
+    if (confirmed.hasPath(row)) return confirmed.get(row) == null;
+    if (live.get(row) == null) return true;
+    var retained = false;
+    for (final MapEntry(key: path, value: change) in priorChanges.entries) {
+      retained |= change.vacantRows.contains(row);
+      if (change.owners.any((owner) => owner.row == row)) continue;
+      final value = change.value;
+      if (value == null) continue;
+      if (_covers(row, path)) return false;
+      if (_covers(path, row)) {
+        final projection = core.DataModel(value);
+        try {
+          if (projection.get(row.substring(path.length)) != null) return false;
+        } finally {
+          projection.dispose();
+        }
+      }
+    }
+    return retained;
+  }
+
+  return {
+    for (final owner in owners)
+      if (live.get(owner.collection) is List && vacant(owner.row)) owner.row,
+  };
+}
 
 bool fillsDraftVacancy(
   String row,
@@ -414,7 +433,7 @@ class DraftState {
         confirmed,
         live,
         owners,
-        priorVacancies: changes.values.map((change) => change.vacantRows),
+        priorChanges: changes,
       ),
     );
   }

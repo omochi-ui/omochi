@@ -17,6 +17,40 @@ void main() {
     options: null,
     eligible: false,
   );
+  test(
+    'sparse row retains only the external edit made after a standalone write',
+    () {
+      final live = core.DataModel({
+        'groups': [],
+        'selection': 'original',
+        'other': 'original2',
+      });
+      addTearDown(live.dispose);
+      var state = DraftState(live.get('/'));
+      void edit(String path, Object value, {bool owned = false}) {
+        final result = state.edit(
+          live,
+          path,
+          value,
+          source,
+          owners: owned
+              ? [(template: 'list', collection: '/groups', row: '/groups/0')]
+              : [],
+        );
+        live.set('/', result.data);
+        state = result.state;
+      }
+
+      edit('/groups/1/name', 'later');
+      edit('/selection', 'memo1', owned: true);
+      edit('/groups/0/note', 'standalone');
+      edit('/other', 'memo2', owned: true);
+      final next = state.server(live, {'path': '/groups/0/name', 'value': 'A'});
+      expect(next.data['selection'], 'original');
+      expect(next.data['other'], 'memo2');
+    },
+  );
+
   for (final wasMap in [false, true]) {
     test('a sibling becomes identical after hiding a list (map: $wasMap)', () {
       final live = core.DataModel({
