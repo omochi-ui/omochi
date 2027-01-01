@@ -684,11 +684,11 @@ test('snapshot validates row keys reached by template expansion before committin
   for (const { length, accepted } of templatePathKeyLengths) {
     const data = { rows: { ['あ'.repeat(length)]: { items: [{}] } } };
     const model = {
-      version: '1.0',
+      version: '1.0' as const,
       updateDataModel: { surfaceId: 'main', path: '/', value: data },
     };
     const nodes = {
-      version: '1.0',
+      version: '1.0' as const,
       updateComponents: { surfaceId: 'main', components },
     };
     for (const [initial, update] of [
