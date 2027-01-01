@@ -1331,7 +1331,7 @@ test('rebinding overflowed numeric constraints releases the draft', async (t) =>
   t.after(view.dispose);
   await view.edit(0, '2');
   view.model.set('/pad', '1'.repeat(4 * 1024 * 1024 - 96));
-  const numbers = Array.from({ length: 270 }, (_, index) => ({
+  const numbers = Array.from({ length: 650 }, (_, index) => ({
     id: 'n'.repeat(96) + index,
     component: 'TextField',
     variant: 'number',
@@ -1359,7 +1359,7 @@ test('rebinding overflowed numeric constraints releases the draft', async (t) =>
     },
   ]);
   await view.save(0);
-  for (const group of [numbers.slice(135), numbers.slice(0, 135)]) {
+  for (const group of [numbers.slice(325), numbers.slice(0, 325)]) {
     view.replace(
       group.map((node) => ({ ...node, value: { '@path': '/other' } })),
     );
@@ -1846,6 +1846,28 @@ test('a rejected date-only edit restores the displayed date', async (t) => {
     new core.SessionFault('CapacityExceeded').message,
   );
   await view.submit(initial);
+});
+
+test('a rejected exclusive picker change restores its selected string', async (t) => {
+  const view = fieldView('a', {
+    component: 'ChoicePicker',
+    variant: 'mutuallyExclusive',
+    options: choices('a', 'b'),
+  });
+  t.after(view.dispose);
+  await view.settle();
+  view.model.set('/pad', 'x'.repeat(4 * 1024 * 1024 - 20));
+  const [first, second] =
+    view.container.querySelectorAll<HTMLInputElement>('input[type=radio]');
+  expect(first!.checked).toBe(true);
+  second!.click();
+  await view.settle();
+  expect(first!.checked).toBe(true);
+  expect(second!.checked).toBe(false);
+  expect(view.errors).toContain(
+    new core.SessionFault('CapacityExceeded').message,
+  );
+  await view.submit('a', true);
 });
 
 // Chromium can keep a partial segment without changing the DOM value.
