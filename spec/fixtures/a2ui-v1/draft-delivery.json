@@ -20,6 +20,18 @@
         ]}
       ]}
     ]},
+    "prospectiveWriter": {"key":"root","component":"TextField","props":{"label":"Name","value":{"path":"/rows/0/name"}}},
+    "prospectiveRoot": {"key":"root","component":"List","props":{},"slots":[
+      {"path":"/children","kind":"template","dataPath":"/rows","nodes":[
+        {"key":"list","component":"List","props":{},"slots":[
+          {"path":"/children","kind":"template","dataPath":"/labels","nodes":[
+            {"key":"label","component":"Text","props":{"text":{"path":"."}}}
+          ]}
+        ]}
+      ]}
+    ]},
+    "prospectiveBefore": {"rows":[],"labels":{}},
+    "prospectiveAfter": {"rows":[],"labels":{"id":9007199254740992}},
     "hidden": {"labels":{"id":9007199254740992},"n":0},
     "confirmed": {"labels":{"id":9007199254740992},"n":1},
     "beforeRedirect": {"profile":{"rows":[{"id":123,"name":"Old"}]}},

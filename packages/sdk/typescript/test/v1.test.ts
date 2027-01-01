@@ -1294,6 +1294,19 @@ test('drafts survive loading screens and each intermediate row update', () => {
   assert.deepEqual(patches(inputRuntime.render(form)), input.patches);
   const maps = cases.mapIdChanges;
   const views = readFixture('draft-views');
+  const prospective = new Reconciler([], '1.0');
+  prospective.render({
+    ...form,
+    root: maps.prospectiveWriter,
+    data: maps.prospectiveBefore,
+  });
+  assert.ok(
+    prospective.render({
+      ...form,
+      root: maps.prospectiveRoot,
+      data: maps.prospectiveAfter,
+    }).length,
+  );
   const hiddenRuntime = new Reconciler([], '1.0');
   const mounted = { ...form, root: maps.readOnlyRoot, data: maps.hidden };
   hiddenRuntime.render(mounted);

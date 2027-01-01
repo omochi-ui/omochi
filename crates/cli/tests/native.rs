@@ -1056,9 +1056,21 @@ async fn catalog_named_call_roles_survive_equivalent_unions() {
     inherited_text.as_object_mut().unwrap().remove("$ref");
     let mut inherited_third = inherited_text.clone();
     inherited_third["properties"]["@call"]["enum"] = json!(["getThird"]);
+    let mut inherited_fourth = inherited_text.clone();
+    inherited_fourth["properties"]["@call"]["enum"] = json!(["getFourth"]);
     let mut third = calls[1].clone();
     third["properties"]["@call"]["enum"] = json!(["getThird"]);
     let variants = [
+        (
+            json!({"$ref":call_reference, "oneOf":[
+                {"description":"Outer group","oneOf":[
+                    {"description":"Inner group","oneOf":[&inherited_icon,&inherited_text]},
+                    &inherited_third
+                ]},
+                inherited_fourth
+            ]}),
+            vec![],
+        ),
         (
             json!({"$ref":call_reference, "oneOf": [
                 {"description":"Grouped calls", "oneOf":[&inherited_icon, &inherited_text]},

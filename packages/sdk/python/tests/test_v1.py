@@ -1181,6 +1181,23 @@ class WireTests(unittest.TestCase):
 
     def test_row_id_validation_uses_live_template_registrations(self) -> None:
         cases = fixture("draft-delivery")["mapIdChanges"]
+        prospective = Reconciler(version="1.0")
+        writer = Declaration(
+            "main",
+            STANDARD_CATALOG,
+            node(cases["prospectiveWriter"]),
+            cases["prospectiveBefore"],
+        )
+        prospective.render(writer)
+        self.assertTrue(
+            prospective.render(
+                replace(
+                    writer,
+                    root=node(cases["prospectiveRoot"]),
+                    data=cases["prospectiveAfter"],
+                )
+            )
+        )
         r = Reconciler(version="1.0")
         mounted = Declaration(
             "main", STANDARD_CATALOG, node(cases["readOnlyRoot"]), cases["hidden"]

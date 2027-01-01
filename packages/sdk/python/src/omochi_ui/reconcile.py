@@ -320,6 +320,7 @@ class _InputProtection:
     retiring: set[str] = field(default_factory=set)
     prerequisites: set[str] | None = None
     registered: set[tuple[_MapBinding, ...]] = field(default_factory=set)
+    live_maps: set[str] = field(default_factory=set)
 
 
 @dataclass(slots=True)
@@ -796,11 +797,11 @@ def _protect_inputs(
         data,
         inherited,
         locals_,
-        lambda _id, _base, path, _owners: protection.collections.add(path),
+        lambda _id, _base, path, _owners: protection.live_maps.add(path),
     )
 
     inputs.index_maps()
-    protection.collections.update(inputs.collections)
+    protection.collections.update(inputs.collections, protection.live_maps)
     protection.retiring = retiring - protection.collections
     reads = active | submitted
     read_parents = {parent for field in reads for parent in _ancestors(field)}
@@ -1521,7 +1522,10 @@ class Reconciler:
             locals_,
             components,
             scopes,
-            lambda: {chain[-1][2] for chain in protection.inputs.map_bindings},
+            lambda: (
+                protection.live_maps
+                | {chain[-1][2] for chain in protection.inputs.map_bindings}
+            ),
         ):
             raise DeclarationError(
                 "use a string for an integer row ID outside the safe range"

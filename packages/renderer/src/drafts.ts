@@ -29,6 +29,7 @@ const modelLimit = 16 * 1024 * 1024;
 const draftLimit = 4 * 1024 * 1024;
 const blockedEditorLimit = 64 * 1024;
 const overflowWords = 1024;
+const overflowOwnerBudget = 4 * 1024;
 
 // The fallback only answers whether an ID might still guard a draft.
 // Collisions keep a restriction in force until its rebind can be verified.
@@ -304,7 +305,7 @@ type Draft = Ownership & {
   value: unknown;
   bytes: number;
   editors: Map<string, Editor>;
-  capacityBlocked?: boolean;
+  capacityBlocked?: 'tracked' | 'unknown';
 };
 
 function choiceValues(options: { value: string }[]) {
@@ -678,7 +679,46 @@ class SurfaceDrafts {
   private constraints = new Set<Binding>();
   private blockedEditors = new Map<string, Editor>();
   private blockedEditorBytes = 0;
-  private overflow?: { bits: Uint32Array; collection?: string };
+  private overflow?: {
+    bits: Uint32Array;
+    owners: Map<
+      string,
+      { path: string; collections: readonly string[]; bytes: number }
+    >;
+    ownerBytes: number;
+  };
+
+  private releaseEmptyOverflowOwners(edits: Map<string, Draft>) {
+    const overflow = this.overflow;
+    if (!overflow) return;
+    const empty = new Map<string, boolean>();
+    function hasNoRows(model: DataModel, collection: string) {
+      const known = empty.get(collection);
+      if (known !== undefined) return known;
+      const rows = model.get(collection);
+      const absent =
+        !rows ||
+        typeof rows !== 'object' ||
+        (Array.isArray(rows) ? !rows.length : !Object.keys(rows).some(Boolean));
+      empty.set(collection, absent);
+      return absent;
+    }
+    const guarded = new Set<string>();
+    for (const [key, { path, collections, bytes }] of overflow.owners) {
+      if (
+        !edits.get(path)?.capacityBlocked ||
+        collections.some((collection) => hasNoRows(this.model, collection))
+      ) {
+        overflow.owners.delete(key);
+        overflow.ownerBytes -= bytes;
+      } else {
+        guarded.add(path);
+      }
+    }
+    for (const [path, draft] of edits)
+      if (draft.capacityBlocked === 'tracked' && !guarded.has(path))
+        edits.set(path, { ...draft, capacityBlocked: undefined });
+  }
 
   private clearBlockedEditor(key: string) {
     const editor = this.blockedEditors.get(key);
@@ -887,20 +927,19 @@ class SurfaceDrafts {
             this.blockedEditorBytes +
             bytes -
             (previous ? editorBytes(previous) : 0);
-          if (needed <= blockedEditorLimit - overflowWords * 4) {
+          if (
+            needed <=
+            blockedEditorLimit - overflowWords * 4 - overflowOwnerBudget
+          ) {
             this.blockedEditors.set(editor.key, retained);
             this.blockedEditorBytes = needed;
           } else {
-            // Keep one common owner for the bounded fallback. If different
-            // collections contribute, only per-component rebinding can prove
-            // that their combined restrictions are gone.
-            const collection = editor.owners[0]?.binding;
             const overflow = (this.overflow ??= {
               bits: new Uint32Array(overflowWords),
-              collection,
+              owners: new Map(),
+              ownerBytes: 0,
             });
-            if (overflow.collection !== collection)
-              overflow.collection = undefined;
+            const collections = editor.owners.map(({ binding }) => binding);
             for (const [target, draft] of targets) {
               const base = pointer(editor.base);
               // A relative binding can only overlap from a prefix of the
@@ -914,7 +953,26 @@ class SurfaceDrafts {
                 for (const bit of overflowBits(editor.id, target, key))
                   overflow.bits[bit >>> 5] =
                     overflow.bits[bit >>> 5]! | (1 << (bit & 31));
-              draft.capacityBlocked = true;
+              const owner = JSON.stringify([target, collections]);
+              const bytes = 64 + jsonStringBytes(owner) * 2;
+              if (
+                !overflow.owners.has(owner) &&
+                draft.capacityBlocked !== 'unknown'
+              ) {
+                if (overflow.ownerBytes + bytes <= overflowOwnerBudget) {
+                  overflow.owners.set(owner, {
+                    path: target,
+                    collections,
+                    bytes,
+                  });
+                  overflow.ownerBytes += bytes;
+                } else {
+                  // Fall back to rebind checks if the owner chains cannot
+                  // be retained within the guard budget.
+                  draft.capacityBlocked = 'unknown';
+                }
+              }
+              draft.capacityBlocked ??= 'tracked';
             }
           }
           reportEditorError(context, new SessionFault('CapacityExceeded'));
@@ -1788,21 +1846,7 @@ class SurfaceDrafts {
             }),
           ),
         );
-        const collection = this.overflow?.collection;
-        if (collection !== undefined) {
-          const rows = this.model.get(collection);
-          const empty =
-            !rows ||
-            typeof rows !== 'object' ||
-            (Array.isArray(rows)
-              ? !rows.length
-              : !Object.keys(rows).some(Boolean));
-          if (empty) {
-            for (const [path, draft] of edits)
-              if (draft.capacityBlocked)
-                edits.set(path, { ...draft, capacityBlocked: undefined });
-          }
-        }
+        this.releaseEmptyOverflowOwners(edits);
         this.base = edits.size ? base : undefined;
         this.installEdits(edits);
         this.version++;

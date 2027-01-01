@@ -1200,7 +1200,18 @@ fn select_conversions<'a>(
                 Some(analysis::WireType::Call)
             )
         });
-    let named_calls = Constraints::named_call_branches(alternatives, kind, call).is_some()
+    let names = Constraints::named_call_branches(alternatives, kind, call);
+    // A shared FunctionCall fixes the root wire shape. A disjoint set of
+    // named branches contributes only the validators selected by that name.
+    // Their argument layers must not be joined for conversion comparison.
+    if call
+        && names
+            .as_ref()
+            .is_some_and(|groups| groups.iter().all(|names| !names.is_empty()))
+    {
+        return Ok(None);
+    }
+    let named_calls = names.is_some()
         || alternatives_in_kind
             .clone()
             .any(|(_, scope)| scope.has_named_calls(kind));
