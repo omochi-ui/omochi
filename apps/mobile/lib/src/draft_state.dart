@@ -67,10 +67,17 @@ bool fillsNamedRow(
   core.DataModel after,
   String row,
   String path,
+) => _fillsNamedSlot(before, row, path, after.get(row) != null);
+
+bool _fillsNamedSlot(
+  core.DataModel before,
+  String row,
+  String path,
+  bool populated,
 ) =>
     row.isNotEmpty &&
     before.hasPath(row) &&
-    fillsDraftVacancy(row, path, before.get(row), after.get(row) != null) &&
+    fillsDraftVacancy(row, path, before.get(row), populated) &&
     before.get(_parent(row)) is Map;
 
 // After a template is replaced by static children, an earlier edit may
@@ -103,11 +110,13 @@ class DraftInvalidation {
   bool keepsNamedRow(Set<String> maps) =>
       firstNamedId != null && maps.contains(_parent(firstNamedId!));
 
+  String? replacedRecord(Set<String> maps) =>
+      record == null || maps.contains(record) || keepsNamedRow(maps)
+      ? null
+      : record;
+
   Set<String> forMaps(Set<String> maps) {
-    final common =
-        record == null || maps.contains(record) || keepsNamedRow(maps)
-        ? paths
-        : _recordPaths;
+    final common = replacedRecord(maps) == null ? paths : _recordPaths;
     if (identifiedGroups.isEmpty) return common;
     Set<String>? expanded;
     Set<Set<String>>? groups;
@@ -134,8 +143,14 @@ class DraftInvalidation {
     Set<String>? reset;
     // An editor can replace its own row. Other callbacks still belong
     // to the previous row, even when they write to the same path.
-    if (ownWrite != null && common.contains(ownWrite)) {
-      reset = {...common}..remove(ownWrite);
+    if (ownWrite != null) {
+      if (common.contains(ownWrite)) reset = {...common}..remove(ownWrite);
+      final record = replacedRecord(maps);
+      if (record != null &&
+          ownWrite == '$record/id' &&
+          !paths.contains(record)) {
+        (reset ??= {...common}).remove(record);
+      }
     }
     for (final row in vacantRows) {
       if (filledRows.contains(row) &&
@@ -172,6 +187,12 @@ bool overlappingDraftPaths(String a, String b) =>
     _covers(a, b) || _covers(b, a);
 
 String _parent(String path) => path.substring(0, path.lastIndexOf('/'));
+
+String? _recordForId(String path) {
+  if (!path.endsWith('/id')) return null;
+  final parent = _parent(path);
+  return _recordCandidate(parent) ? parent : null;
+}
 
 // Inspect the path itself and all enclosing records, including the root.
 String? _nearest(String path, bool Function(String) matches) {
@@ -283,16 +304,17 @@ DraftInvalidation _invalidated(
   };
   bool fillsKnownNamedRow(String row) =>
       row.isNotEmpty && fillsNamedRow(before, after, row, path);
-  final firstNamedId = path.endsWith('/id') && fillsKnownNamedRow(_parent(path))
-      ? _parent(path)
+  final observedRecord = _recordForId(path);
+  final firstNamedId =
+      observedRecord != null && fillsKnownNamedRow(observedRecord)
+      ? observedRecord
       : null;
   final changedId =
-      path.endsWith('/id') &&
-      _recordCandidate(_parent(path)) &&
+      observedRecord != null &&
       (recordId(before.get(path)) != recordId(after.get(path)) ||
           // Reverting a temporary ID removes a local-only record, but
           // earlier edits on an existing anonymous row still belong to it.
-          before.get(_parent(path)) == null &&
+          before.get(observedRecord) == null &&
               recordId(after.get(path)) == null &&
               recordId(live.get(path)) != null);
   final invalidated = <String>{};
@@ -381,7 +403,7 @@ DraftInvalidation _invalidated(
       }
     }
   }
-  final record = changedId ? _parent(path) : null;
+  final record = changedId ? observedRecord : null;
   if (record != null &&
       !collections.contains(record) &&
       !(record == firstNamedId && collections.contains(_parent(record)))) {
@@ -743,8 +765,28 @@ class DraftState {
       options: source.options,
       eligible: source.eligible,
     );
+    final record = _recordForId(path);
     final changedId =
-        path.endsWith('/id') && recordId(live.get(path)) != recordId(value);
+        record != null && recordId(live.get(path)) != recordId(value);
+    // A temporary identity written by a different row can roll back when
+    // that row disappears. Keep edits made before that temporary change.
+    final retiredRecord =
+        changedId &&
+            (owners.isEmpty ||
+                owners.any((owner) => overlappingDraftPaths(record, owner.row)))
+        ? record
+        : null;
+    final firstNamedId =
+        retiredRecord != null &&
+            recordId(live.get(path)) == null &&
+            _fillsNamedSlot(confirmed, retiredRecord, path, value != null)
+        ? retiredRecord
+        : null;
+    final identityChange = DraftInvalidation.patch(
+      const {},
+      retiredRecord,
+      firstNamedId: firstNamedId,
+    );
     var rebuild = value == null;
     final data = patchedModel(live.get('/'), {'path': pointer, 'value': value});
     final filledRows = <String>{};
@@ -786,9 +828,14 @@ class DraftState {
             path: pointer,
           );
         }
+        final replacedRecord = identityChange.replacedRecord(change.maps);
         if (_covers(path, key) ||
             changedId && change.dependencies.containsKey(path) ||
-            change.owners.any((owner) => replaced(owner.row)) ||
+            change.owners.any(
+              (owner) =>
+                  replaced(owner.row) ||
+                  replacedRecord != null && _covers(replacedRecord, owner.row),
+            ) ||
             change.vacantRows.any(
               (row) => filledRows.contains(row) && !_covers(row, key),
             )) {
@@ -842,8 +889,9 @@ class DraftState {
       changedPath: path,
       invalidated: DraftInvalidation.patch(
         invalidated,
-        null,
+        retiredRecord,
         filledRows: filledRows,
+        firstNamedId: firstNamedId,
       ),
     );
   }
