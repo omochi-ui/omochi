@@ -2245,14 +2245,7 @@ fn plan_changes(
         protection
             .collections
             .retain(|key| !protection.retiring.contains(key));
-        changes.extend(data_diff(
-            Some(&stage),
-            after,
-            "",
-            protection,
-            modern,
-            false,
-        )?);
+        changes.extend(data_diff(Some(&stage), after, "", protection, false)?);
         return Ok(changes);
     }
     result
