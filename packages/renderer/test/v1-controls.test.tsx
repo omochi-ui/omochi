@@ -1312,6 +1312,28 @@ for (const local of [false, true]) {
   });
 }
 
+for (const local of [false, true]) {
+  test(`newly ambiguous rows retire an external draft (local=${local})`, async (t) => {
+    const view = fieldView(
+      'initial',
+      {
+        ...rawInput('/$local/book'),
+        id: 'when',
+      },
+      { groups: [{ name: 'A' }, { name: 'B' }] },
+    );
+    t.after(view.dispose);
+    view.replace([
+      { id: 'root', component: 'Column', children: ['groups', 'save'] },
+      template('groups', 'when', '/groups'),
+    ]);
+    await view.type('draft');
+    if (local) view.model.set('/groups/1/name', 'A');
+    else view.update('/groups/1/name', 'A');
+    await view.submit('initial');
+  });
+}
+
 test('a rolled back picker retires a mounted array owner even when its map value is equal', async (t) => {
   const view = fieldView(
     'initial',
@@ -1477,6 +1499,8 @@ for (const [count, topology] of [
   [400, 'array'],
   [1, 'ancestor'],
   [400, 'ancestor'],
+  [1, 'collision'],
+  [400, 'collision'],
 ] as const) {
   test(`named rows retain their capacity guard until their collection is removed (${topology}, rows=${count})`, async (t) => {
     const path = '/$local/book';
@@ -1503,6 +1527,10 @@ for (const [count, topology] of [
             : rows,
         other: rows,
         parent: { id: 'A', items: rows },
+        collision: [
+          { n: 1, items: rows },
+          { n: 2, items: rows },
+        ],
         empty: [],
         outer: { A: {} },
       },
@@ -1537,7 +1565,12 @@ for (const [count, topology] of [
               ...list,
               children: {
                 componentId: number,
-                path: topology === 'ancestor' ? '/parent/items' : '/items',
+                path:
+                  topology === 'collision'
+                    ? '/collision/0/items'
+                    : topology === 'ancestor'
+                      ? '/parent/items'
+                      : '/items',
               },
             },
             ...(topology === 'siblings'
@@ -1566,8 +1599,9 @@ for (const [count, topology] of [
     view.replace([list, second]);
     await view.settle();
     await view.submit('draft', true);
-    if (topology === 'ancestor') {
-      view.update('/parent/id', 'B');
+    if (topology === 'ancestor' || topology === 'collision') {
+      if (topology === 'collision') view.update('/collision/1/n', 1);
+      else view.update('/parent/id', 'B');
       view.update('/pad', '');
       await view.submit('draft');
       return;

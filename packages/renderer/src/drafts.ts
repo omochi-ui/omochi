@@ -732,6 +732,20 @@ function invalidatedBranches(
   return { rows, identifiedGroups };
 }
 
+function invalidatedBranch(
+  path: string,
+  maps: ReadonlySet<string>,
+  rows: ReadonlySet<string>,
+  identified: ReadonlyMap<string, ReadonlySet<string>>,
+) {
+  for (let record = path; ; record = parentPath(record)) {
+    if (rows.has(record)) return true;
+    const group = identified.get(record);
+    if (group) for (const map of maps) if (group.has(map)) return true;
+    if (!record) return false;
+  }
+}
+
 const states = new WeakMap<DataModel, SurfaceDrafts>();
 export function draftsFor(model: DataModel) {
   let state = states.get(model);
@@ -1497,9 +1511,7 @@ class SurfaceDrafts {
         this.liveBytes = undefined;
         this.restoreMountedTemplates();
       },
-      (path) => lookup(plan.root, path),
-      undefined,
-      plan.overflow,
+      { readAfter: (path) => lookup(plan.root, path), overflow: plan.overflow },
     );
   }
 
@@ -1677,17 +1689,34 @@ class SurfaceDrafts {
     const projected = (path: string) =>
       present ? lookup(value, path.slice(target.length)) : undefined;
     const readBefore = (path: string) => lookup(this.model.get('/'), path);
+    const collections = this.collections();
     let replacement: unknown;
-    const readReplacement = (path: string) =>
-      lookup(
-        (replacement ??= overlay(this.model.get('/'), [
-          [target, { value: present ? value : undefined }],
-        ])),
-        path,
-      );
+    const replacementRoot = () =>
+      (replacement ??= overlay(this.model.get('/'), [
+        [target, { value: present ? value : undefined }],
+      ]));
+    const readReplacement = (path: string) => lookup(replacementRoot(), path);
+    const { rows, identifiedGroups } =
+      this.base || this.fields.size || this.templateScopes.size
+        ? invalidatedBranches(
+            this.model,
+            target,
+            replacementRoot(),
+            this.model,
+            false,
+            collections,
+          )
+        : {
+            rows: new Set<string>(),
+            identifiedGroups: new Map<string, ReadonlySet<string>>(),
+          };
+    const invalidOwnerBranch = (row: string, maps: ReadonlySet<string>) =>
+      invalidatedBranch(row, maps, rows, identifiedGroups);
     const expires = (path: string, owner: Ownership) =>
+      invalidOwnerBranch(path, owner.maps) ||
       owner.owners.some(
         ({ row }) =>
+          invalidOwnerBranch(row, owner.maps) ||
           replacedOwnerRow(
             row,
             readBefore,
@@ -1713,7 +1742,6 @@ class SurfaceDrafts {
         else nested = true;
       }
     }
-    const collections = this.collections();
     remember(edits, base, target, present ? value : undefined, {
       ...this.ownership(target, this.source, collections),
       // Retain all the constraints on this binding, including controls
@@ -1782,8 +1810,7 @@ class SurfaceDrafts {
         this.liveBytes = restore ? undefined : bytes;
         this.resetFields(fields);
       },
-      readAfter,
-      target,
+      { readAfter, write: target, invalidOwnerBranch },
     );
     return this.model;
   }
@@ -1885,6 +1912,7 @@ class SurfaceDrafts {
     const readCandidate = (path: string) => lookup(after, path);
     function replacedOwner({ row }: DraftOwner) {
       if (
+        invalidOwnerBranch(row, liveCollections) ||
         replacedOwnerRow(
           row,
           readConfirmed,
@@ -1895,12 +1923,7 @@ class SurfaceDrafts {
       )
         return true;
       for (let record = row; ; record = parentPath(record)) {
-        if (
-          invalidated.has(record) ||
-          collides(record, liveCollections) ||
-          replacedByChildWrite(record)
-        )
-          return true;
+        if (replacedByChildWrite(record)) return true;
         if (!record) return false;
       }
     }
@@ -1921,23 +1944,15 @@ class SurfaceDrafts {
         ? update
         : affected;
     }
-    function collides(path: string, maps: ReadonlySet<string>) {
-      const group = identifiedGroups.get(path);
-      if (!group) return false;
-      for (const map of maps) if (group.has(map)) return true;
-      return false;
+    function invalidOwnerBranch(path: string, maps: ReadonlySet<string>) {
+      return invalidatedBranch(path, maps, invalidated, identifiedGroups);
     }
     function invalidates(
       path: string,
       target: string,
       maps: ReadonlySet<string>,
     ) {
-      for (;;) {
-        if (path === target || invalidated.has(path) || collides(path, maps))
-          return true;
-        if (!path) return false;
-        path = parentPath(path);
-      }
+      return covers(target, path) || invalidOwnerBranch(path, maps);
     }
     const expired = (path: string, edit: Ownership) => {
       const target = affectedFor(edit);
@@ -2025,8 +2040,11 @@ class SurfaceDrafts {
           this.liveBytes = projected.byteSize;
           this.resetFields(fields);
         },
-        (path) => lookup(root, path),
-        update,
+        {
+          readAfter: (path) => lookup(root, path),
+          write: update,
+          invalidOwnerBranch,
+        },
       );
     } finally {
       release?.();
@@ -2046,9 +2064,17 @@ class SurfaceDrafts {
     base: DataModel | undefined,
     edits: Map<string, Draft>,
     apply: () => void,
-    readAfter: ModelRead,
-    write?: string,
-    overflow = this.overflow,
+    {
+      readAfter,
+      write,
+      overflow = this.overflow,
+      invalidOwnerBranch,
+    }: {
+      readAfter: ModelRead;
+      write?: string;
+      overflow?: SurfaceDrafts['overflow'];
+      invalidOwnerBranch?: (path: string, maps: ReadonlySet<string>) => boolean;
+    },
   ) {
     // The candidate is rebuilt in delivery order. Account for every saved
     // constraint once before publishing it, even after rebasing many drafts.
@@ -2058,19 +2084,17 @@ class SurfaceDrafts {
       batchWrite(() => {
         const collections = this.collections();
         const readBefore = (path: string) => lookup(this.model.get('/'), path);
-        const replaced = (row: string) =>
-          replacedOwnerRow(row, readBefore, readAfter, collections, write);
+        const replaced = (row: string, maps: ReadonlySet<string>) =>
+          invalidOwnerBranch?.(row, maps) ||
+          replacedOwnerRow(row, readBefore, readAfter, maps, write);
         const retired = this.retiringTemplates((scope) =>
-          scope.owners.some(({ row }) => replaced(row)),
+          scope.owners.some(({ row }) => replaced(row, collections)),
         );
         const remainingOverflow = this.retainOverflowOwners(
           edits,
           (owner, rows) => {
             const captured = new Set(owner.collections.map(pointer));
-            return rows.every(
-              (row) =>
-                !replacedOwnerRow(row, readBefore, readAfter, captured, write),
-            );
+            return rows.every((row) => !replaced(row, captured));
           },
           overflow,
         );
