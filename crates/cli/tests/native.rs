@@ -998,6 +998,25 @@ async fn catalog_v1_bindings_convert_only_the_declared_expressions_and_child_ids
             "{key} {field}"
         );
     }
+    let mut second = declaration.clone();
+    second
+        .root
+        .slots
+        .iter_mut()
+        .flat_map(|slot| &mut slot.nodes)
+        .find(|node| node.key == "a")
+        .unwrap()
+        .props
+        .insert(
+            "name".into(),
+            json!({"call":"getText","args":{"icon":"Tea"}}),
+        );
+    let rendered = reconciler.render_with_sites(second, &sites).unwrap();
+    assert_eq!(
+        rendered[1]["updateComponents"]["components"][0]["name"],
+        json!({"@call":"getText","args":{"icon":"Tea"}})
+    );
+    let mut reconciler = Reconciler::with_version([], WireVersion::V1);
     let messages = reconciler.render_with_sites(declaration, &sites).unwrap();
     let components = messages[1]["updateComponents"]["components"]
         .as_array()

@@ -4,7 +4,7 @@ import {
 } from './surface-message.js';
 import { validCheckPattern } from './validation-pattern.js';
 import { identifier } from './xid.js';
-import { isArrayIndex, updateAtPointer } from './data-model.js';
+import { isArrayIndex, updateAtPointer, v1PointerParts } from './data-model.js';
 import { MAX_REPLAY_DEPTH, REPLAY_BODY_DEPTH, PROHIBITED_KEYS } from './data-path.js';
 import {
   A2uiMessageSchema,
@@ -1326,16 +1326,9 @@ function basicChildren(
 
 // Revisit boolean consumers after the enclosing template paths are known.
 // A formatter can be coerced here, but a merge must yield a validation result.
-function checkBindingPath(path: string, sdkInput = false) {
-  // SDK-owned inputs are read through the renderer's own-property access.
-  if (sdkInput && /^\/(?:inputs|\$local)(?:\/|$)/.test(path)) return;
-  if (
-    path
-      .split('/')
-      .some((part) =>
-        PROHIBITED_KEYS.has(part.replaceAll('~1', '/').replaceAll('~0', '~')),
-      )
-  )
+function checkBindingPath(path: string) {
+  const parts = v1PointerParts(path.startsWith('/') ? path : '/' + path);
+  if (parts.some((part) => PROHIBITED_KEYS.has(part)))
     throw new Error('invalid data binding path');
 }
 
@@ -1381,7 +1374,7 @@ function validateScopedCalls(
     if (!value || typeof value !== 'object') return;
     if (record(value) && value !== context) {
       const path = value['@path'];
-      if (typeof path === 'string') checkBindingPath(path, true);
+      if (typeof path === 'string') checkBindingPath(path);
       const name = value['@call'];
       if (scope.atRoot && name === '@index')
         throw new Error('@index outside a template');
