@@ -3280,9 +3280,9 @@ void _ownershipTests() {
     expect(saved()['input'], 80);
   });
 
-  for (final named in [false, true]) {
+  for (final (named, child) in [(false, 'n'), (true, 'n'), (true, 'id')]) {
     testWidgets(
-      'a date picker keeps only the current row owner (named=$named)',
+      'a date picker keeps only the current row owner (named=$named, child=$child)',
       (tester) async {
         const day = '2026-10-20';
         control(day, {
@@ -3317,7 +3317,7 @@ void _ownershipTests() {
         }
         await tester.tap(find.byIcon(modern.Icons.calendar_today));
         await tester.pumpAndSettle();
-        update('/groups/${named ? 'A' : '0'}/n', 1);
+        update('/groups/${named ? 'A' : '0'}/$child', 1);
         await tester.pumpAndSettle();
         await tester.tap(find.text('21'));
         await tester.tap(find.text('OK'));
@@ -3328,24 +3328,26 @@ void _ownershipTests() {
     );
   }
 
-  testWidgets('a named null row keeps its external edit on a child write', (
-    tester,
-  ) async {
-    control('original', {});
-    data['groups'] = {'A': null};
-    component('root')['children'] = ['namedList', 'save', 'cancel'];
-    components.add({
-      'id': 'namedList',
-      'component': 'List',
-      'children': {'componentId': 'field', 'path': '/groups'},
+  for (final child in ['name', 'id']) {
+    testWidgets('a named null row keeps its external edit ($child)', (
+      tester,
+    ) async {
+      control('original', {});
+      data['groups'] = {'A': null};
+      component('root')['children'] = ['namedList', 'save', 'cancel'];
+      components.add({
+        'id': 'namedList',
+        'component': 'List',
+        'children': {'componentId': 'field', 'path': '/groups'},
+      });
+      await mount(tester);
+      await edit(tester, value: 'memo');
+      update('/groups/A/$child', 'A');
+      await tester.pumpAndSettle();
+      await save(tester);
+      expect(saved()['input'], 'memo');
     });
-    await mount(tester);
-    await edit(tester, value: 'memo');
-    update('/groups/A/name', 'A');
-    await tester.pumpAndSettle();
-    await save(tester);
-    expect(saved()['input'], 'memo');
-  });
+  }
 
   testWidgets('restore the first selection alongside its date constraint', (
     tester,
