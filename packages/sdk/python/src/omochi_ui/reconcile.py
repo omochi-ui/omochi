@@ -19,8 +19,13 @@ from .row_order import (
 from .row_order import (
     _key as row_key,
 )
-from .snapshot import _clone, _update_at_pointer
-from .v1 import IndexScope, _is_array_index
+from .snapshot import (
+    _clone,
+    _update_at_pointer,
+    _validate_template_data_updates,
+    _validate_template_paths,
+)
+from .v1 import BASIC_V1, IndexScope, _is_array_index
 from .wire import (
     PROTOCOL_VERSION,
     STANDARD_CATALOG,
@@ -1371,6 +1376,7 @@ def _has_unsafe_row_id(
     components: dict[str, dict[str, Any]],
     scopes: dict[str, IndexScope],
     live_maps: Callable[[], set[str]],
+    inherited: set[str] | None = None,
 ) -> bool:
     def child(path: str, key: str) -> str:
         return path + "/" + key.replace("~", "~0").replace("/", "~1")
@@ -1401,11 +1407,59 @@ def _has_unsafe_row_id(
             components,
             scopes,
             data,
-            set(),
+            inherited or set(),
             locals_,
             lambda _id, _base, path, _owners: unsafe.discard(path),
         )
     return bool(unsafe)
+
+
+def _order_template_updates(
+    messages: list[dict[str, Any]],
+    components: dict[str, dict[str, Any]],
+    previous: SurfaceSnapshot | None,
+) -> None:
+    if not any(
+        isinstance(node.get("children"), dict)
+        for nodes in (components, previous.components if previous else {})
+        for node in nodes.values()
+    ):
+        return
+    updates = [
+        message["updateDataModel"]
+        for message in messages
+        if "updateDataModel" in message
+    ]
+    component_index = next(
+        (
+            index
+            for index, message in enumerate(messages)
+            if "updateComponents" in message
+        ),
+        None,
+    )
+    data = (
+        {
+            **previous.data,
+            "$local": {key: local["initial"] for key, local in previous.locals.items()},
+        }
+        if previous
+        else None
+    )
+    try:
+        _validate_template_paths(components, data)
+        _validate_template_data_updates(components, data, updates)
+    except ValueError as exc:
+        if previous is None or component_index is None or not updates:
+            raise DeclarationError(str(exc)) from exc
+        try:
+            candidate = _validate_template_data_updates(
+                previous.components, data, updates
+            )
+            _validate_template_paths(components, candidate)
+        except ValueError:
+            raise DeclarationError(str(exc)) from exc
+        messages.append(messages.pop(component_index))
 
 
 class Reconciler:
@@ -1531,6 +1585,11 @@ class Reconciler:
                 "use a string for an integer row ID outside the safe range"
             )
 
+        if self._version == "1.0" and declaration.catalog_id in (
+            STANDARD_CATALOG,
+            BASIC_V1,
+        ):
+            _order_template_updates(messages, components, previous)
         self._surfaces[surface_id] = SurfaceSnapshot(
             catalog_id=declaration.catalog_id,
             components=components,
@@ -1581,6 +1640,11 @@ class Reconciler:
                     surface.components,
                     surface.scopes,
                     live_maps,
+                    {
+                        p
+                        for p in surface.inputs.rows
+                        if _json_equal(_lookup(surface.data, p), _lookup(data, p))
+                    },
                 ):
                     return
             except DeclarationError:

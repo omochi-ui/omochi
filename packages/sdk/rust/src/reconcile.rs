@@ -7,6 +7,7 @@ use serde_json::Value;
 use crate::{Declaration, Error, JsonObject, LocalDeclaration, Result};
 
 use crate::data_path::{json_equal, optional_equal, replaced_row_value};
+use crate::snapshot::{BASIC_V1, validate_template_data_updates, validate_template_paths};
 use crate::wire::{SurfaceWire, WireVersion, flatten};
 
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
@@ -248,6 +249,74 @@ struct Snapshot {
     locals: BTreeMap<String, LocalDeclaration>,
 }
 
+fn order_template_updates(
+    messages: &mut Vec<Value>,
+    components: &BTreeMap<String, JsonObject>,
+    previous: Option<&Snapshot>,
+) -> Result<()> {
+    let has_template = |nodes: &BTreeMap<String, JsonObject>| {
+        nodes
+            .values()
+            .any(|node| node.get("children").is_some_and(Value::is_object))
+    };
+    if !has_template(components)
+        && !previous.is_some_and(|surface| has_template(&surface.components))
+    {
+        return Ok(());
+    }
+
+    let values: Vec<_> = components
+        .iter()
+        .map(|(id, node)| (id.as_str(), Value::Object(node.clone())))
+        .collect();
+    let nodes = values.iter().map(|(id, node)| (*id, node)).collect();
+    let data = previous.map(|surface| {
+        let mut data = surface.data.clone();
+        data.insert(
+            "$local".into(),
+            Value::Object(
+                surface
+                    .locals
+                    .iter()
+                    .map(|(key, local)| (key.clone(), local.initial.clone()))
+                    .collect(),
+            ),
+        );
+        Value::Object(data)
+    });
+    let updates: Vec<_> = messages
+        .iter()
+        .filter_map(|message| message.get("updateDataModel"))
+        .collect();
+    let component_index = messages
+        .iter()
+        .position(|message| message.get("updateComponents").is_some());
+
+    let default_order = validate_template_paths(&nodes, data.as_ref())
+        .and_then(|()| validate_template_data_updates(&nodes, data.clone(), &updates));
+    if let Err(first) = default_order {
+        let declaration_error = || Error::Declaration(first.to_string());
+        let (Some(previous), Some(index)) = (previous, component_index) else {
+            return Err(declaration_error());
+        };
+        let previous_values: Vec<_> = previous
+            .components
+            .iter()
+            .map(|(id, node)| (id.as_str(), Value::Object(node.clone())))
+            .collect();
+        let previous_nodes = previous_values
+            .iter()
+            .map(|(id, node)| (*id, node))
+            .collect();
+        let candidate = validate_template_data_updates(&previous_nodes, data, &updates)
+            .map_err(|_| declaration_error())?;
+        validate_template_paths(&nodes, candidate.as_ref()).map_err(|_| declaration_error())?;
+        let update = messages.remove(index);
+        messages.push(update);
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 pub struct Reconciler {
     version: WireVersion,
@@ -472,14 +541,29 @@ impl Reconciler {
                 wire.data("/", Some(Value::Object(initial_data)))?,
             ]);
         }
-        if has_unsafe_row_id(&after, &declaration.locals, &components, &scopes, || {
-            let mut maps = registration_paths(&protection.inputs.map_bindings);
-            maps.extend(protection.live_maps.iter().cloned());
-            maps
-        })? {
+        if has_unsafe_row_id(
+            &after,
+            &declaration.locals,
+            &components,
+            &scopes,
+            &BTreeSet::new(),
+            || {
+                let mut maps = registration_paths(&protection.inputs.map_bindings);
+                maps.extend(protection.live_maps.iter().cloned());
+                maps
+            },
+        )? {
             return Err(Error::Declaration(
                 "use a string for an integer row ID outside the safe range".into(),
             ));
+        }
+        if self.version == WireVersion::V1
+            && matches!(
+                declaration.catalog_id.as_str(),
+                crate::STANDARD_CATALOG | BASIC_V1
+            )
+        {
+            order_template_updates(&mut messages, &components, previous)?;
         }
         self.surfaces.insert(
             surface_id,
@@ -523,6 +607,13 @@ impl Reconciler {
                 &surface.locals,
                 &surface.components,
                 &surface.scopes,
+                &surface
+                    .inputs
+                    .rows
+                    .iter()
+                    .filter(|path| optional_equal(surface.data.pointer(path), data.pointer(path)))
+                    .cloned()
+                    .collect(),
                 || {
                     let mut retained = InputHistory {
                         map_bindings: surface.inputs.map_bindings.clone(),
@@ -1807,6 +1898,7 @@ fn has_unsafe_row_id(
     locals: &BTreeMap<String, LocalDeclaration>,
     components: &BTreeMap<String, JsonObject>,
     scopes: &BTreeMap<String, crate::v1::IndexScope>,
+    inherited: &BTreeSet<String>,
     live_maps: impl FnOnce() -> BTreeSet<String>,
 ) -> Result<bool> {
     let child =
@@ -1847,7 +1939,7 @@ fn has_unsafe_row_id(
             components,
             scopes,
             data,
-            &BTreeSet::new(),
+            inherited,
             locals,
             &mut SparseRanges::new(),
             |_, _, path, _| {

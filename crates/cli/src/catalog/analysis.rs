@@ -368,6 +368,7 @@ impl<'a> Constraints<'a> {
                 {
                     let mut scoped = branch.clone();
                     scoped.inherited = Some(WireType::Call);
+                    scoped.nullable = false;
                     Some(scoped)
                 } else {
                     None
@@ -375,6 +376,15 @@ impl<'a> Constraints<'a> {
                 let branch = inherited_branch.as_ref().unwrap_or(branch);
                 let mut sites = Sites::new();
                 branch.sites_for(path, &mut sites, kinds)?;
+                let names = named.as_ref().map(|names| &names[index]);
+                if names.is_some_and(|names| !names.is_empty())
+                    && let Some(expression) = branch.expression_site(kinds)
+                {
+                    // The outer common FunctionCall can provide the root
+                    // conversion while the branch only adds argument sites.
+                    sites.entry(path.to_owned()).or_insert(expression);
+                    validate_conversion_sites(&mut sites)?;
+                }
                 let record = out.get(path) == Some(&"expression")
                     && super::expression_fields(
                         schema,
@@ -386,7 +396,6 @@ impl<'a> Constraints<'a> {
                         path,
                     );
                 for (site, role) in sites {
-                    let names = named.as_ref().map(|names| &names[index]);
                     let suffix = &site[path.len()..];
                     let scoped = names.is_some_and(|names| !names.is_empty())
                         && (suffix == ".args" || suffix.starts_with(".args."));
@@ -701,29 +710,19 @@ impl<'a> Constraints<'a> {
         if let Some(names) = self.call_names(kinds, inherited_call) {
             return Some(names);
         }
-        // A pure grouping has no constraints of its own. Its callable
-        // alternatives can be selected by name just like direct branches.
-        let [(keyword, branches)] = self.alternatives.as_slice() else {
-            return None;
-        };
+        // Every call in this conjunction must match an arm of each union.
+        // A finite union therefore bounds the names even when the group has
+        // additional constraints (such as required keys or shared arguments).
         let inherited_call = inherited_call || self.direct_call();
-        let call_only = inherited_call || self.expression(kinds) == Some(Expression::Call);
-        if self.layers.iter().any(|layer| {
-            !layer.as_object().is_some_and(|fields| {
-                fields.keys().all(|key| {
-                    key == *keyword
-                        || key == "allOf"
-                        || key == "properties" && call_only
-                        || super::annotation_keyword(key)
-                        || key == "type" && layer["type"] == "object"
-                        || key == "$ref" && matches!(WireType::of(layer), Some(WireType::Call))
-                })
-            })
-        }) {
-            return None;
+        let mut finite = self.alternatives.iter().filter_map(|(_, branches)| {
+            Self::disjoint_call_branches(branches, kinds, inherited_call)
+                .map(|groups| groups.into_iter().flatten().collect::<BTreeSet<_>>())
+        });
+        let mut names = finite.next()?;
+        for group in finite {
+            names.retain(|name| group.contains(name));
         }
-        Self::disjoint_call_branches(branches, kinds, inherited_call)
-            .map(|groups| groups.into_iter().flatten().collect())
+        Some(names)
     }
 
     fn disjoint_call_branches(
@@ -1273,6 +1272,42 @@ impl Type {
     }
 }
 
+fn validate_conversion_sites(sites: &mut Sites) -> Result<()> {
+    // Encoders consume a whole value at a conversion site. Descendant
+    // roles requiring a different conversion would silently be skipped.
+    let mut inherited = BTreeSet::new();
+    for (site, role) in sites.iter() {
+        if matches!(*role, "literal" | "check-condition") {
+            continue;
+        }
+        for (at, _) in site.match_indices('.') {
+            if let Some(&parent) = sites.get(&site[..at])
+                && parent != "literal"
+                && !((is_expression_site(parent) || parent == "fields") && is_expression_site(role))
+            {
+                if parent == "children" {
+                    // The template owns componentId and array entries. Other
+                    // object properties still follow their declared sites.
+                    let suffix = &site[at + 1..];
+                    if !matches!(suffix.split('.').next(), Some("*" | "componentId")) {
+                        continue;
+                    }
+                    if *role == "child" && matches!(suffix, "*" | "componentId") {
+                        inherited.insert(site.clone());
+                        continue;
+                    }
+                }
+                bail!(
+                    "{site}: {role} conversion is shadowed by {parent} at {}",
+                    &site[..at]
+                );
+            }
+        }
+    }
+    sites.retain(|site, _| !inherited.contains(site));
+    Ok(())
+}
+
 impl Property {
     pub(super) fn analyze(
         name: String,
@@ -1288,39 +1323,7 @@ impl Property {
             sites.insert(path.clone(), "literal");
         }
         scope.sites(&path, &mut sites)?;
-        // Encoders consume a whole value at a conversion site. Descendant
-        // roles requiring a different conversion would silently be skipped.
-        let mut inherited = BTreeSet::new();
-        for (site, role) in &sites {
-            if matches!(*role, "literal" | "check-condition") {
-                continue;
-            }
-            for (at, _) in site.match_indices('.') {
-                if let Some(&parent) = sites.get(&site[..at])
-                    && parent != "literal"
-                    && !((is_expression_site(parent) || parent == "fields")
-                        && is_expression_site(role))
-                {
-                    if parent == "children" {
-                        // The template owns componentId and array entries. Other
-                        // object properties still follow their declared sites.
-                        let suffix = &site[at + 1..];
-                        if !matches!(suffix.split('.').next(), Some("*" | "componentId")) {
-                            continue;
-                        }
-                        if *role == "child" && matches!(suffix, "*" | "componentId") {
-                            inherited.insert(site.clone());
-                            continue;
-                        }
-                    }
-                    bail!(
-                        "{site}: {role} conversion is shadowed by {parent} at {}",
-                        &site[..at]
-                    );
-                }
-            }
-        }
-        sites.retain(|site, _| !inherited.contains(site));
+        validate_conversion_sites(&mut sites)?;
         let kind = Type::analyze(&schema, &scope)?;
         let string_enum = schema["enum"]
             .as_array()

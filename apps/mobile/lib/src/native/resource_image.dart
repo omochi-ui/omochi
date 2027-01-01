@@ -63,25 +63,41 @@ List<CatalogImplementation> nativeCatalogs(
         }
         final horizontal = data.string('direction') == 'horizontal';
         final axis = horizontal ? Axis.horizontal : Axis.vertical;
-        return SingleChildScrollView(
-          primary: false,
-          scrollDirection: axis,
-          child: Flex(
-            direction: axis,
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              for (final (index, child) in children.indexed)
-                Row(
-                  key: NodeKey(child.instanceId),
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(style == 'ordered' ? '${index + 1}. ' : '• '),
-                    Flexible(child: buildChild(child)),
-                  ],
-                ),
-            ],
-          ),
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final crossBounded = horizontal
+                ? constraints.hasBoundedHeight
+                : constraints.hasBoundedWidth;
+            final align = switch (data.string('align')) {
+              'start' => CrossAxisAlignment.start,
+              'center' => CrossAxisAlignment.center,
+              'end' => CrossAxisAlignment.end,
+              _ =>
+                crossBounded
+                    ? CrossAxisAlignment.stretch
+                    : CrossAxisAlignment.start,
+            };
+            return SingleChildScrollView(
+              primary: false,
+              scrollDirection: axis,
+              child: Flex(
+                direction: axis,
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: align,
+                children: [
+                  for (final (index, child) in children.indexed)
+                    Row(
+                      key: NodeKey(child.instanceId),
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(style == 'ordered' ? '${index + 1}. ' : '• '),
+                        Flexible(child: buildChild(child)),
+                      ],
+                    ),
+                ],
+              ),
+            );
+          },
         );
       },
       'Text': (context, node, data, buildChild) {

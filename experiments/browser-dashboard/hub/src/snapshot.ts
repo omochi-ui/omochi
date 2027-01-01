@@ -14,6 +14,7 @@ import {
   parseSurfaceMessage,
   basicCatalog,
   validateBasicTree,
+  validateTemplatePaths,
   type ClientMessage,
   type CreateSurfaceMessage,
 } from '@omochi-ui/core/browser';
@@ -284,16 +285,16 @@ export class BoundedSnapshot {
     const reservation = this.pools.snapshots.reserve(total);
     try {
       const candidate = build();
-      // Validate the entire proposed graph, including references to unchanged
-      // nodes. A rejected candidate releases its reservation below.
+      // Check the candidate before publishing its state and reservation.
       if (
         candidate &&
         message.version === '1.0' &&
-        ('createSurface' in message || 'updateComponents' in message) &&
         candidate.create.createSurface.catalogId === basicCatalog
       ) {
         try {
-          validateBasicTree(candidate.components);
+          if ('createSurface' in message || 'updateComponents' in message)
+            validateBasicTree(candidate.components);
+          validateTemplatePaths(candidate.components, candidate.data);
         } catch {
           throw new SessionFault('ProtocolError');
         }

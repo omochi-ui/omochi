@@ -512,6 +512,50 @@ void main() {
     );
   }
 
+  for (final style in [null, 'ordered', 'unordered']) {
+    testWidgets('$style List honors end alignment for unequal labels', (
+      tester,
+    ) async {
+      final hub = HubSession();
+      addTearDown(hub.dispose);
+      hub.receive({
+        'version': '1.0',
+        'createSurface': {
+          'surfaceId': counterId,
+          'catalogId': snapshot['messages'][0]['createSurface']['catalogId'],
+          'components': [
+            {
+              'id': 'root',
+              'component': 'List',
+              'align': 'end',
+              'children': ['short', 'long'],
+              if (style != null)
+                '@metadata': {
+                  'extensions': {'omochiListStyle': style},
+                },
+            },
+            {'id': 'short', 'component': 'Text', 'text': 'Tea'},
+            {'id': 'long', 'component': 'Text', 'text': 'Watermelon'},
+          ],
+        },
+      });
+      expect(hub.error, isNull);
+      final model = hub.contextForSurface(counterId);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(width: 360, child: A2uiSurface(surface: model)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      for (final label in ['Tea', 'Watermelon']) {
+        expect(tester.getTopRight(find.text(label)).dx, 360);
+      }
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
   testWidgets('object templates resolve tab children in their own row', (
     tester,
   ) async {

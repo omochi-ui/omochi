@@ -1,8 +1,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
-from datetime import date
+from collections.abc import Callable, Iterator
 from graphlib import TopologicalSorter
 from typing import Any
 
@@ -22,6 +21,9 @@ from .v1 import (
     _non_condition_call,
     _operand_args,
     _Path,
+    _valid_calendar_date,
+    _valid_clock_time,
+    _valid_date_time,
     _valid_pattern,
     _wire_expression,
     valid_metadata,
@@ -280,23 +282,10 @@ def _child_id(value: Any) -> bool:
 def _valid_clock_bound(value: Any) -> bool:
     if not isinstance(value, str):
         return _basic_expression(value, "string")
-    if re.match(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
-        try:
-            date.fromisoformat(value[:10])
-        except ValueError:
-            return False
-        if len(value) == 10:
-            return True
-        if value[10] not in "Tt ":
-            return False
-        value = value[11:]
     return (
-        re.fullmatch(
-            r"(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:[Zz]|[+-](?:[01]\d|2[0-3]):[0-5]\d)",
-            value,
-            re.ASCII,
-        )
-        is not None
+        _valid_calendar_date(value)
+        or _valid_clock_time(value)
+        or _valid_date_time(value, "Tt ")
     )
 
 
@@ -440,6 +429,42 @@ def _valid_basic_properties(kind: str, node: dict[str, Any]) -> bool:
             return True
 
 
+def _basic_expressions(node: dict[str, Any]) -> Iterator[tuple[Any, bool]]:
+    action = node.get("action")
+    if isinstance(action, dict):
+        yield action.get("functionCall"), True
+        event = action.get("event")
+        if isinstance(event, dict):
+            yield event.get("userMessage"), False
+            context = event.get("context")
+            if isinstance(context, dict):
+                yield from ((entry, False) for entry in context.values())
+    for key in (
+        "text",
+        "url",
+        "description",
+        "name",
+        "posterUrl",
+        "tabs",
+        "label",
+        "value",
+        "placeholder",
+        "options",
+        "min",
+        "max",
+    ):
+        yield node.get(key), False
+
+
+def _expression_children(value: dict[str, Any]) -> dict[str, Any]:
+    # Argument names, like context keys, are literal.
+    return (
+        value["args"]
+        if "@call" in value and isinstance(value.get("args"), dict)
+        else value
+    )
+
+
 def _calls(value: Any, catalog: str, *, action: bool = False) -> None:
     if isinstance(value, dict):
         if "@path" in value or "@call" in value:
@@ -459,10 +484,7 @@ def _calls(value: Any, catalog: str, *, action: bool = False) -> None:
             and not _valid_basic_arguments(value["@call"], value.get("args", {}))
         ):
             raise ValueError("invalid Basic function argument")
-        # Argument names, like context keys, are not expression markers.
-        if "@call" in value and isinstance(value.get("args"), dict):
-            value = value["args"]
-        for v in value.values():
+        for v in _expression_children(value).values():
             _calls(v, catalog)
     elif isinstance(value, (list, tuple)):
         for v in value:
@@ -752,30 +774,8 @@ def _common(node: dict[str, Any], catalog: str) -> None:
             and not _valid_action(action)
         ):
             raise ValueError("invalid Basic component")
-        if isinstance(action, dict):
-            _calls(action.get("functionCall"), catalog, action=True)
-            event = action.get("event")
-            if isinstance(event, dict):
-                _calls(event.get("userMessage"), catalog)
-                context = event.get("context")
-                if isinstance(context, dict):
-                    for entry in context.values():
-                        _calls(entry, catalog)
-        for key in (
-            "text",
-            "url",
-            "description",
-            "name",
-            "posterUrl",
-            "tabs",
-            "label",
-            "value",
-            "placeholder",
-            "options",
-            "min",
-            "max",
-        ):
-            _calls(node.get(key), catalog)
+        for value, action_call in _basic_expressions(node):
+            _calls(value, catalog, action=action_call)
 
 
 def _valid_binding_segment(part: str) -> bool:
@@ -902,21 +902,70 @@ def _ordinary_children(node: dict[str, Any]) -> list[str]:
     return result
 
 
+def _read_template_model(value: Any, parts: list[str]) -> Any:
+    for segment in parts:
+        if isinstance(value, dict):
+            value = value.get(segment)
+        elif (
+            isinstance(value, list) and len(segment) <= 10 and _is_array_index(segment)
+        ):
+            index = int(segment)
+            value = value[index] if index < len(value) else None
+        else:
+            return None
+    return value
+
+
+def _relative_binding_depth(node: dict[str, Any]) -> int:
+    depth = 0
+
+    def visit(value: Any) -> None:
+        nonlocal depth
+        if isinstance(value, dict):
+            path = value.get("@path")
+            if isinstance(path, str) and path != "." and not path.startswith("/"):
+                depth = max(depth, len(_check_binding_path(path)))
+            for item in _expression_children(value).values():
+                visit(item)
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                visit(item)
+
+    visit(node.get("@accessibility"))
+    visit(node.get("@checks"))
+    for value, _ in _basic_expressions(node):
+        visit(value)
+    return depth
+
+
 def _validate_template_paths(nodes: dict[str, dict[str, Any]], data: Any) -> None:
-    if not isinstance(data, dict) or not any(
-        isinstance(node.get("children"), dict) for node in nodes.values()
-    ):
+    if not any(isinstance(node.get("children"), dict) for node in nodes.values()):
         return
-    pending: list[tuple[str, list[str]]] = [("root", [])]
-    visited = 0
-    while pending and visited < 10000:
-        visited += 1
+    pending: list[tuple[str, list[str]]] = []
+    count = 0
+
+    def add(key: str, base: list[str]) -> None:
+        nonlocal count
+        count += 1
+        if count > 10_000:
+            raise ValueError("Basic template expansion limit exceeded")
+        pending.append((key, base))
+
+    add("root", [])
+    depths: dict[str, int] = {}
+    while pending:
         key, base = pending.pop()
         node = nodes.get(key)
         if node is None:
             continue
+        if base:
+            if key not in depths:
+                depths[key] = _relative_binding_depth(node)
+            if len(base) + depths[key] > 127:
+                raise ValueError("invalid resolved binding path")
         children = node.get("children")
-        pending.extend((child, base) for child in _ordinary_children(node))
+        for child in _ordinary_children(node):
+            add(child, base)
         if not isinstance(children, dict):
             continue
         path = children["path"]
@@ -925,16 +974,7 @@ def _validate_template_paths(nodes: dict[str, dict[str, Any]], data: Any) -> Non
             resolved = base + resolved
         if len(resolved) > 127:
             raise ValueError("invalid resolved template path")
-        rows = data
-        for segment in resolved:
-            if isinstance(rows, dict):
-                rows = rows.get(segment)
-            elif isinstance(rows, list) and _is_array_index(segment):
-                index = int(segment)
-                rows = rows[index] if index < len(rows) else None
-            else:
-                rows = None
-                break
+        rows = _read_template_model(data, resolved)
         keys = (
             map(str, range(len(rows)))
             if isinstance(rows, list)
@@ -947,9 +987,21 @@ def _validate_template_paths(nodes: dict[str, dict[str, Any]], data: Any) -> Non
                 continue
             if len(resolved) >= 127 or not _valid_binding_segment(segment):
                 raise ValueError("invalid resolved template path")
-            if len(pending) + visited >= 10000:
-                break
-            pending.append((children["componentId"], [*resolved, segment]))
+            add(children["componentId"], [*resolved, segment])
+
+
+def _validate_template_data_updates(
+    nodes: dict[str, dict[str, Any]], data: Any, updates: list[dict[str, Any]]
+) -> Any:
+    for update in updates:
+        path, value = update["path"], update["value"]
+        if isinstance(value, (str, bool, int, float)) and isinstance(
+            _read_template_model(data, _pointer_parts(path)), (str, bool, int, float)
+        ):
+            continue
+        data = _update_at_pointer(data, path, value is not None, value, True)
+        _validate_template_paths(nodes, data)
+    return data
 
 
 def _validate_basic_tree(

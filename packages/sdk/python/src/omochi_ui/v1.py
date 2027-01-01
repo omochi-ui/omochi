@@ -6,7 +6,7 @@ from collections import Counter
 from collections.abc import Callable, Collection, Container, Iterator
 from copy import deepcopy
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date
 from graphlib import CycleError, TopologicalSorter
 from typing import Any, Literal, get_args
 
@@ -1457,17 +1457,37 @@ def valid_metadata(value: Any) -> bool:
     )
 
 
-def _timestamp(value: Any) -> bool:
-    if not isinstance(value, str) or not re.fullmatch(
-        r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:[zZ]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])",
-        value,
-    ):
+def _valid_calendar_date(value: str) -> bool:
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
         return False
     try:
-        datetime.fromisoformat(value.upper())
+        date.fromisoformat(value)
     except ValueError:
         return False
     return True
+
+
+def _valid_clock_time(value: str) -> bool:
+    return (
+        re.fullmatch(
+            r"(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]+)?(?:[Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])",
+            value,
+        )
+        is not None
+    )
+
+
+def _valid_date_time(value: str, separators: str) -> bool:
+    return (
+        len(value) > 10
+        and value[10] in separators
+        and _valid_calendar_date(value[:10])
+        and _valid_clock_time(value[11:])
+    )
+
+
+def _timestamp(value: Any) -> bool:
+    return isinstance(value, str) and _valid_date_time(value, "Tt")
 
 
 def validate_client(

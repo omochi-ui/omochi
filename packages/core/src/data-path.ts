@@ -43,12 +43,11 @@ export function replacedRowValue(previous: unknown, next: unknown) {
   );
 }
 
-/** A new duplicate of an anonymous row makes every matching position ambiguous. */
-export function* ambiguousRows(
+/** New duplicate row groups, including rows whose ID can be a map key. */
+export function* changedDuplicateRowGroups(
   parent: string,
   previous: unknown,
   next: unknown,
-  collections: ReadonlySet<string>,
 ) {
   if (!Array.isArray(previous) || !Array.isArray(next) || next.length < 2)
     return;
@@ -63,13 +62,27 @@ export function* ambiguousRows(
   for (const [key, indices] of groups) {
     if (indices.length < 2) continue;
     const id = next[indices[0]!]!.id;
-    if (
-      (typeof id === 'string' || typeof id === 'number') &&
-      indices.every((i) => !collections.has(parent + '/' + i))
-    )
-      continue;
     if (indices.some((i) => canonicalRow(previous[i] ?? null) !== key))
-      for (const index of indices) yield parent + '/' + index;
+      yield {
+        identified: typeof id === 'string' || typeof id === 'number',
+        rows: indices.map((index) => parent + '/' + index),
+      };
+  }
+}
+
+/** A new duplicate of an anonymous row makes every matching position ambiguous. */
+export function* ambiguousRows(
+  parent: string,
+  previous: unknown,
+  next: unknown,
+  collections: ReadonlySet<string>,
+) {
+  for (const { identified, rows } of changedDuplicateRowGroups(
+    parent,
+    previous,
+    next,
+  )) {
+    if (!identified || rows.some((row) => collections.has(row))) yield* rows;
   }
 }
 

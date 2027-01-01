@@ -1080,8 +1080,22 @@ async fn catalog_named_call_roles_survive_equivalent_unions() {
         ),
         (
             json!({"oneOf": [
-                {"description":"Grouped calls","properties":shared["properties"],"oneOf":calls},
+                {"description":"Grouped calls", "required":["@call","args"],
+                    "properties":shared["properties"], "oneOf":calls},
                 third
+            ]}),
+            vec![
+                ("name.~6.getIcon.args.shared", "binding"),
+                ("name.~6.getText.args.shared", "binding"),
+            ],
+        ),
+        (
+            json!({"$ref":call_reference, "oneOf": [
+                {"allOf":[
+                    {"required":["@call","args"], "properties":shared["properties"]},
+                    {"oneOf":[&inherited_icon, &inherited_text]}
+                ]},
+                &inherited_third
             ]}),
             vec![
                 ("name.~6.getIcon.args.shared", "binding"),
@@ -1139,12 +1153,63 @@ async fn catalog_named_call_roles_survive_equivalent_unions() {
         );
         let code = std::fs::read_to_string(&generated).unwrap();
         assert!(!code.contains("\"name.args.icon\""), "{code}");
+        if additional_roles
+            .iter()
+            .any(|(site, _)| site.ends_with(".args.shared") && site.contains(".~6."))
+        {
+            assert!(!code.contains("\"name.args.shared\""), "{code}");
+            assert!(!code.contains("\"name.~6.getThird.args.shared\""), "{code}");
+        }
         for (site, role) in additional_roles
             .into_iter()
             .chain([("name.~6.getIcon.args.icon", "binding")])
         {
             assert!(code.contains(&format!("{site:?}, {role:?}")), "{code}");
         }
+    }
+}
+
+#[tokio::test]
+async fn catalog_call_arguments_cannot_shadow_child_conversion() {
+    use serde_json::{Value, json};
+
+    let mut schema: Value = serde_json::from_str(include_str!(
+        "../../../spec/fixtures/catalog-binding-roles.json"
+    ))
+    .unwrap();
+    let name_path = "/components/Panel/properties/name";
+    let calls = schema.pointer(name_path).unwrap()["oneOf"][2]["oneOf"][1]["oneOf"]
+        .as_array()
+        .unwrap();
+    let mut icon = calls[0].clone();
+    let mut text = calls[1].clone();
+    icon["properties"]["args"]["properties"]["icon"] = json!({"$ref": "#/$defs/ChildRef"});
+    let single = icon.clone();
+    let direct = json!({"oneOf":[&icon, &text]});
+    let reference = icon.as_object_mut().unwrap().remove("$ref").unwrap();
+    text.as_object_mut().unwrap().remove("$ref");
+    let shared = json!({"$ref":reference,"oneOf":[icon,text]});
+    let root = tempfile::tempdir().unwrap();
+    let input = root.path().join("catalog.json");
+    let generated = root.path().join("catalog.py");
+    for variant in [single, direct, shared] {
+        *schema.pointer_mut(name_path).unwrap() = variant;
+        std::fs::write(&input, serde_json::to_vec(&schema).unwrap()).unwrap();
+        let output = command(root.path())
+            .args(["generate", "catalog", "--catalog"])
+            .arg(&input)
+            .arg("--python")
+            .arg(&generated)
+            .output()
+            .await
+            .unwrap();
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && error.contains("child conversion is shadowed by call"),
+            "{error}\n{}",
+            schema.pointer(name_path).unwrap()
+        );
+        assert!(!generated.exists());
     }
 }
 
