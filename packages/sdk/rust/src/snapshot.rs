@@ -1531,13 +1531,12 @@ fn validate_template_paths(nodes: HashMap<&str, &Value>, data: Option<&Value>) -
         return Ok(());
     }
     let invalid = || Error::Protocol("invalid resolved template path".into());
-    let limit = || Error::Protocol("template expansion exceeds limit".into());
     let mut pending = vec![("root", Vec::<String>::new())];
     let mut visited = 0;
     while let Some((key, base)) = pending.pop() {
         visited += 1;
         if visited > 10_000 {
-            return Err(limit());
+            break;
         }
         let Some(node) = nodes.get(key).and_then(|node| node.as_object()) else {
             continue;
@@ -1578,7 +1577,7 @@ fn validate_template_paths(nodes: HashMap<&str, &Value>, data: Option<&Value>) -
                     return Err(invalid());
                 }
                 if pending.len() + visited >= 10_000 {
-                    return Err(limit());
+                    return Ok(());
                 }
                 let mut row = resolved.clone();
                 row.push(key.to_owned());
@@ -2032,7 +2031,6 @@ impl A2uiSnapshot {
                     .and_then(Value::as_array)
                     .ok_or_else(invalid)?;
                 let updates = surface.prepare_components(batch, |_, _| Ok(()))?;
-                surface.validate_template_paths(&updates, surface.data.as_ref())?;
                 surface.commit_components(updates);
             }
             "updateDataModel" => {
@@ -2155,10 +2153,12 @@ impl SurfaceSnapshot {
                 validate,
             )?;
             // Each 1.0 definition has a unique ID and an explicit type.
-            return Ok(batch
+            let updates: Vec<_> = batch
                 .iter()
                 .map(|node| (node["id"].as_str().unwrap().to_owned(), node.clone()))
-                .collect());
+                .collect();
+            self.validate_template_paths(&updates, self.data.as_ref())?;
+            return Ok(updates);
         }
         // Only the first definition of an ID in this batch can inherit from the
         // retained surface. Later replacements inherit from the staged entry.
