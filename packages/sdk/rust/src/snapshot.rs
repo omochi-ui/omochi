@@ -1084,10 +1084,12 @@ pub(crate) enum StrictArgument {
     Number,
     NumberOrString,
     Length,
+    Url,
 }
 
 pub(crate) fn strict_argument(name: &str, key: &str) -> Option<StrictArgument> {
     match (name, key) {
+        ("openUrl", "url") => Some(StrictArgument::Url),
         ("length", "value") => Some(StrictArgument::Length),
         ("formatNumber" | "formatCurrency", "decimals") => Some(StrictArgument::Number),
         ("@index", "offset")
@@ -1229,6 +1231,7 @@ fn invalid_merge(
                                 StrictArgument::Number => NUMBER,
                                 StrictArgument::NumberOrString => NUMBER | STRING,
                                 StrictArgument::Length => STRING | ARRAY,
+                                StrictArgument::Url => STRING,
                             };
                             if !require_type(
                                 &mut bindings.types,

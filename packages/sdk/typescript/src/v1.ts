@@ -304,11 +304,9 @@ function validateHints(
   }
   for (const [key, item] of Object.entries(args)) {
     const expected =
-      catalog === BASIC_V1 && name === 'openUrl' && key === 'url'
-        ? 'url'
-        : catalog === BASIC_V1 || name === '@index'
-          ? basicArgumentRole(name, key)
-          : 'value';
+      catalog === BASIC_V1 || name === '@index'
+        ? basicArgumentRole(name, key)
+        : 'value';
     if (expected === 'boolean' && key === 'values' && Array.isArray(item)) {
       for (const operand of item)
         validateHints(operand, catalog, scope, 'boolean');
@@ -318,7 +316,10 @@ function validateHints(
   const hint = name === '@index' ? 'number' : returnType;
   const source = role === 'source' || role === 'object';
   if (
-    (role === 'url' && hint !== undefined && hint !== 'string') ||
+    (role === 'url' &&
+      hint !== undefined &&
+      hint !== 'string' &&
+      hint !== 'any') ||
     (role === 'number' && hint === 'string') ||
     ((role === 'number' || role === 'numberOrString') &&
       (hint === 'boolean' ||

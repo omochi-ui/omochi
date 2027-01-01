@@ -602,6 +602,21 @@ class WireTests(unittest.TestCase):
             snapshot.apply(message)
         self.assertEqual(snapshot.messages()[-1]["updateDataModel"]["value"]["z"], 1)
 
+    def test_explicit_any_return_hint_does_not_restrict_a_url(self) -> None:
+        root = node(fixture("snapshot")["unknownUrlRoot"])
+        messages = Reconciler(version="1.0").render(
+            Declaration("main", STANDARD_CATALOG, root, {})
+        )
+        root = next(
+            c
+            for c in messages[1]["updateComponents"]["components"]
+            if c["id"] == "root"
+        )
+        self.assertEqual(
+            root["action"]["functionCall"]["args"]["url"],
+            {"@call": "myCheck", "args": {"value": "x"}},
+        )
+
     def test_rejected_basic_declaration_preserves_unsent_data(self) -> None:
         r = Reconciler({"omochi.mergeObjects/1"}, version="1.0")
         case = fixture("snapshot")

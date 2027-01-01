@@ -13,7 +13,7 @@ import {
 } from '../src/index.js';
 import { Reconciler } from '../src/reconcile.js';
 import { componentId, expression } from '../src/v1.js';
-import type { Declaration, JsonValue } from '../src/types.js';
+import type { Declaration, JsonObject, JsonValue } from '../src/types.js';
 
 function fixture(name: string) {
   return JSON.parse(
@@ -469,6 +469,23 @@ test('a missing slot index is rejected before a JSON round trip or diff commit',
     );
     assert.deepEqual(snapshot.messages(), replay);
   }
+});
+
+test('an explicit any return hint does not restrict a URL', () => {
+  const { declaration } = fixture('basic');
+  const { unknownUrlRoot } = fixture('snapshot');
+  const messages = new Reconciler([], '1.0').render({
+    ...declaration,
+    root: unknownUrlRoot,
+  });
+  const components = messages[1]?.updateComponents?.components as JsonObject[];
+  const root = components.find((component) => component.id === 'root');
+  assert.deepEqual(root?.action, {
+    functionCall: {
+      '@call': 'openUrl',
+      args: { url: { '@call': 'myCheck', args: { value: 'x' } } },
+    },
+  });
 });
 
 test('a rejected Basic declaration leaves the pending data change for retry', () => {

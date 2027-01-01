@@ -176,15 +176,13 @@ enum Role {
 }
 
 fn argument_role(name: &str, key: &str) -> Role {
-    if (name, key) == ("openUrl", "url") {
-        return Role::Url;
-    }
     if crate::snapshot::boolean_argument(name) == Some(key) {
         return Role::Boolean;
     }
     use crate::snapshot::StrictArgument;
     match crate::snapshot::strict_argument(name, key) {
         Some(StrictArgument::Length) => Role::Length,
+        Some(StrictArgument::Url) => Role::Url,
         Some(StrictArgument::Number) => Role::Number,
         Some(StrictArgument::NumberOrString) => Role::NumberOrString,
         None => Role::Input,
@@ -278,7 +276,7 @@ fn validate_hints(value: &Value, catalog: &str, scope: &mut IndexScope, role: Ro
     } else {
         hint
     };
-    if (role == Url && hint.is_some_and(|value| value != "string"))
+    if (role == Url && hint.is_some_and(|value| !matches!(value, "string" | "any")))
         || matches!(
             (&role, hint),
             (Number, Some("string"))
