@@ -33,6 +33,13 @@ class _CheckCall(TypedDict):
     catalogId: NotRequired[str]
 
 
+class _MergeCheckCall(TypedDict):
+    call: Literal["omochiMergeObjects"]
+    args: dict[str, Any]
+    returnType: Literal["object"]
+    catalogId: NotRequired[str]
+
+
 class _ValidationStatus(TypedDict):
     valid: bool
 
@@ -49,6 +56,7 @@ class CheckRule(TypedDict, total=False):
         | ReadBinding[bool | _ValidationStatus]
         | Expr[bool | _ValidationStatus]
         | _CheckCall
+        | _MergeCheckCall
     ]
     message: str
 

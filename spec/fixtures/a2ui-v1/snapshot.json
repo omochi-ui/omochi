@@ -142,11 +142,21 @@
       { "id": "a", "component": "Text", "text": "A" }
     ]
   },
+  "templatePathKeyLengths": [
+    { "length": 341, "accepted": true },
+    { "length": 342, "accepted": false }
+  ],
   "customChecks": {
     "valid": {"version":"1.0","createSurface":{"surfaceId":"custom","catalogId":"urn:test:form","components":[
       {"id":"root","component":"Form","@checks":[{"condition":{"@call":"omochiMergeObjects","args":{"objects":[{"valid":true,"detail":{"@call":"omochiMergeObjects","args":{"objects":[]}}}]}}},{"condition":{"@call":"check","args":{"detail":{"@call":"omochiMergeObjects","args":{"objects":[]}}}}}]}
     ]}},
     "invalid": [
+      {"version":"1.0","updateComponents":{"surfaceId":"custom","components":[
+        {"id":"root","component":"Form","@checks":[{"condition":{"@path":"/inputs/constructor"}}]}
+      ]}},
+      {"version":"1.0","updateComponents":{"surfaceId":"custom","components":[
+        {"id":"root","component":"Form","@accessibility":{"label":{"@call":"describe","args":{"value":{"@path":"/$local/prototype"}}}}}
+      ]}},
       {"version":"1.0","updateComponents":{"surfaceId":"custom","components":[
         {"id":"root","component":"Form","@checks":[{"condition":{"@call":"@index","args":{}}}]}
       ]}},

@@ -4,7 +4,14 @@ import {
 } from './surface-message.js';
 import { validCheckPattern } from './validation-pattern.js';
 import { identifier } from './xid.js';
-import { isArrayIndex, updateAtPointer, v1PointerParts } from './data-model.js';
+import { isCalendarDate, isClockTime, isDateTime } from './clock-format.js';
+import {
+  fitsV1PathSegment,
+  isArrayIndex,
+  MAX_V1_PATH_SEGMENTS,
+  updateAtPointer,
+  v1PointerParts,
+} from './data-model.js';
 import {
   MAX_REPLAY_DEPTH,
   REPLAY_BODY_DEPTH,
@@ -1086,23 +1093,7 @@ function validChildren(value: unknown) {
 // Basic applies date, time or date-time formats to literal bounds only.
 function validClockBound(value: unknown): boolean {
   if (typeof value !== 'string') return basicExpression(value, 'string');
-  let time = value;
-  if (/^\d{4}-\d{2}-\d{2}/.test(value)) {
-    const date = value.slice(0, 10);
-    const parsed = new Date(date);
-    if (
-      date.startsWith('0000') ||
-      !Number.isFinite(parsed.valueOf()) ||
-      parsed.toISOString().slice(0, 10) !== date
-    )
-      return false;
-    if (value.length === 10) return true;
-    if (!/[Tt ]/.test(value[10]!)) return false;
-    time = value.slice(11);
-  }
-  return /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:[Zz]|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(
-    time,
-  );
+  return isCalendarDate(value) || isClockTime(value) || isDateTime(value);
 }
 
 function validBasicProperties(kind: string, node: Record<string, unknown>) {
@@ -1253,6 +1244,7 @@ export function validateCatalog(
           : Object.keys(v).some((key) => /^@(?!@)/.test(key))
       )
         throw new Error('invalid expression');
+      if (typeof v['@path'] === 'string') checkBindingPath(v['@path']);
       if ('@call' in v && 'catalogId' in v && v.catalogId !== catalog)
         throw new Error('function catalog mismatch');
       if (catalog === basicCatalog && typeof v['@call'] === 'string') {
@@ -1328,14 +1320,71 @@ function basicChildren(
   if (Array.isArray(node.tabs)) for (const tab of node.tabs) visit(tab.child);
 }
 
-// Revisit boolean consumers after the enclosing template paths are known.
-// A formatter can be coerced here, but a merge must yield a validation result.
-function checkBindingPath(path: string) {
-  const parts = v1PointerParts(path, true);
+function validBindingSegment(part: string): boolean {
+  return !PROHIBITED_KEYS.has(part) && fitsV1PathSegment(part);
+}
+function checkBindingPath(path: string): string[] {
+  const parts = v1PointerParts(path, 'binding');
   if (parts.some((part) => PROHIBITED_KEYS.has(part)))
     throw new Error('invalid data binding path');
+  return parts;
 }
 
+// Validate only the row keys reached through an actual Basic template.
+// The paths are decoded segments, so the wire byte budget applies only to
+// the declaration, never to the prefix assembled from the model.
+function validateTemplatePaths(
+  nodes: ReadonlyMap<string, Record<string, unknown>>,
+  data: unknown,
+) {
+  if (!data || ![...nodes.values()].some((node) => record(node.children)))
+    return;
+  const pending: [string, readonly string[]][] = [['root', []]];
+  let visited = 0;
+  while (pending.length) {
+    if (++visited > 10000) throw new Error('template expansion exceeds limit');
+    const [id, base] = pending.pop()!;
+    const node = nodes.get(id);
+    if (!node) continue;
+    basicChildren(node, (child, path) => {
+      if (path === undefined) {
+        pending.push([child, base]);
+        return;
+      }
+      const parts = path === '.' ? [] : checkBindingPath(path);
+      const resolved = path.startsWith('/') ? parts : [...base, ...parts];
+      if (resolved.length > MAX_V1_PATH_SEGMENTS)
+        throw new Error('invalid resolved template path');
+      let rows: unknown = data;
+      for (const key of resolved) {
+        if (Array.isArray(rows))
+          rows = isArrayIndex(key) ? rows[Number(key)] : undefined;
+        else
+          rows =
+            record(rows) && Object.hasOwn(rows, key) ? rows[key] : undefined;
+      }
+      const keys = Array.isArray(rows)
+        ? rows.keys()
+        : record(rows)
+          ? Object.keys(rows)
+          : [];
+      for (const key of keys) {
+        const segment = String(key);
+        if (!segment) continue;
+        if (
+          resolved.length >= MAX_V1_PATH_SEGMENTS ||
+          !validBindingSegment(segment)
+        )
+          throw new Error('invalid resolved template path');
+        if (pending.length + visited >= 10000)
+          throw new Error('template expansion exceeds limit');
+        pending.push([child, [...resolved, segment]]);
+      }
+    });
+  }
+}
+
+// Revisit boolean consumers after the enclosing template paths are known.
 function validateScopedCalls(
   node: Record<string, unknown>,
   scope: CheckScope,
@@ -1668,7 +1717,10 @@ export class A2uiSnapshot {
         initial?.components?.map((node) => [node.id, node]),
       );
       if (initial) {
-        if (initial.catalogId === basicCatalog) validateBasicTree(components);
+        if (initial.catalogId === basicCatalog) {
+          validateBasicTree(components);
+          validateTemplatePaths(components, data);
+        }
         delete initial.components;
         delete initial.dataModel;
       }
@@ -1693,6 +1745,7 @@ export class A2uiSnapshot {
         const candidate = new Map(surface.components);
         for (const [id, component] of updates) candidate.set(id, component);
         validateBasicTree(candidate);
+        validateTemplatePaths(candidate, surface.data);
         surface.components = candidate;
         return message;
       }
@@ -1711,7 +1764,11 @@ export class A2uiSnapshot {
         modern ? modelCopy(update.value) : update.value,
         modern,
       );
-      if (modern) validateReplayDepth(candidate);
+      if (modern) {
+        validateReplayDepth(candidate);
+        if (surface.create.createSurface.catalogId === basicCatalog)
+          validateTemplatePaths(surface.components, candidate);
+      }
       surface.data = candidate;
       surface.hasData = true;
     } else {
