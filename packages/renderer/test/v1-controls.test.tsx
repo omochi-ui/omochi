@@ -1283,33 +1283,41 @@ for (const local of [false, true]) {
     await view.submit('initial');
   });
 
-  test(`hidden nested map retires on enclosing record ID change (local=${local})`, async (t) => {
-    const view = fieldView(
-      { ja: 'initial', id: 'A' },
-      {
-        ...rawInput('/$local/book/ja'),
-        id: 'when',
-      },
-      { parent: { id: 'X', groups: [{}] } },
-    );
-    t.after(view.dispose);
-    const root = { id: 'root', component: 'Column' };
-    view.replace([
-      { ...root, children: ['groups'] },
-      template('groups', 'labels', '/parent/groups'),
-      template('labels', 'text', '/$local/book'),
-      { id: 'text', component: 'Text', text: { '@path': '.' } },
-    ]);
-    await view.settle();
-    view.replace([{ ...root, children: [] }]);
-    await view.settle();
-    if (local) view.model.set('/parent/id', 'Y');
-    else view.update('/parent/id', 'Y');
-    view.replace([{ ...root, children: ['when', 'save'] }]);
-    await view.type('draft');
-    view.update('/$local/book/id', 'B');
-    await view.submit({ id: 'B', ja: 'initial' });
-  });
+  for (const newMap of [false, true])
+    test(`hidden nested map retires on enclosing record ID change (local=${local}, newMap=${newMap})`, async (t) => {
+      const view = fieldView(
+        { ja: 'initial', id: 'A' },
+        {
+          ...rawInput('/$local/book/ja'),
+          id: 'when',
+        },
+        { parent: { id: 'X', groups: [{}] } },
+      );
+      t.after(view.dispose);
+      const root = { id: 'root', component: 'Column' };
+      view.replace([
+        { ...root, children: ['groups'] },
+        template('groups', 'labels', '/parent/groups'),
+        template('labels', 'text', '/$local/book'),
+        { id: 'text', component: 'Text', text: { '@path': '.' } },
+      ]);
+      await view.settle();
+      view.replace(
+        newMap
+          ? [
+              { ...root, children: ['parentMap'] },
+              template('parentMap', 'text', '/parent'),
+            ]
+          : [{ ...root, children: [] }],
+      );
+      await view.settle();
+      if (local) view.model.set('/parent/id', 'Y');
+      else view.update('/parent/id', 'Y');
+      view.replace([{ ...root, children: ['when', 'save'] }]);
+      await view.type('draft');
+      view.update('/$local/book/id', 'B');
+      await view.submit({ id: 'B', ja: 'initial' });
+    });
 }
 
 for (const local of [false, true]) {
@@ -1344,6 +1352,76 @@ for (const value of ['C', 'D']) {
     await view.save(0, value === 'C' ? 'original' : 'draft');
   });
 }
+
+test('a temporary ID from another row hides and restores confirmed-owner drafts', async (t) => {
+  const view = render(
+    [
+      {
+        id: 'root',
+        component: 'Column',
+        children: ['groups', 'orders', 'name'],
+      },
+      template('groups', 'selection', '/groups'),
+      template('orders', 'identity', '/orders'),
+      { ...rawInput('/selection'), id: 'selection' },
+      { ...rawInput('/groups/0/id'), id: 'identity' },
+      { ...rawInput('/groups/0/name'), id: 'name' },
+    ],
+    {
+      groups: [{ id: 'A', name: 'initial' }],
+      orders: [{ id: 'X' }],
+      selection: 'original',
+    },
+  );
+  t.after(view.dispose);
+  async function change(index: number, value: string) {
+    await view.settle();
+    flushSync(() => {
+      const input = view.container.querySelectorAll('input')[index]!;
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+  await change(0, 'for A');
+  await change(2, 'standalone');
+  await change(1, 'B');
+  expect(view.model.get('/groups/0')).toEqual({ id: 'B', name: 'initial' });
+  expect(view.model.get('/selection')).toBe('original');
+  view.update('/progress', 1);
+  expect(view.model.get('/selection')).toBe('original');
+  view.update('/orders/0/id', 'Y');
+  expect(view.model.get('/groups/0')).toEqual({ id: 'A', name: 'standalone' });
+  expect(view.model.get('/selection')).toBe('for A');
+});
+
+test('revoking a remote owner rechecks siblings outside the written subtree', async (t) => {
+  const view = fieldView(
+    'original',
+    { ...rawInput('/$local/book'), id: 'when' },
+    {
+      groups: [{ name: 'A' }, { name: 'B' }],
+      flags: [{ id: 'X' }],
+    },
+  );
+  t.after(view.dispose);
+  view.replace([
+    { id: 'root', component: 'Column', children: ['flags', 'groups', 'save'] },
+    template('flags', 'first', '/flags'),
+    template('groups', 'when', '/groups'),
+    { ...rawInput('/groups/0/name'), id: 'first' },
+  ]);
+  await view.type('C');
+  flushSync(() => view.model.set('/groups/1/name', 'A'));
+  await view.settle();
+  flushSync(() => {
+    const second = [...view.container.querySelectorAll('input')].at(-1)!;
+    second.value = 'draft';
+    second.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await view.submit('draft');
+  view.update('/flags/0/id', 'Y');
+  await view.submit('original');
+});
 
 test('an unrelated patch preserves a hidden map registered from a local-only row', async (t) => {
   const view = fieldView(
