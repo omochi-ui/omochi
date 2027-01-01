@@ -1,6 +1,7 @@
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 
+use crate::data_path::{check_binding_path, valid_binding_segment};
 use crate::{Error, Result};
 
 pub const BASIC_V1: &str = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
@@ -582,6 +583,18 @@ fn valid_basic_properties(kind: &str, node: &Value) -> bool {
         _ => true,
     }
 }
+fn expression_children<'a>(
+    value: &'a Value,
+    object: &'a Map<String, Value>,
+) -> &'a Map<String, Value> {
+    // Argument names, like context keys, are literal.
+    if object.contains_key("@call") {
+        value["args"].as_object().unwrap_or(object)
+    } else {
+        object
+    }
+}
+
 fn calls(value: &Value, catalog: &Value, action: bool) -> bool {
     match value {
         Value::Object(o) => {
@@ -598,13 +611,9 @@ fn calls(value: &Value, catalog: &Value, action: bool) -> bool {
                     .and_then(Value::as_str)
                     .is_none_or(|path| check_binding_path(path).is_ok())
                 && (!o.contains_key("@call") || o.get("catalogId").is_none_or(|id| id == catalog))
-                && (if o.contains_key("@call") {
-                    value["args"].as_object().unwrap_or(o)
-                } else {
-                    o
-                })
-                .values()
-                .all(|v| calls(v, catalog, false))
+                && expression_children(value, o)
+                    .values()
+                    .all(|v| calls(v, catalog, false))
         }
         Value::Array(a) => a.iter().all(|v| calls(v, catalog, false)),
         _ => true,
@@ -1418,6 +1427,33 @@ fn invalid_merge(
     root && bindings.incompatible(together)
 }
 
+fn component_expressions(
+    node: &Value,
+    basic: bool,
+    mut visit: impl FnMut(&Value, bool) -> bool,
+) -> bool {
+    node.as_object()
+        .unwrap()
+        .iter()
+        .all(|(key, value)| match key.as_str() {
+            "@accessibility" | "@checks" => visit(value, false),
+            "action" if basic => {
+                visit(&value["functionCall"], true)
+                    && visit(&value["event"]["userMessage"], false)
+                    && value["event"]["context"]
+                        .as_object()
+                        .is_none_or(|entries| entries.values().all(|entry| visit(entry, false)))
+            }
+            "text" | "url" | "description" | "name" | "posterUrl" | "tabs" | "label" | "value"
+            | "placeholder" | "options" | "min" | "max"
+                if basic =>
+            {
+                visit(value, false)
+            }
+            _ => true,
+        })
+}
+
 pub(crate) fn valid_common(node: &Value, catalog: &Value) -> bool {
     if !node["id"].as_str().is_some_and(crate::valid_identifier)
         || !node["component"]
@@ -1462,27 +1498,7 @@ pub(crate) fn valid_common(node: &Value, catalog: &Value) -> bool {
     }
     let basic = catalog == BASIC_V1;
     (!basic || valid_basic(node))
-        && node
-            .as_object()
-            .unwrap()
-            .iter()
-            .all(|(k, v)| match k.as_str() {
-                "@accessibility" | "@checks" => calls(v, catalog, false),
-                "action" if basic => {
-                    calls(&v["functionCall"], catalog, true)
-                        && calls(&v["event"]["userMessage"], catalog, false)
-                        && v["event"]["context"].as_object().is_none_or(|entries| {
-                            entries.values().all(|entry| calls(entry, catalog, false))
-                        })
-                }
-                "text" | "url" | "description" | "name" | "posterUrl" | "tabs" | "label"
-                | "value" | "placeholder" | "options" | "min" | "max"
-                    if basic =>
-                {
-                    calls(v, catalog, false)
-                }
-                _ => true,
-            })
+        && component_expressions(node, basic, |value, action| calls(value, catalog, action))
 }
 
 fn ordinary_children(node: &Map<String, Value>) -> impl Iterator<Item = &str> {
@@ -1505,43 +1521,94 @@ fn ordinary_children(node: &Map<String, Value>) -> impl Iterator<Item = &str> {
         .filter_map(Value::as_str)
 }
 
-fn valid_binding_segment(part: &str) -> bool {
-    part.len() <= 1024 && !matches!(part, "__proto__" | "constructor" | "prototype")
+fn read_template_model<'a>(data: Option<&'a Value>, parts: &[String]) -> Option<&'a Value> {
+    parts.iter().fold(data, |value, part| {
+        let value = value?;
+        if value.is_array() {
+            value.get(
+                part.parse::<usize>()
+                    .ok()
+                    .filter(|_| is_array_index(part))?,
+            )
+        } else {
+            value.get(part)
+        }
+    })
 }
 
-fn check_binding_path(path: &str) -> std::result::Result<Vec<String>, &'static str> {
-    let invalid = "invalid data binding path";
-    if path.len() > 8192 {
-        return Err(invalid);
+fn relative_binding_depth(node: &Value) -> Result<usize> {
+    fn visit(value: &Value, depth: &mut usize) -> std::io::Result<()> {
+        if let Some(object) = value.as_object() {
+            if let Some(path) = value["@path"]
+                .as_str()
+                .filter(|path| *path != "." && !path.starts_with('/'))
+            {
+                *depth = (*depth).max(check_binding_path(path)?.len());
+            }
+            for item in expression_children(value, object).values() {
+                visit(item, depth)?;
+            }
+        } else if let Some(items) = value.as_array() {
+            for item in items {
+                visit(item, depth)?;
+            }
+        }
+        Ok(())
     }
-    let parts: Vec<_> = path
-        .split('/')
-        .filter(|part| !part.is_empty())
-        .map(|part| part.replace("~1", "/").replace("~0", "~"))
-        .collect();
-    if parts.len() > 127 || parts.iter().any(|part| !valid_binding_segment(part)) {
-        return Err(invalid);
-    }
-    Ok(parts)
+    let mut depth = 0;
+    let mut result = Ok(());
+    component_expressions(node, true, |value, _| {
+        result = visit(value, &mut depth);
+        result.is_ok()
+    });
+    result.map_err(|error| Error::Protocol(error.to_string()))?;
+    Ok(depth)
 }
 
-fn validate_template_paths(nodes: HashMap<&str, &Value>, data: Option<&Value>) -> Result<()> {
-    let Some(data) = data else { return Ok(()) };
+pub(crate) fn validate_template_paths(
+    nodes: &HashMap<&str, &Value>,
+    data: Option<&Value>,
+) -> Result<()> {
     if !nodes.values().any(|node| node["children"].is_object()) {
         return Ok(());
     }
-    let invalid = || Error::Protocol("invalid resolved template path".into());
-    let mut pending = vec![("root", Vec::<String>::new())];
-    let mut visited = 0;
-    while let Some((key, base)) = pending.pop() {
-        visited += 1;
-        if visited > 10_000 {
-            break;
+    fn add<'a>(
+        pending: &mut Vec<(&'a str, Vec<String>)>,
+        count: &mut usize,
+        key: &'a str,
+        base: Vec<String>,
+    ) -> Result<()> {
+        *count += 1;
+        if *count > 10_000 {
+            return Err(Error::Protocol(
+                "Basic template expansion limit exceeded".into(),
+            ));
         }
-        let Some(node) = nodes.get(key).and_then(|node| node.as_object()) else {
-            continue;
-        };
-        pending.extend(ordinary_children(node).map(|child| (child, base.clone())));
+        pending.push((key, base));
+        Ok(())
+    }
+    let invalid = || Error::Protocol("invalid resolved template path".into());
+    let mut pending = Vec::new();
+    let mut count = 0;
+    add(&mut pending, &mut count, "root", Vec::new())?;
+    let mut depths = HashMap::new();
+    while let Some((key, base)) = pending.pop() {
+        let Some(node) = nodes.get(key) else { continue };
+        if !base.is_empty() {
+            let depth = match depths.entry(key) {
+                std::collections::hash_map::Entry::Occupied(depth) => *depth.get(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    *entry.insert(relative_binding_depth(node)?)
+                }
+            };
+            if base.len() + depth > 127 {
+                return Err(Error::Protocol("invalid resolved binding path".into()));
+            }
+        }
+        let node = node.as_object().unwrap();
+        for child in ordinary_children(node) {
+            add(&mut pending, &mut count, child, base.clone())?;
+        }
         let Some(children) = node.get("children").and_then(Value::as_object) else {
             continue;
         };
@@ -1554,34 +1621,21 @@ fn validate_template_paths(nodes: HashMap<&str, &Value>, data: Option<&Value>) -
         };
         if path != "." {
             resolved.extend(
-                check_binding_path(path).map_err(|message| Error::Protocol(message.into()))?,
+                check_binding_path(path).map_err(|error| Error::Protocol(error.to_string()))?,
             );
         }
         if resolved.len() > 127 {
             return Err(invalid());
         }
-        let rows = resolved.iter().try_fold(data, |value, part| {
-            if value.is_array() {
-                value.get(
-                    part.parse::<usize>()
-                        .ok()
-                        .filter(|_| is_array_index(part))?,
-                )
-            } else {
-                value.get(part)
-            }
-        });
+        let rows = read_template_model(data, &resolved);
         let mut push = |key: &str| -> Result<()> {
             if !key.is_empty() {
                 if resolved.len() >= 127 || !valid_binding_segment(key) {
                     return Err(invalid());
                 }
-                if pending.len() + visited >= 10_000 {
-                    return Ok(());
-                }
                 let mut row = resolved.clone();
                 row.push(key.to_owned());
-                pending.push((child, row));
+                add(&mut pending, &mut count, child, row)?;
             }
             Ok(())
         };
@@ -1600,6 +1654,31 @@ fn validate_template_paths(nodes: HashMap<&str, &Value>, data: Option<&Value>) -
         }
     }
     Ok(())
+}
+
+pub(crate) fn validate_template_data_updates(
+    nodes: &HashMap<&str, &Value>,
+    mut data: Option<Value>,
+    updates: &[&Value],
+) -> Result<Option<Value>> {
+    let scalar = |value: &Value| !value.is_null() && !is_container(value);
+    for update in updates {
+        let path = update["path"].as_str().unwrap();
+        let value = &update["value"];
+        if scalar(value)
+            && read_template_model(data.as_ref(), &pointer_parts(path)?).is_some_and(scalar)
+        {
+            continue;
+        }
+        data = update_at_pointer(
+            data.as_ref(),
+            path,
+            (!value.is_null()).then(|| value.clone()),
+            true,
+        )?;
+        validate_template_paths(nodes, data.as_ref())?;
+    }
+    Ok(data)
 }
 
 // Revisit boolean consumers once the enclosing template paths are known.
@@ -1624,7 +1703,7 @@ fn validate_scoped_calls(
         .get("children")
         .and_then(|children| children["path"].as_str())
     {
-        check_binding_path(path)?;
+        check_binding_path(path).map_err(|_| "invalid data binding path")?;
     }
     let scope = MergeScope {
         basic: true,
@@ -1692,7 +1771,7 @@ fn validate_scoped_calls(
         match value {
             Value::Object(o) => {
                 if let Some(path) = o.get("@path").and_then(Value::as_str) {
-                    check_binding_path(path)?;
+                    check_binding_path(path).map_err(|_| "invalid data binding path")?;
                 }
                 if at_root && value["@call"] == "@index" {
                     return Err("@index outside a template");
@@ -2129,7 +2208,8 @@ impl SurfaceSnapshot {
         if self.create["version"] == "1.0" && self.create["createSurface"]["catalogId"] == BASIC_V1
         {
             validate_template_paths(
-                self.components
+                &self
+                    .components
                     .iter()
                     .chain(updates)
                     .map(|(id, node)| (id.as_str(), node))

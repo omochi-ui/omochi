@@ -685,6 +685,108 @@ test('snapshot validates row keys reached by template expansion before committin
   }
 });
 
+test('snapshot validates composed binding depth and the complete expansion budget', () => {
+  const { messages, templateBindingDepths, templateTraversal } =
+    fixture('snapshot');
+  const check = (leaf: JsonObject, rows: JsonValue, accepted: boolean) => {
+    const snapshot = new A2uiSnapshot();
+    snapshot.apply(messages[0]);
+    snapshot.apply({
+      version: '1.0',
+      updateComponents: {
+        surfaceId: 'main',
+        components: [
+          {
+            id: 'root',
+            component: 'Column',
+            children: { path: '/rows', componentId: 'leaf' },
+          },
+          leaf,
+        ],
+      },
+    });
+    const before = snapshot.messages();
+    const update = () =>
+      snapshot.apply({
+        version: '1.0',
+        updateDataModel: { surfaceId: 'main', path: '/rows', value: rows },
+      });
+    if (accepted) assert.doesNotThrow(update);
+    else {
+      assert.throws(
+        update,
+        /resolved (binding|template) path|template expansion limit/,
+      );
+      assert.deepEqual(snapshot.messages(), before);
+    }
+  };
+  for (const { segments, absolute, accepted } of templateBindingDepths) {
+    const path = (absolute ? '/' : '') + Array(segments).fill('x').join('/');
+    check(
+      {
+        id: 'leaf',
+        component: 'TextField',
+        label: 'Row',
+        value: { '@path': path },
+      },
+      [{}],
+      accepted,
+    );
+  }
+  for (const { rows, unsafeKey, accepted } of templateTraversal) {
+    const data = Object.fromEntries(
+      Array.from({ length: rows }, (_, i) => [String(i), null]),
+    );
+    if (unsafeKey)
+      Object.defineProperty(data, 'constructor', {
+        value: null,
+        enumerable: true,
+      });
+    check({ id: 'leaf', component: 'Text', text: 'row' }, data, accepted);
+  }
+});
+
+test('render validates template update order before advancing its baseline', () => {
+  const { templatePathKeyLengths } = fixture('snapshot');
+  const declaration: Declaration = fixture('basic').declaration;
+  const [ordinary] = templatePathKeyLengths.filter(
+    ({ accepted }: { accepted: boolean }) => !accepted,
+  );
+  declaration.root = {
+    key: 'root',
+    component: 'Text',
+    props: { text: 'before' },
+    slots: [],
+  };
+  declaration.data = { rows: { ['あ'.repeat(ordinary.length)]: 'tea' } };
+  const r = new Reconciler([], '1.0');
+  const snapshot = new A2uiSnapshot();
+  for (const message of r.render(declaration)) snapshot.apply(message);
+  declaration.root = {
+    key: 'root',
+    component: 'List',
+    props: {},
+    slots: [
+      {
+        path: '/children',
+        kind: 'template',
+        dataPath: '/rows',
+        nodes: [
+          { key: 'leaf', component: 'Text', props: { text: 'row' }, slots: [] },
+        ],
+      },
+    ],
+  };
+  assert.throws(() => r.render(declaration), /resolved template path/);
+  assert.throws(() => r.render(declaration), /resolved template path/);
+  declaration.data = { rows: ['tea'] };
+  const updates = r.render(declaration);
+  assert.equal(updates.length, 2);
+  assert.ok(updates[0]!.updateDataModel);
+  for (const message of updates) snapshot.apply(message);
+  assert.deepEqual(r.render(declaration), []);
+});
+
 test('1.0 snapshot replay, atomic rejection and generation reuse', () => {
   const { messages, expectedData, contextMap, mergedChecks } =
     fixture('snapshot');

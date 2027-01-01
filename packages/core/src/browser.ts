@@ -33,5 +33,7 @@ export {
   validIndex,
   validMetadata,
   validateReplayDepth,
+  validateTemplatePaths,
+  validateTemplateDataUpdates,
   type V1Message,
 } from './a2ui-snapshot.js';

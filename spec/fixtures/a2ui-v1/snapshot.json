@@ -122,6 +122,16 @@
     { "length": 341, "accepted": true },
     { "length": 342, "accepted": false }
   ],
+  "templateBindingDepths": [
+    { "segments": 125, "absolute": false, "accepted": true },
+    { "segments": 126, "absolute": false, "accepted": false },
+    { "segments": 126, "absolute": true, "accepted": true }
+  ],
+  "templateTraversal": [
+    { "rows": 9999, "unsafeKey": false, "accepted": true },
+    { "rows": 10000, "unsafeKey": false, "accepted": false },
+    { "rows": 10000, "unsafeKey": true, "accepted": false }
+  ],
   "customChecks": {
     "valid": {"version":"1.0","createSurface":{"surfaceId":"custom","catalogId":"urn:test:form","components":[
       {"id":"root","component":"Form","@checks":[{"condition":{"@call":"omochiMergeObjects","args":{"objects":[{"valid":true,"detail":{"@call":"omochiMergeObjects","args":{"objects":[]}}}]}}},{"condition":{"@call":"check","args":{"detail":{"@call":"omochiMergeObjects","args":{"objects":[]}}}}}]}

@@ -450,6 +450,113 @@ fn snapshot_validates_resolved_template_row_keys() {
 }
 
 #[test]
+fn snapshot_validates_resolved_template_bindings_and_expansion_limit() {
+    let cases: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/snapshot.json"
+    ))
+    .unwrap();
+    let check = |leaf: Value, rows: Value, accepted: bool| {
+        let mut snapshot = omochi_ui::A2uiSnapshot::new();
+        snapshot.apply(&cases["messages"][0]).unwrap();
+        snapshot.apply(&json!({"version": "1.0", "updateComponents": {
+            "surfaceId": "main", "components": [
+                {"id":"root", "component":"Column", "children":{"path":"/rows", "componentId":"leaf"}},
+                leaf
+            ]
+        }})).unwrap();
+        let before = snapshot.messages();
+        let result = snapshot.apply(&json!({"version":"1.0", "updateDataModel":{
+            "surfaceId":"main", "path":"/rows", "value":rows
+        }}));
+        assert_eq!(result.is_ok(), accepted, "{result:?}");
+        if result.is_err() {
+            assert_eq!(snapshot.messages(), before);
+        }
+    };
+    for entry in cases["templateBindingDepths"].as_array().unwrap() {
+        let prefix = if entry["absolute"] == true { "/" } else { "" };
+        let path =
+            prefix.to_owned() + &vec!["x"; entry["segments"].as_u64().unwrap() as usize].join("/");
+        check(
+            json!({"id":"leaf", "component":"TextField", "label":"Row", "value":{"@path":path}}),
+            json!([{}]),
+            entry["accepted"] == true,
+        );
+    }
+    for entry in cases["templateTraversal"].as_array().unwrap() {
+        let mut rows: serde_json::Map<_, _> = (0..entry["rows"].as_u64().unwrap())
+            .map(|i| (i.to_string(), Value::Null))
+            .collect();
+        if entry["unsafeKey"] == true {
+            rows.insert("constructor".into(), Value::Null);
+        }
+        check(
+            json!({"id":"leaf", "component":"Text", "text":"row"}),
+            Value::Object(rows),
+            entry["accepted"] == true,
+        );
+    }
+}
+
+#[test]
+fn render_validates_template_update_order_before_advancing_baseline() {
+    let cases: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/snapshot.json"
+    ))
+    .unwrap();
+    let invalid = cases["templatePathKeyLengths"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["accepted"] == false)
+        .unwrap()["length"]
+        .as_u64()
+        .unwrap();
+    let initial: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let mut declaration: Declaration =
+        serde_json::from_value(initial["declaration"].clone()).unwrap();
+    declaration.root = serde_json::from_value(
+        json!({"key":"root", "component":"Text", "props":{"text":"before"}}),
+    )
+    .unwrap();
+    declaration.data = json!({"rows":{("あ".repeat(invalid as usize)):"tea"}})
+        .as_object()
+        .unwrap()
+        .clone();
+    let mut reconciler = Reconciler::with_version([], WireVersion::V1);
+    let mut snapshot = omochi_ui::A2uiSnapshot::new();
+    for message in reconciler.render(declaration.clone()).unwrap() {
+        snapshot.apply(&message).unwrap();
+    }
+    declaration.root = serde_json::from_value(
+        json!({"key":"root", "component":"List", "props":{}, "slots":[
+            {"path":"/children", "kind":"template", "dataPath":"/rows", "nodes":[
+                {"key":"leaf", "component":"Text", "props":{"text":"row"}}
+            ]}
+        ]}),
+    )
+    .unwrap();
+    for _ in 0..2 {
+        assert!(
+            reconciler
+                .render(declaration.clone())
+                .unwrap_err()
+                .to_string()
+                .contains("resolved template path")
+        );
+    }
+    declaration.data.insert("rows".into(), json!(["tea"]));
+    let updates = reconciler.render(declaration.clone()).unwrap();
+    assert_eq!(updates.len(), 2);
+    assert!(updates[0].get("updateDataModel").is_some());
+    for message in updates {
+        snapshot.apply(&message).unwrap();
+    }
+    assert!(reconciler.render(declaration).unwrap().is_empty());
+}
+
+#[test]
 fn v1_replay() {
     use omochi_ui::{A2uiSnapshot, SnapshotCursor};
     let case: Value = serde_json::from_str(include_str!(
