@@ -131,6 +131,26 @@ test('duplicate create, unknown update and delete/recreate retain ordering and m
   assert.equal(snapshots.usedBytes, 0);
 });
 
+test('deleting through a scalar is a no-op, while writing is rejected', () => {
+  const { state, snapshots } = setup();
+  state.apply(create());
+  state.apply(update('/', { a: 1 }));
+  const before = state.byteSize;
+  state.apply(update('/a/b', null));
+  assert.throws(() => state.apply(update('/a/b', 42)), {
+    code: 'ProtocolError',
+  });
+  assert.equal(state.byteSize, before);
+  assert.equal(snapshots.usedBytes, before);
+  const payload = state.renderPayload(prefix);
+  assert.deepEqual(payload.messages.at(-1), {
+    version: '1.0',
+    updateDataModel: { surfaceId: prefix + 'main', path: '/', value: { a: 1 } },
+  });
+  payload.release();
+  state.dispose();
+});
+
 test('old+candidate reservation rejects before materialization and preserves old state/charge', () => {
   let reserveCalls = 0;
   const backing = new BytePool(LIMITS.snapshots);

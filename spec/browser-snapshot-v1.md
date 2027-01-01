@@ -155,8 +155,9 @@ does not promise that allocator copies or renderer heaps equal these numbers.
 
 Every update requires a value. The empty path and '/' replace the root
 with an object. A null at a non-root object key deletes it. Deleting a
-missing key leaves its parents unchanged. Replace a whole array to remove
-an item. Reject traversal through a scalar and array indices above 10,000.
+missing key leaves its parents unchanged, including when its path passes
+through a scalar. Replace a whole array to remove an item. Reject non-null
+updates that traverse a scalar. Reject array indices above 10,000.
 Measure sparse gaps as JSON nulls before allocating the array.
 
 Core data-patch.ts exports this pure, synchronous plan. BoundedSnapshot uses it
