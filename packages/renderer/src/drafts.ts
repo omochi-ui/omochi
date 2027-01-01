@@ -29,7 +29,9 @@ const modelLimit = 16 * 1024 * 1024;
 const draftLimit = 4 * 1024 * 1024;
 const blockedEditorLimit = 64 * 1024;
 const overflowWords = 1024;
-const overflowOwnerBudget = 4 * 1024;
+const overflowOwnerBudget = 16 * 1024;
+const ownerEncoder = new TextEncoder();
+const ownerDecoder = new TextDecoder();
 
 // The fallback only answers whether an ID might still guard a draft.
 // Collisions keep a restriction in force until its rebind can be verified.
@@ -690,7 +692,13 @@ class SurfaceDrafts {
     bits: Uint32Array;
     owners: Map<
       string,
-      { path: string; collections: readonly string[]; bytes: number }
+      {
+        path: string;
+        collections: readonly string[];
+        bytes: number;
+        members: Uint8Array;
+        used: number;
+      }
     >;
     ownerBytes: number;
   };
@@ -701,39 +709,45 @@ class SurfaceDrafts {
   ) {
     const overflow = this.overflow;
     if (!overflow) return;
-    function hasNoSurvivingRows(
-      model: DataModel,
-      collection: string,
-      owner: string,
-      bits: Uint32Array,
-    ) {
-      const rows = model.get(collection);
-      const old = previous.get(collection);
-      if (!rows || typeof rows !== 'object') return true;
-      if (old != null && Array.isArray(old) !== Array.isArray(rows))
-        return true;
-      const prefix = collection === '/' ? '' : collection;
-      return !Object.keys(old ?? rows).some((key) => {
-        if (!key || !Object.hasOwn(rows, key)) return false;
-        const row =
-          prefix + '/' + key.replaceAll('~', '~0').replaceAll('/', '~1');
-        return overflowBits(owner, row, 'row').every(
-          (bit) => bits[bit >>> 5]! & (1 << (bit & 31)),
-        );
-      });
-    }
     const guarded = new Set<string>();
-    for (const [key, { path, collections, bytes }] of overflow.owners) {
-      if (
-        !edits.get(path)?.capacityBlocked ||
-        collections.some((collection) =>
-          hasNoSurvivingRows(this.model, collection, key, overflow.bits),
-        )
-      ) {
-        overflow.owners.delete(key);
-        overflow.ownerBytes -= bytes;
-      } else {
+    const collections = new Map<string, unknown>();
+    for (const [key, owner] of overflow.owners) {
+      const { path, members } = owner;
+      const rows = owner.collections.map((collection) => {
+        if (!collections.has(collection))
+          collections.set(collection, this.model.get(collection));
+        const current = collections.get(collection);
+        const prior = previous.get(collection);
+        return current &&
+          typeof current === 'object' &&
+          (prior == null || Array.isArray(prior) === Array.isArray(current))
+          ? current
+          : undefined;
+      });
+      let used = 0;
+      if (edits.get(path)?.capacityBlocked && rows.every(Boolean)) {
+        // Keep only the original chains that are still live. A removed
+        // member stays retired if its name reappears in a later update.
+        for (let start = 0; start < owner.used;) {
+          const end = members.indexOf(10, start) + 1;
+          const chain = JSON.parse(
+            ownerDecoder.decode(members.subarray(start, end - 1)),
+          ) as string[];
+          if (
+            chain.every((member, index) => Object.hasOwn(rows[index]!, member))
+          ) {
+            members.copyWithin(used, start, end);
+            used += end - start;
+          }
+          start = end;
+        }
+      }
+      if (used) {
+        owner.used = used;
         guarded.add(path);
+      } else {
+        overflow.owners.delete(key);
+        overflow.ownerBytes -= owner.bytes + members.length;
       }
     }
     for (const [path, draft] of edits)
@@ -961,6 +975,16 @@ class SurfaceDrafts {
               ownerBytes: 0,
             });
             const collections = editor.owners.map(({ binding }) => binding);
+            const members = ownerEncoder.encode(
+              JSON.stringify(
+                editor.owners.map(({ row }) =>
+                  row
+                    .slice(row.lastIndexOf('/') + 1)
+                    .replaceAll('~1', '/')
+                    .replaceAll('~0', '~'),
+                ),
+              ) + '\n',
+            );
             for (const [target, draft] of targets) {
               const base = pointer(editor.base);
               // A relative binding can only overlap from a prefix of the
@@ -974,32 +998,45 @@ class SurfaceDrafts {
                 for (const bit of overflowBits(editor.id, target, key))
                   overflow.bits[bit >>> 5] =
                     overflow.bits[bit >>> 5]! | (1 << (bit & 31));
-              const owner = JSON.stringify([target, collections]);
-              const bytes = 64 + jsonStringBytes(owner) * 2;
-              if (
-                !overflow.owners.has(owner) &&
-                draft.capacityBlocked !== 'unknown'
-              ) {
-                if (overflow.ownerBytes + bytes <= overflowOwnerBudget) {
-                  overflow.owners.set(owner, {
+              if (draft.capacityBlocked !== 'unknown') {
+                const key = JSON.stringify([target, collections]);
+                const prior = overflow.owners.get(key);
+                const bytes = prior ? 0 : 64 + jsonStringBytes(key) * 2;
+                const required = (prior?.used ?? 0) + members.length;
+                const capacity = prior?.members.length ?? 0;
+                const available =
+                  overflowOwnerBudget - overflow.ownerBytes - bytes + capacity;
+                if (required > available) {
+                  // Keep the rebind guard if its owner chain cannot be
+                  // represented within the reserved memory.
+                  draft.capacityBlocked = 'unknown';
+                } else {
+                  const owner = prior ?? {
                     path: target,
                     collections,
                     bytes,
-                  });
-                  overflow.ownerBytes += bytes;
-                } else {
-                  // Fall back to rebind checks if the owner chains cannot
-                  // be retained within the guard budget.
-                  draft.capacityBlocked = 'unknown';
+                    members: new Uint8Array(0),
+                    used: 0,
+                  };
+                  if (required > capacity) {
+                    const buffer = new Uint8Array(
+                      Math.min(
+                        available,
+                        Math.max(required, capacity * 2, 128),
+                      ),
+                    );
+                    buffer.set(owner.members.subarray(0, owner.used));
+                    owner.members = buffer;
+                    overflow.ownerBytes += buffer.length - capacity;
+                  }
+                  owner.members.set(members, owner.used);
+                  owner.used += members.length;
+                  if (!prior) {
+                    overflow.owners.set(key, owner);
+                    overflow.ownerBytes += bytes;
+                  }
                 }
               }
-              // A collection can acquire keys while hidden. Only members
-              // that owned an overflowed constraint can keep its guard.
-              if (overflow.owners.has(owner))
-                for (const { row } of editor.owners)
-                  for (const bit of overflowBits(owner, pointer(row), 'row'))
-                    overflow.bits[bit >>> 5] =
-                      overflow.bits[bit >>> 5]! | (1 << (bit & 31));
               draft.capacityBlocked ??= 'tracked';
             }
           }

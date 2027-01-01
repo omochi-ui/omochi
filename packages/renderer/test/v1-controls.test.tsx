@@ -1440,7 +1440,15 @@ for (const [count, topology] of [
     await view.submit('draft', true);
     view.update('/items/B', { new: true });
     await view.submit('draft', true);
-    view.update('/items', { B: { new: true } });
+    if (topology === 'single' && count > 1) {
+      view.update('/items', { A399: null, B: { new: true } });
+      await view.submit('draft', true);
+      view.update('/items', { ...rows, B: { new: true } });
+      await view.submit('draft', true);
+      view.update('/items/A399', null);
+    } else {
+      view.update('/items', { B: { new: true } });
+    }
     if (topology === 'siblings') {
       await view.submit('draft', true);
       view.update('/other', {});
