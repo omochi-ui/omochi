@@ -217,6 +217,7 @@ export function booleanArgument(name: unknown) {
   if (name === 'formatNumber' || name === 'formatCurrency') return 'grouping';
 }
 export function basicArgumentRole(name: unknown, key: string) {
+  if (name === 'openUrl' && key === 'url') return 'url';
   if (key === booleanArgument(name)) return 'boolean';
   if (name === 'length' && key === 'value') return 'length';
   if (numberArgument(name, key))
@@ -267,6 +268,7 @@ const argumentTypes = {
   number: NUMBER,
   numberOrString: NUMBER | STRING,
   length: STRING | ARRAY,
+  url: STRING,
   value: 0,
   boolean: 0,
 };

@@ -283,6 +283,21 @@ fn rejected_basic_declaration_preserves_unsent_data() {
         Reconciler::with_version([], WireVersion::V1).render(d.clone()),
         Err(omochi_ui::Error::Capability(_))
     ));
+    let mut valid = d.clone();
+    valid.root = serde_json::from_value(case["unknownUrlRoot"].clone()).unwrap();
+    let messages = Reconciler::with_version([], WireVersion::V1)
+        .render(valid)
+        .unwrap();
+    let root = messages[1]["updateComponents"]["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "root")
+        .unwrap();
+    assert_eq!(
+        root["action"]["functionCall"]["args"]["url"],
+        json!({"@call":"myCheck","args":{"value":"x"}}),
+    );
     r.render(d.clone()).unwrap();
     d.data.insert("n".into(), json!(1));
     for root in case["invalidRoots"].as_array().unwrap() {

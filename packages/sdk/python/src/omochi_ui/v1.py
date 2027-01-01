@@ -38,9 +38,15 @@ def _is_call(value: dict[str, Any]) -> bool:
 
 
 _STRICT_EXPRESSION_SITES = {
-    "binding", "nullable-binding", "binding-value",
-    "call", "nullable-call", "call-value",
-    "expression-object", "nullable-expression-object", "expression-value",
+    "binding",
+    "nullable-binding",
+    "binding-value",
+    "call",
+    "nullable-call",
+    "call-value",
+    "expression-object",
+    "nullable-expression-object",
+    "expression-value",
 }
 
 
@@ -558,7 +564,7 @@ def _validate_hints(
     elif catalog == BASIC_V1 and not _extension(name):
         return
     if (
-        (role == "url" and hint not in (None, "string"))
+        (role == "url" and hint not in (None, "string", "any"))
         or (role == "number" and hint == "string")
         or role in ("number", "number_or_string")
         and hint in ("boolean", "object", "validationResult", "array")
@@ -716,6 +722,7 @@ _ARGUMENT_TYPES = {
     "number": _NUMBER,
     "number_or_string": _NUMBER | _STRING,
     "length": _STRING | _ARRAY,
+    "url": _STRING,
 }
 
 
@@ -1139,6 +1146,11 @@ def properties(
 
     def check_bindings(path: str, value: Any) -> None:
         kind = custom.get(path, "")
+        binding = (
+            isinstance(value, dict)
+            and value.keys() == {"path"}
+            and isinstance(value["path"], str)
+        )
         if kind in _STRICT_EXPRESSION_SITES:
             if not isinstance(value, dict):
                 if not kind.endswith("-value") and not (
@@ -1146,9 +1158,14 @@ def properties(
                 ):
                     raise DeclarationError("invalid expression value")
             else:
-                binding = value.keys() == {"path"} and isinstance(value["path"], str)
-                if ("call" in kind if binding else "binding" in kind or not _is_call(value)):
+                if (
+                    "call" in kind
+                    if binding
+                    else "binding" in kind or not _is_call(value)
+                ):
                     raise DeclarationError("invalid binding or function call")
+        if binding and (kind == "expression" or kind in _STRICT_EXPRESSION_SITES):
+            return
         if any(site.startswith(path + ".") for site in binding_sites):
             if isinstance(value, list):
                 for item in value:
@@ -1173,7 +1190,8 @@ def properties(
             return result
         site = component + "." + path
         if (
-            kind == "expression" or kind in _STRICT_EXPRESSION_SITES
+            kind == "expression"
+            or kind in _STRICT_EXPRESSION_SITES
             or (path in _COMMON and path.partition(".")[0] not in custom)
             or (catalog == BASIC_V1 and site in _DYNAMIC)
         ):
@@ -1287,22 +1305,29 @@ def properties(
         ] = encode(segment(name), value)
     action = props.get("action")
     if (
-        providers != scope.providers and catalog == BASIC_V1 and component == "Button"
-        and isinstance(action, dict) and isinstance(action.get("event"), dict)
+        providers != scope.providers
+        and catalog == BASIC_V1
+        and component == "Button"
+        and isinstance(action, dict)
+        and isinstance(action.get("event"), dict)
     ):
         event = encode_input(action["event"])
         projection = IndexScope(project_hints=_extension)
         context = event.get("context", {})
-        values = [
-            expression(item, projection) for item in context.values()
-        ] if isinstance(context, dict) else []
+        values = (
+            [expression(item, projection) for item in context.values()]
+            if isinstance(context, dict)
+            else []
+        )
         message = event.get("userMessage")
         if isinstance(message, dict) and _is_call(message):
             values.append(expression(message, projection))
-        scope.hinted_checks.append({
-            "@call": "omochiMergeObjects",
-            "args": {"objects": [{"valid": True, "values": values}]},
-        })
+        scope.hinted_checks.append(
+            {
+                "@call": "omochiMergeObjects",
+                "args": {"objects": [{"valid": True, "values": values}]},
+            }
+        )
     return result
 
 

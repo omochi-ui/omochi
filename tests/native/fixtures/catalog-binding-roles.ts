@@ -64,6 +64,7 @@ ui.component('Panel', {
   caption: { path: '/name' },
   label,
   name: { path: '/icon' },
+  rule: { condition: { path: '/valid' }, message: 'Check' },
   targets: ['a'],
   selection: ['abc'],
   choice: { label: 'Tea' },
@@ -75,7 +76,7 @@ ui.component('Panel', {
   layout: { filtered: target, single: target, nested: target, shared: target },
   caption,
   label,
-  name: { svgPath: { path: '/svg' } },
+  name: { svgPath: { path: '/svg' }, path: { path: '/title' } },
   targets: target,
 });
 const messages = new Reconciler([], '1.0').render(
