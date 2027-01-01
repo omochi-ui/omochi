@@ -1,7 +1,8 @@
 import {
   validateReplayDepth,
   validateTemplateDataUpdates,
-  validateTemplatePaths,
+  orderTemplateComponents,
+  templateUpdatesCommute,
 } from '@omochi-ui/core/browser';
 import { MERGE_OBJECTS_CAPABILITY } from './expression.js';
 import {
@@ -25,6 +26,7 @@ interface SurfaceSnapshot {
   components: Map<string, JsonObject>;
   data: JsonObject;
   locals: Declaration['locals'];
+  deliveredComponents: Map<string, JsonObject>;
 }
 
 const clone = <T>(value: T): T => structuredClone(value);
@@ -90,30 +92,12 @@ function dataDiff(
 
 function orderTemplateUpdates(
   messages: A2UIMessage[],
-  components: Map<string, JsonObject>,
+  delivered: Map<string, JsonObject>,
   previous: SurfaceSnapshot | undefined,
+  reorderData = true,
 ) {
-  const updates = messages
-    .filter((message) => 'updateDataModel' in message)
-    .map(
-      (message) => message.updateDataModel as { path: string; value: unknown },
-    );
-  const hasTemplate = (nodes: Map<string, JsonObject>) =>
-    [...nodes.values()].some(
-      (node) =>
-        node.children !== null &&
-        typeof node.children === 'object' &&
-        !Array.isArray(node.children),
-    );
-  if (
-    !hasTemplate(components) &&
-    (!previous || !hasTemplate(previous.components))
-  )
-    return;
-  const componentIndex = messages.findIndex(
-    (message) => 'updateComponents' in message,
-  );
-  const data = previous && {
+  const previousNodes = previous?.deliveredComponents ?? new Map();
+  let data: unknown = previous && {
     ...previous.data,
     $local: Object.fromEntries(
       Object.entries(previous.locals).map(([key, local]) => [
@@ -122,40 +106,89 @@ function orderTemplateUpdates(
       ]),
     ),
   };
-  try {
-    validateTemplatePaths(components, data);
-    validateTemplateDataUpdates(components, data, updates);
-  } catch (cause) {
-    if (!previous || componentIndex < 0 || updates.length === 0)
-      throw new DeclarationError(String(cause));
-    // Try the latest point where all preceding patches still work with the
-    // old graph. Any earlier switch must also work with the new graph here.
-    let boundary = 0;
-    let candidate: unknown = data;
-    for (const update of updates) {
-      try {
-        candidate = validateTemplateDataUpdates(
-          previous.components,
+  const componentIndex = messages.findIndex(
+    (message) => 'updateComponents' in message,
+  );
+  const component = messages[componentIndex];
+  let update =
+    component && 'updateComponents' in component ? component : undefined;
+  const start = messages.findIndex((message) => 'updateDataModel' in message);
+  const updates = start < 0 ? [] : messages.slice(start);
+  function patch(message: A2UIMessage) {
+    return message.updateDataModel as { path: string; value: unknown };
+  }
+  const hasTemplates = [delivered, previousNodes].some((nodes) =>
+    [...nodes.values()].some(
+      (node) =>
+        node.children !== null &&
+        typeof node.children === 'object' &&
+        !Array.isArray(node.children),
+    ),
+  );
+  function componentMessage(
+    message: NonNullable<typeof update>,
+    candidate: unknown,
+  ) {
+    const body = message.updateComponents as JsonObject;
+    const definitions = body.components as JsonObject[];
+    return {
+      ...message,
+      updateComponents: {
+        ...body,
+        components: orderTemplateComponents(
+          previousNodes,
           candidate,
-          [update],
-        );
-      } catch {
-        break;
+          definitions,
+        ),
+      },
+    } as A2UIMessage;
+  }
+  try {
+    const ordered = update && componentMessage(update, data);
+    if (hasTemplates)
+      validateTemplateDataUpdates(delivered, data, updates.map(patch));
+    if (ordered) messages[componentIndex] = ordered;
+  } catch (cause) {
+    // An invalid write waits for a commuting data patch or a graph change.
+    const pending = [...updates];
+    const ordered: A2UIMessage[] = [];
+    let nodes = previousNodes;
+    while (pending.length || update) {
+      const index = pending.findIndex((message, i) => {
+        const next = patch(message);
+        if (
+          i &&
+          (!reorderData ||
+            !pending
+              .slice(0, i)
+              .every((earlier) =>
+                templateUpdatesCommute(data, patch(earlier).path, next.path),
+              ))
+        )
+          return false;
+        try {
+          data = validateTemplateDataUpdates(nodes, data, [next]);
+          return true;
+        } catch {
+          return false;
+        }
+      });
+      if (index >= 0) {
+        ordered.push(pending.splice(index, 1)[0]!);
+      } else if (update) {
+        try {
+          ordered.push(componentMessage(update, data));
+        } catch {
+          throw new DeclarationError(String(cause));
+        }
+        update = undefined;
+        nodes = delivered;
+      } else {
+        throw new DeclarationError(String(cause));
       }
-      boundary++;
     }
-    try {
-      validateTemplatePaths(components, candidate);
-      validateTemplateDataUpdates(
-        components,
-        candidate,
-        updates.slice(boundary),
-      );
-    } catch {
-      throw new DeclarationError(String(cause));
-    }
-    const [componentUpdate] = messages.splice(componentIndex, 1);
-    messages.splice(componentIndex + boundary, 0, componentUpdate!);
+    const begin = componentIndex < 0 ? start : componentIndex;
+    messages.splice(begin, messages.length - begin, ...ordered);
   }
 }
 
@@ -259,17 +292,20 @@ export class Reconciler {
       }
     }
 
+    const delivered = new Map(previous?.deliveredComponents);
+    for (const [id, component] of components) delivered.set(id, component);
     if (
       this.version === '1.0' &&
       (declaration.catalogId === BASIC_V1 ||
         declaration.catalogId === BASIC_CATALOG.id)
     )
-      orderTemplateUpdates(messages, components, previous);
+      orderTemplateUpdates(messages, delivered, previous);
     this.surfaces.set(surfaceId, {
       catalogId: declaration.catalogId,
       components,
       data: clone(declaration.data),
       locals,
+      deliveredComponents: delivered,
     });
     return messages;
   }

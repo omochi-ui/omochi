@@ -118,6 +118,7 @@
       { "id": "a", "component": "Text", "text": "A" }
     ]
   },
+  "templateTransition": { "outer": 100, "inner": 1, "maxChildren": 9999, "oldRow": "z", "newRow": "a" },
   "templatePathKeyLengths": [
     { "length": 341, "accepted": true },
     { "length": 342, "accepted": false }

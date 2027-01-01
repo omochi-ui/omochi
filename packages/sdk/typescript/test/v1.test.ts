@@ -837,6 +837,78 @@ test('render validates template update order before advancing its baseline', () 
   assert.equal((transition[2]!.updateDataModel as JsonObject).path, '/rows');
   for (const message of transition) snapshot.apply(message);
   assert.deepEqual(r.render(declaration), []);
+  declaration.root.slots![0]!.dataPath = '/rows';
+  declaration.data = { rows: ['tea'], other: oversized };
+  const reverse = r.render(declaration);
+  assert.equal((reverse[0]!.updateDataModel as JsonObject).path, '/rows');
+  assert.ok(reverse[1]!.updateComponents);
+  assert.equal((reverse[2]!.updateDataModel as JsonObject).path, '/other');
+  for (const message of reverse) snapshot.apply(message);
+  assert.deepEqual(r.render(declaration), []);
+});
+
+test('render orders component prefixes and template capacity', () => {
+  const { outer, inner, maxChildren, oldRow, newRow } =
+    fixture('snapshot').templateTransition;
+  const declaration: Declaration = fixture('basic').declaration;
+  const leaf = { key: 'leaf', component: 'Text', props: { text: 'row' } };
+  const list = (key: string, node: Declaration['root'], dataPath: string) => ({
+    key,
+    component: 'List',
+    props: {},
+    slots: [
+      { kind: 'template' as const, path: '/children', nodes: [node], dataPath },
+    ],
+  });
+  const nested = list('inner', leaf, '/few');
+  const root = list('root', nested, '/many');
+  declaration.root = root;
+  declaration.data = {
+    many: Array(outer).fill(null),
+    few: Array(inner).fill(null),
+  };
+  const reconciler = new Reconciler([], '1.0');
+  const snapshot = new A2uiSnapshot();
+  for (const message of reconciler.render(declaration)) snapshot.apply(message);
+  root.slots[0]!.dataPath = '/few';
+  nested.slots[0]!.dataPath = '/many';
+  const [batch] = reconciler.render(declaration);
+  const updates = (batch!.updateComponents as JsonObject)
+    .components as JsonObject[];
+  assert.equal(updates[0]!.id, 'root');
+  for (const node of updates)
+    snapshot.apply({
+      version: '1.0',
+      updateComponents: {
+        surfaceId: declaration.surfaceId,
+        components: [node],
+      },
+    });
+  const children = Array(maxChildren + 1).fill('leaf');
+  declaration.root = {
+    key: 'root',
+    component: 'Column',
+    props: { children },
+    slots: [{ path: '/children/0', kind: 'single', nodes: [leaf] }],
+  };
+  for (const candidate of [reconciler, new Reconciler([], '1.0')])
+    assert.throws(() => candidate.render(declaration), /expansion limit/);
+  children.pop();
+  for (const message of reconciler.render(declaration)) snapshot.apply(message);
+
+  declaration.root = list('root', leaf, '/rows');
+  const rows = Object.fromEntries(
+    Array.from({ length: maxChildren - 1 }, (_, i) => [`row${i}`, 1]),
+  );
+  declaration.data = { rows: { ...rows, [oldRow]: 1 } };
+  for (const message of reconciler.render(declaration)) snapshot.apply(message);
+  declaration.data = { rows: { ...rows, [newRow]: 1 } };
+  const changes = reconciler.render(declaration);
+  assert.deepEqual(
+    changes.map((message) => (message.updateDataModel as JsonObject).path),
+    [`/rows/${oldRow}`, `/rows/${newRow}`],
+  );
+  for (const message of changes) snapshot.apply(message);
 });
 
 test('1.0 snapshot replay, atomic rejection and generation reuse', () => {

@@ -1569,9 +1569,6 @@ pub(crate) fn validate_template_paths(
     nodes: &HashMap<&str, &Value>,
     data: Option<&Value>,
 ) -> Result<()> {
-    if !nodes.values().any(|node| node["children"].is_object()) {
-        return Ok(());
-    }
     fn add<'a>(
         pending: &mut Vec<(&'a str, Vec<String>)>,
         count: &mut usize,
@@ -1662,6 +1659,7 @@ pub(crate) fn validate_template_data_updates(
     updates: &[&Value],
 ) -> Result<()> {
     let scalar = |value: &Value| !value.is_null() && !is_container(value);
+    let has_template = nodes.values().any(|node| node["children"].is_object());
     for update in updates {
         let path = update["path"].as_str().unwrap();
         let value = &update["value"];
@@ -1676,10 +1674,72 @@ pub(crate) fn validate_template_data_updates(
             (!value.is_null()).then(|| value.clone()),
             true,
         )?;
-        validate_template_paths(nodes, candidate.as_ref())?;
+        if has_template {
+            validate_template_paths(nodes, candidate.as_ref())?;
+        }
         *data = candidate;
     }
     Ok(())
+}
+
+pub(crate) fn template_updates_commute(data: Option<&Value>, left: &str, right: &str) -> bool {
+    if left == "/" || right == "/" {
+        return false;
+    }
+    let (Ok(left), Ok(right)) = (pointer_parts(left), pointer_parts(right)) else {
+        return false;
+    };
+    left.iter()
+        .zip(&right)
+        .position(|(a, b)| a != b)
+        .is_some_and(|at| read_template_model(data, &left[..at]).is_some_and(Value::is_object))
+}
+
+pub(crate) fn order_template_components(
+    nodes: &HashMap<&str, &Value>,
+    data: Option<&Value>,
+    updates: &mut [Value],
+) -> Result<()> {
+    fn same_edges(before: &Value, after: &Value) -> bool {
+        ordinary_children(before.as_object().unwrap())
+            .eq(ordinary_children(after.as_object().unwrap()))
+            && before["children"].as_object() == after["children"].as_object()
+    }
+    fn validate<'a>(
+        nodes: &HashMap<&'a str, &'a Value>,
+        data: Option<&Value>,
+        order: &'a [Value],
+    ) -> Result<()> {
+        let mut candidate = nodes.clone();
+        let mut pending = false;
+        for node in order {
+            let id = node["id"].as_str().unwrap();
+            if let Some(previous) = candidate.get(id) {
+                if same_edges(previous, node) {
+                    candidate.insert(id, node);
+                    continue;
+                }
+                // New definitions only grow expansion. Check the staged prefix
+                // before a changed definition can remove mounted edges.
+                if pending {
+                    validate_template_paths(&candidate, data)?;
+                }
+            }
+            candidate.insert(id, node);
+            pending = true;
+        }
+        if pending {
+            validate_template_paths(&candidate, data)?;
+        }
+        Ok(())
+    }
+    if validate(nodes, data, updates).is_ok() {
+        return Ok(());
+    }
+    // Flattening normally emits children first. Updating parents first
+    // can remove stale reachability before a child expands.
+    updates.reverse();
+    validate(nodes, data, updates)
 }
 
 // Revisit boolean consumers once the enclosing template paths are known.
