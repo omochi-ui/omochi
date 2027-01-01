@@ -2,11 +2,11 @@
 # Source SHA-256: 8cb7d997c326290b22d067bd104e11d1ff4f5e0a2e2a7d72225a78406f659dcb
 from typing import Any, Literal, Never, Required, TypedDict, Unpack, overload
 from omochi_ui import Catalog, UI as _UIBase
-from omochi_ui.catalog import Accessibility, CheckRule, DataBinding, DynamicBoolean, DynamicNumber, DynamicString, DynamicStringList, FunctionCall
+from omochi_ui.catalog import Accessibility, CheckRule, DataBinding, DynamicBoolean, DynamicNumber, DynamicString, DynamicStringList, FunctionCall, V1CheckRule
 
 BadgeProps = TypedDict("BadgeProps", {
     "accessibility": Accessibility,
-    "@checks": list[dict[str, Any]],
+    "@checks": list[V1CheckRule],
     "weight": float,
     "label": Required[str],
     "tone": Literal["info", "warning"],
@@ -30,4 +30,4 @@ class TestCatalogUI(_UIBase):
     def component(self, /, component: str, *, key: str, **props: Any) -> None:  # pyright: ignore[reportIncompatibleMethodOverride]
         self._append(component, props, key)
 
-TESTCATALOG = Catalog(id="urn:test:catalog", name="TestCatalog", ui_type=TestCatalogUI, wire_sites=(("Badge", "accessibility.description", "expression-value"), ("Badge", "accessibility.hidden", "expression-value"), ("Badge", "accessibility.label", "expression-value"), ("Badge", "@checks.*.condition", "expression-object"), ("Badge", "children", "children"), ("Badge", "dynamic", "expression-value"),))
+TESTCATALOG = Catalog(id="urn:test:catalog", name="TestCatalog", ui_type=TestCatalogUI, wire_sites=(("Badge", "accessibility.description", "expression-value"), ("Badge", "accessibility.hidden", "expression-value"), ("Badge", "accessibility.label", "expression-value"), ("Badge", "@checks.*.condition", "expression-object"), ("Badge", "@checks.*.condition.~5", "check-condition"), ("Badge", "children", "children"), ("Badge", "dynamic", "expression-value"),))
