@@ -1787,7 +1787,7 @@ fn rolling_back_an_id_from_another_list_discards_only_its_dependents() {
     assert_eq!(locals(&panel), json!(["for A", "for B"]));
     assert_eq!(
         save(&panel),
-        json!({"group":{"id":"B","name":"for B"},"note":"for A"})
+        json!({"group":{"id":"B","name":"for B"},"note":"original"})
     );
     let held = panel.tree("main").unwrap().children[2].key.clone();
     panel.apply(&patch("/orders/0/id", json!("2"))).unwrap();
@@ -2383,7 +2383,7 @@ fn local_and_server_id_changes_retire_the_same_owner() {
 
 #[test]
 fn local_and_server_ancestor_id_changes_retire_the_same_map() {
-    for local in [false, true] {
+    for (local, new_parent_map) in [(false, false), (false, true), (true, false), (true, true)] {
         let mut panel = Panel::default();
         panel.apply(&json!({"version":"1.0","createSurface":{
             "surfaceId":"main","catalogId":BASIC_CATALOG,
@@ -2405,6 +2405,12 @@ fn local_and_server_ancestor_id_changes_retire_the_same_map() {
                 ]}}),
             )
             .unwrap();
+        if new_parent_map {
+            panel.apply(&json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
+                {"component":"Column","id":"root","children":["writer","field","save","parentMap"]},
+                {"component":"List","id":"parentMap","children":{"path":"/parent","componentId":"label"}}
+            ]}})).unwrap();
+        }
         if local {
             panel.edit("main", "writer", json!("Y")).unwrap();
         } else {
@@ -2416,6 +2422,46 @@ fn local_and_server_ancestor_id_changes_retire_the_same_map() {
             panel.action("main", "save").unwrap()["action"]["context"]["input"],
             json!({"id":"B","ja":"initial"}),
             "local={local}"
+        );
+    }
+}
+
+#[test]
+fn local_and_received_collisions_use_the_projected_siblings() {
+    for (local, name, expected) in [
+        (true, "A", "original"),
+        (true, "D", "draft"),
+        (false, "C", "original"),
+        (false, "D", "draft"),
+    ] {
+        let mut panel = Panel::default();
+        panel.apply(&json!({"version":"1.0","createSurface":{
+            "surfaceId":"main","catalogId":BASIC_CATALOG,
+            "dataModel":{"groups":[{"name":"A"},{"name":"B"}],"selection":"original"},
+            "components":[
+                {"id":"root","component":"Column","children":["groups","first","second","save"]},
+                {"id":"groups","component":"List","children":{"path":"/groups","componentId":"field"}},
+                {"id":"field","component":"TextField","label":"Selection","value":{"@path":"/selection"}},
+                {"id":"first","component":"TextField","label":"First","value":{"@path":"/groups/0/name"}},
+                {"id":"second","component":"TextField","label":"Second","value":{"@path":"/groups/1/name"}},
+                {"id":"save","component":"Button","child":"label","action":{"event":{"name":"save","context":{"input":{"@path":"/selection"}}}}},
+                {"id":"label","component":"Text","text":"Save"}
+            ]
+        }})).unwrap();
+        if !local {
+            panel.edit("main", "first", json!("C")).unwrap();
+        }
+        let first = &panel.tree("main").unwrap().children[0].children[0].key;
+        panel.edit_instance("main", first, json!("draft")).unwrap();
+        if local {
+            panel.edit("main", "second", json!(name)).unwrap();
+        } else {
+            panel.apply(&patch("/groups/1/name", json!(name))).unwrap();
+        }
+        assert_eq!(
+            panel.action("main", "save").unwrap()["action"]["context"]["input"],
+            expected,
+            "local={local}, name={name}"
         );
     }
 }

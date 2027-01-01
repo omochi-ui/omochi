@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 // Each template is identified by its component ID and enclosing row.
-type CollectionSources = BTreeSet<Vec<Template>>;
+type CollectionSources = BTreeMap<Vec<Template>, BTreeSet<String>>;
 
 #[derive(Clone, Default)]
 pub(super) struct Drafts {
@@ -130,6 +130,7 @@ pub(super) struct Invalidation {
     pub local_rows: BTreeSet<String>,
     pub record: Option<RecordChange>,
     pub revokes_identity: bool,
+    pub view_record: Option<String>,
     pub removed_map_key: Option<String>,
 }
 
@@ -349,16 +350,16 @@ impl Drafts {
         self.edits.is_empty()
     }
 
-    fn retain_collections(&mut self, keep: impl Fn(&Template) -> bool) {
+    fn retain_collections(&mut self, keep: impl Fn(&Template, &BTreeSet<String>) -> bool) {
         Arc::make_mut(&mut self.collections).retain(|_, sources| {
-            sources.retain(|chain| chain.iter().all(&keep));
+            sources.retain(|chain, maps| chain.iter().all(|source| keep(source, maps)));
             !sources.is_empty()
         });
     }
 
     fn retire_collection_owners(&mut self, retired: &BTreeSet<String>) {
         if !retired.is_empty() {
-            self.retain_collections(|source| {
+            self.retain_collections(|source, _| {
                 source.scope.is_empty() || !invalidated(retired, &source.scope)
             });
         }
@@ -372,14 +373,32 @@ impl Drafts {
     ) {
         // A hidden inner list still depends on every enclosing template.
         // A static replacement no longer identifies a collection.
-        self.retain_collections(|source| source.retained(defs, model, false));
+        self.retain_collections(|source, _| source.retained(defs, model, false));
+        let mounted: Vec<_> = mounted.collect();
+        let visible: BTreeSet<_> = self
+            .collections
+            .keys()
+            .chain(
+                mounted
+                    .iter()
+                    .filter_map(|chain| chain.first().map(|source| &source.path)),
+            )
+            .cloned()
+            .collect();
         let collections = Arc::make_mut(&mut self.collections);
         for chain in mounted {
             if let Some(template) = chain.first() {
+                let maps = chain
+                    .iter()
+                    .flat_map(|source| prefixes(&source.scope))
+                    .filter(|path| visible.contains(*path))
+                    .map(str::to_owned)
+                    .collect();
                 collections
                     .entry(template.path.clone())
                     .or_default()
-                    .insert(chain);
+                    .entry(chain)
+                    .or_insert(maps);
             }
         }
     }
@@ -400,7 +419,7 @@ impl Drafts {
                     || self
                         .collections
                         .values()
-                        .flatten()
+                        .flat_map(BTreeMap::keys)
                         .flatten()
                         .any(|source| covers(row, &source.scope)))
         });
@@ -594,15 +613,49 @@ impl Drafts {
         self.check_size()
     }
 
+    fn inactive(&self, key: &str, edit: &Edit, confirmed: &Value, projected: &Value) -> bool {
+        edit.scopes().flat_map(prefixes).any(|record| {
+            let identity = format!("{record}/id");
+            let change = RecordChange::at(
+                confirmed,
+                &identity,
+                id(projected.pointer(&identity)).is_some(),
+            );
+            change.is_some_and(|change| {
+                !change.keeps_map(|path| edit.ownership.maps.contains(path))
+                    && !covers(key, &identity)
+                    && !edit.ownership.local_ids.contains(&identity)
+                    && !optional_equal(
+                        id(confirmed.pointer(&identity)),
+                        id(projected.pointer(&identity)),
+                    )
+            })
+        })
+    }
+
     pub fn compose(&self, confirmed: Value) -> Result<Value, String> {
         if self.edits.is_empty() {
             return Ok(confirmed);
         }
-        overlay_model(
-            confirmed,
-            self.edits.iter().map(|(p, e)| (p.as_str(), &e.value)),
-        )
-        .map_err(|e| e.to_string())
+        let mut inactive = BTreeSet::new();
+        loop {
+            let projected = overlay_model(
+                confirmed.clone(),
+                self.edits
+                    .iter()
+                    .filter(|(key, _)| !inactive.contains(key.as_str()))
+                    .map(|(p, e)| (p.as_str(), &e.value)),
+            )
+            .map_err(|e| e.to_string())?;
+            let before = inactive.len();
+            inactive.extend(self.edits.iter().filter_map(|(key, edit)| {
+                self.inactive(key, edit, &confirmed, &projected)
+                    .then_some(key.as_str())
+            }));
+            if inactive.len() == before {
+                return Ok(projected);
+            }
+        }
     }
 
     // BTreeMap orders a parent before its descendants. Each write is a
@@ -826,11 +879,20 @@ impl Drafts {
 
     // A row button can read a shared absolute field even when there is no
     // editor in the row. A surface-level confirmation can still read it.
-    pub fn foreign_input(&self, path: &str, scopes: &[&str]) -> bool {
+    pub fn foreign_input(
+        &self,
+        path: &str,
+        scopes: &[&str],
+        confirmed: &Value,
+        projected: &Value,
+    ) -> bool {
         if scopes.is_empty() || self.edits.is_empty() {
             return false;
         }
         let foreign = |key: &str, edit: &Edit| {
+            if self.inactive(key, edit, confirmed, projected) {
+                return false;
+            }
             // Reading the common list preserves each row's identity. A shared
             // field outside those rows would still be attributed to this button.
             // Scopes are stored from innermost to outermost. Compare
@@ -871,7 +933,7 @@ impl Drafts {
             || self
                 .collections
                 .values()
-                .flatten()
+                .flat_map(BTreeMap::keys)
                 .flatten()
                 .any(|source| covers(path, &source.scope))
     }
@@ -906,7 +968,7 @@ impl Drafts {
         };
         self.edits.retain(|_, edit| !edit.scopes().any(replaced));
         self.rules.retain(|key, _| !key.scopes().any(replaced));
-        self.retain_collections(|source| !replaced(&source.scope));
+        self.retain_collections(|source, _| !replaced(&source.scope));
         Ok(reset)
     }
 
@@ -943,17 +1005,30 @@ impl Drafts {
                     .any(|row| covers(row, &change.path) || covers(&change.path, row))
         });
         let before = self.compose(confirmed.clone())?;
+        let maps: BTreeSet<_> = self
+            .ownerships(std::iter::empty())
+            .flat_map(|owner| owner.maps.iter().cloned())
+            .collect();
         let vacancies: Vec<_> = self
             .vacancies_before(&before, &path)
             .map(str::to_owned)
             .collect();
         let mut visible =
-            overlay_model(before, [(path.as_str(), value)]).map_err(|e| e.to_string())?;
+            overlay_model(before.clone(), [(path.as_str(), value)]).map_err(|e| e.to_string())?;
         let filled = Self::filled_vacancies(vacancies.iter().map(String::as_str), &visible);
+        let ambiguous = ambiguous_rows(
+            &self,
+            &before,
+            &visible,
+            &path,
+            &maps.iter().map(String::as_str).collect(),
+        );
         let count = self.edits.len();
         self.edits.retain(|key, edit| {
             !covers(&path, key)
                 && !(change.is_some() && edit.ownership.local_ids.contains(&path))
+                && !invalidated(&ambiguous, key)
+                && !edit.scopes().any(|row| invalidated(&ambiguous, row))
                 && !edit.ownership.replaced_scopes(record, edit.scopes())
                 && !edit.ownership.external_to_filled_row(key, &filled)
         });
@@ -978,21 +1053,26 @@ impl Drafts {
                 !covers(&path, &binding.path)
                     && self.touches(&binding.path)
                     && !(change.is_some() && rule.ownership.local_ids.contains(&path))
+                    && !invalidated(&ambiguous, &binding.path)
+                    && !binding.scopes().any(|row| invalidated(&ambiguous, row))
                     && !rule.ownership.replaced_scopes(record, binding.scopes())
                     && !rule
                         .ownership
                         .external_to_filled_row(&binding.path, &filled)
             })
             .collect();
-        self.retire_collection_owners(&filled);
-        if let Some(record) = record.filter(|record| self.replaces_record(record)) {
-            self.retain_collections(|source| !record.owns(&source.scope));
+        let reset = filled.union(&ambiguous).cloned().collect();
+        self.retire_collection_owners(&reset);
+        if let Some(record) = &change {
+            self.retain_collections(|source, maps| {
+                !record.owns(&source.scope) || record.keeps_map(|path| maps.contains(path))
+            });
         }
         self.check_size()?;
         Ok((
             self,
             Invalidation {
-                paths: filled,
+                paths: reset,
                 record: record.cloned(),
                 ..Default::default()
             },
@@ -1055,7 +1135,7 @@ impl Drafts {
         next.retire_collection_owners(&filled_vacancies);
         // A hidden list can outlive every editor. Keep its original map role
         // only while the confirmed IDs of its enclosing rows still match.
-        next.retain_collections(|source| {
+        next.retain_collections(|source, maps| {
             if source.scope.is_empty() {
                 return true;
             }
@@ -1092,8 +1172,12 @@ impl Drafts {
                     return true;
                 }
                 let key = format!("{record}/id");
-                !self.record_id(record)
-                    || fills_row(record)
+                !Self::record_candidate(record)
+                    || maps.contains(record)
+                    || (record
+                        .rsplit_once('/')
+                        .is_some_and(|(parent, _)| maps.contains(parent))
+                        && fills_row(record))
                     || optional_equal(id(before.pointer(&key)), id(after.pointer(&key)))
             })
         });
@@ -1174,11 +1258,16 @@ impl Drafts {
                 .is_some_and(|change| self.replaces_record(change) || had_local_id);
         let revokes_identity =
             revokes_identity || self.recreates_named_row(&path, |row| after.pointer(row).is_some());
+        let view_record = id_change
+            .as_ref()
+            .filter(|change| displayed_id_changed && self.replaces_record(change))
+            .map(|change| change.path.clone());
         let invalidation = |paths| Invalidation {
             paths,
             local_rows,
             record: changed_record.cloned(),
             revokes_identity,
+            view_record,
             removed_map_key,
         };
         let Some(live) = live else {
@@ -1259,7 +1348,7 @@ impl Drafts {
             next.drop_redundant_branch(after, &projected, &path);
             // A child confirmation can change the displayed row while its
             // parent edit remains pending.
-            next.retain_collections(|source| {
+            next.retain_collections(|source, _| {
                 let row = source.scope.as_str();
                 row.is_empty()
                     || (!covers(row, &path) && !covers(&path, row))
@@ -1276,6 +1365,23 @@ impl Drafts {
                         break;
                     }
                 }
+            }
+        }
+        loop {
+            let projected = next.compose(after.clone())?;
+            let ambiguous = ambiguous_rows(self, &live, &projected, &path, &edited_maps);
+            if ambiguous.is_empty() {
+                break;
+            }
+            let count = next.edits.len();
+            next.edits.retain(|key, edit| {
+                !invalidated(&ambiguous, key)
+                    && !edit.scopes().any(|row| invalidated(&ambiguous, row))
+            });
+            next.retire_collection_owners(&ambiguous);
+            reset.extend(ambiguous);
+            if next.edits.len() == count {
+                break;
             }
         }
         for (binding, rule) in &self.rules {
@@ -1349,7 +1455,7 @@ impl Drafts {
             if self.edits.len() == previous {
                 // A hidden list belongs to the displayed row, even when
                 // rolling back a selection restores another non-null row.
-                self.retain_collections(|source| !replaced(&source.scope));
+                self.retain_collections(|source, _| !replaced(&source.scope));
                 // Unbound controls can outlive the last bound draft.
                 reset.extend(mounted.filter(|row| replaced(row)).map(str::to_owned));
                 break;

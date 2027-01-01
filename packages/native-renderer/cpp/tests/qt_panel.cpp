@@ -112,6 +112,44 @@ static void check_deleted_row_cancels_checkbox_press() {
         "the retired checkbox kept its presentation lifetime");
 }
 
+static void check_restored_id_cancels_checkbox_press() {
+  omochi::Panel panel;
+  panel.apply(R"({
+    "version":"1.0","createSurface":{"surfaceId":"main",
+    "catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+    "dataModel":{"groups":[{"id":"A","ok":false}]},
+    "components":[
+      {"id":"root","component":"Column","children":["identity","flag","save"]},
+      {"id":"identity","component":"TextField","label":"ID","value":{"@path":"/groups/0/id"}},
+      {"id":"flag","component":"CheckBox","label":"Flag","value":{"@path":"/groups/0/ok"}},
+      {"id":"save","component":"Button","child":"label","action":{"event":{
+        "name":"save","context":{"groups":{"@path":"/groups"}}}}},
+      {"id":"label","component":"Text","text":"Save"}
+    ]}})");
+  check(panel.edit("main", "identity", R"("B")"),
+        "could not set the temporary ID");
+  omochi::QtPanel view(panel, "main", [](std::string) {});
+  view.show();
+  QApplication::processEvents();
+  auto *pressed = view.findChild<QCheckBox *>();
+  check(pressed, "missing checkbox for the temporary ID");
+  pressed->setFocus();
+  QApplication::processEvents();
+  send_key(QEvent::KeyPress, Qt::Key_Space);
+  check(pressed->isDown(), "Space did not press the temporary checkbox");
+  panel.apply(R"({"version":"1.0","updateDataModel":{
+    "surfaceId":"main","path":"/groups/0/id","value":"A"}})");
+  view.refresh();
+  auto *replacement = view.findChild<QCheckBox *>();
+  check(replacement, "missing checkbox for the restored ID");
+  QKeyEvent released(QEvent::KeyRelease, Qt::Key_Space, Qt::NoModifier);
+  QApplication::sendEvent(replacement, &released);
+  const auto row = omochi::parse_json(
+      panel.action("main", "save"))["action"]["context"]["groups"][0];
+  check(row["id"] == "A" && row["ok"] == false,
+        "the temporary checkbox press transferred to the restored ID");
+}
+
 static void check_daily_time_limit() {
   omochi::Panel panel;
   panel.apply(R"({
@@ -331,6 +369,7 @@ int main(int argc, char **argv) {
   try {
     check_scalar_editor();
     check_deleted_row_cancels_checkbox_press();
+    check_restored_id_cancels_checkbox_press();
     check_slider_steps();
     check_daily_time_limit();
     check_date_confirmation();

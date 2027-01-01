@@ -456,6 +456,9 @@ impl Surface {
                 }
             }
         }
+        let confirmed = create["createSurface"]["surfaceId"]
+            .as_str()
+            .and_then(|id| snapshot.data_model(id));
         let model = model.map(|root| drafts.compose(root)).transpose()?;
         let mut builder = Builder {
             generation,
@@ -466,6 +469,7 @@ impl Surface {
             reads: HashMap::new(),
             defs: &defs,
             model: model.as_ref(),
+            confirmed,
             settings,
             local: &local,
             interactions: HashMap::new(),
@@ -569,6 +573,7 @@ struct Builder<'a> {
     view_generation: u64,
     defs: &'a HashMap<String, crate::schema::ViewProps>,
     model: Option<&'a Value>,
+    confirmed: Option<&'a Value>,
     settings: &'a Settings,
     local: &'a HashMap<String, LocalEdit>,
     interactions: HashMap<String, Interaction>,
@@ -863,10 +868,14 @@ impl Builder<'_> {
                     .filter(|s| !s.is_empty())
                     .collect();
                 let interaction = interaction.filter(|_| {
-                    !reads
-                        .borrow()
-                        .iter()
-                        .any(|path| self.drafts.foreign_input(path, &scopes))
+                    !reads.borrow().iter().any(|path| {
+                        self.drafts.foreign_input(
+                            path,
+                            &scopes,
+                            self.confirmed.unwrap_or(&Value::Null),
+                            self.model.unwrap_or(&Value::Null),
+                        )
+                    })
                 });
                 if !reads.borrow().is_empty() {
                     self.reads.insert(key.clone(), reads.into_inner());

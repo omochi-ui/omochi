@@ -274,12 +274,9 @@ impl Panel {
                 invalidation.record.as_ref(),
             );
             changed_identity |= previous != local.keys().filter(|key| unrelated(key)).count();
-            if invalidation.revokes_identity
-                && let Some(record) = invalidation.record
-                && old.drafts.replaces_record(&record)
-            {
-                callback_reset.insert(record.path.clone());
-                reset.insert(record.path);
+            if let Some(record) = invalidation.view_record {
+                callback_reset.insert(record.clone());
+                reset.insert(record);
             }
         }
         // The callback table gives deleted map owners their own revision.

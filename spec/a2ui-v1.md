@@ -234,8 +234,9 @@ Changing a record's confirmed string or numeric id invalidates edits for
 that record, including a locally edited id. Treat ID removal as a change. Never
 follow a row to another position, even when multiple rows have the same
 ID. For anonymous rows preserve siblings across leaf patches. If an
-update makes two anonymous records identical, invalidate edits on both. Always
-use the full confirmed row to check a reconnect. A map key identifies its
+update makes two anonymous records identical, invalidate edits on both.
+Check for collisions in the confirmed model and in the displayed model
+after reapplying surviving drafts. Always use the full confirmed row to check a reconnect. A map key identifies its
 row. A child write that populates a null map value preserves that key's
 owner, including a hidden template registered from the row. A child write
 that fills a vacant array position retires the prior row's external
@@ -297,7 +298,11 @@ becomes a map.
 Invalidate the edit if any owning row is replaced, removed or made
 ambiguous, even while its editor is hidden. Apply the same checks to
 ancestors of the write target. Reassigning the template to another
-collection invalidates ownership. Hiding the form alone does not.
+collection invalidates ownership. Hiding the form alone does not. A temporary
+ID written by another row can roll back. Drafts owned by the confirmed row
+can be restored on rollback and are excluded from the projection while the
+temporary ID is displayed. Retire an in-progress interaction when the
+displayed identity it started on changes.
 A standalone editor may explicitly replace a draft at the same path
 for the same confirmed record. Never merge conflicting parent and child
 edits across rows, or implicitly transfer an edit to a different row.
