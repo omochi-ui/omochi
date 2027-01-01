@@ -1725,11 +1725,13 @@ pub(crate) fn validate_template_data_updates(
         {
             continue;
         }
+        let mut remaining = MAX_GAPS;
         data = update_at_pointer(
-            data.as_ref(),
+            data.as_ref().map(Cow::Borrowed),
             path,
             (!value.is_null()).then(|| value.clone()),
             true,
+            &mut remaining,
         )?;
         validate_template_paths(nodes, data.as_ref())?;
     }
