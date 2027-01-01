@@ -781,6 +781,7 @@ class SurfaceDrafts {
             draft.bytes += bytes;
           }
           this.draftBytes = total;
+          this.clearBlockedEditor(editor.key);
         }
       }
       this.constraints.add(editor);
