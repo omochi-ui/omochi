@@ -3232,15 +3232,53 @@ void _ownershipTests() {
     },
   );
 
-  for (final (restoredValue, largeOwner) in [
-    ('b', false),
-    ('c', false),
-    ('b', true),
-    ('c', true),
+  testWidgets('restore the first selection alongside its date constraint', (
+    tester,
+  ) async {
+    const day = '2026-01-02';
+    control([], {
+      'component': 'ChoicePicker',
+      'variant': 'multipleSelection',
+      'options': [
+        {'label': day, 'value': day},
+      ],
+    });
+    component('root')['children'] = ['field', 'date', 'save', 'cancel'];
+    components.add({
+      'id': 'date',
+      'component': 'DateTimeInput',
+      'value': {'@path': '/selection/0'},
+      'enableDate': true,
+      'enableTime': false,
+    });
+    await mount(tester);
+    await tester.tap(find.text(day));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox());
+    client.onRetract(channelOf(counterId));
+    client.scope = TestScope('second');
+    client.onMessage(_create(components, data: data));
+    expect(hub.canRestore(counterId), isTrue);
+    hub.reviewInput(counterId, restore: true);
+    await _mount(tester, hub);
+    await save(tester);
+    expect(saved()['input'], [day]);
+  });
+
+  for (final (restoredValue, largeOwner, count) in [
+    ('b', false, 1),
+    ('c', false, 1),
+    ('b', true, 1),
+    ('c', true, 1),
+    ('c', true, 128),
   ]) {
     testWidgets(
-      'a hidden choice validates a restored item edit ($restoredValue, large owner: $largeOwner)',
+      'a hidden choice validates a restored item edit ($restoredValue, large owner: $largeOwner, controls: $count)',
       (tester) async {
+        if (count > 1) {
+          await tester.binding.setSurfaceSize(const Size(1200, 12000));
+          addTearDown(() => tester.binding.setSurfaceSize(null));
+        }
         control(
           ['a', 'b'],
           {
@@ -3260,7 +3298,12 @@ void _ownershipTests() {
           components.add({
             'id': 'choiceList',
             'component': 'List',
-            'children': {'path': '/choiceRows', 'componentId': 'choice'},
+            'children': {'path': '/choiceRows', 'componentId': 'choices'},
+          });
+          components.add({
+            'id': 'choices',
+            'component': 'Column',
+            'children': ['choice', for (var i = 1; i < count; i++) 'choice$i'],
           });
         }
         components.add({
@@ -3273,6 +3316,9 @@ void _ownershipTests() {
               {'label': value, 'value': value},
           ],
         });
+        for (var i = 1; i < count; i++) {
+          components.add({...component('choice'), 'id': 'choice$i'});
+        }
         await mount(tester);
         await edit(tester, value: 'x');
         await onlyCancel(tester);

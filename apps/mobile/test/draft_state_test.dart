@@ -74,7 +74,6 @@ void main() {
           '/groups/0/note',
           'local note',
           source,
-          owners: [(template: 'rows', collection: '/groups', row: '/groups/0')],
         );
         live.set('/', relative.data);
         final plan = relative.state.server(live, {
@@ -390,6 +389,7 @@ void main() {
             ),
         ],
         maps: const {},
+        vacantRows: const {},
         dependencies: requires == null ? {} : {requires: requires},
         incomplete: false,
         size: 1,

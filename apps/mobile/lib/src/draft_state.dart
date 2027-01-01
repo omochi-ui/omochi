@@ -14,7 +14,35 @@ typedef DraftSource = ({
   bool eligible,
 });
 typedef DraftOwner = ({String template, String collection, String row});
-typedef DraftOwnership = ({Set<String> maps, Map<String, Object?> localIds});
+typedef DraftOwnership = ({
+  Set<String> maps,
+  Map<String, Object?> localIds,
+  Set<String> vacantRows,
+});
+
+Set<String> captureVacantRows(
+  core.DataModel confirmed,
+  core.DataModel live,
+  Iterable<DraftOwner> owners,
+) => {
+  for (final owner in owners)
+    if (live.get(owner.collection) is List &&
+        (confirmed.hasPath(owner.row)
+            ? confirmed.get(owner.row) == null
+            : live.get(owner.row) == null))
+      owner.row,
+};
+
+bool fillsDraftVacancy(
+  String row,
+  String path,
+  core.DataModel before,
+  core.DataModel after,
+) =>
+    row != path &&
+    _covers(row, path) &&
+    before.get(row) == null &&
+    after.get(row) != null;
 
 // After a template is replaced by static children, an earlier edit may
 // still refer to a map while a new edit sees a record at the same path.
@@ -22,14 +50,20 @@ class DraftInvalidation {
   const DraftInvalidation([this.paths = const {}])
     : record = null,
       retiredRows = null,
+      filledRows = const {},
       _recordPaths = paths;
-  DraftInvalidation.patch(this.paths, this.record, {this.retiredRows})
-    : _recordPaths = record == null ? paths : {...paths, record};
+  DraftInvalidation.patch(
+    this.paths,
+    this.record, {
+    this.retiredRows,
+    this.filledRows = const {},
+  }) : _recordPaths = record == null ? paths : {...paths, record};
   final Set<String> paths;
   final String? record;
   final Set<String> _recordPaths;
   // A write supersedes edits below it, but can preserve template owners.
   final Set<String>? retiredRows;
+  final Set<String> filledRows;
 
   Set<String> forMaps(Set<String> maps) =>
       record == null || maps.contains(record) ? paths : _recordPaths;
@@ -37,6 +71,7 @@ class DraftInvalidation {
 
 typedef DraftChange = ({
   Set<String> maps,
+  Set<String> vacantRows,
   Object? value,
   DraftSource source,
   List<DraftOwner> owners,
@@ -159,6 +194,7 @@ DraftInvalidation _invalidated(
   Set<String> collections,
   Iterable<String> previousMaps,
   Iterable<String> templateRows,
+  Set<String> filledRows,
 ) {
   final changedId =
       path.endsWith('/id') &&
@@ -224,7 +260,7 @@ DraftInvalidation _invalidated(
   }
   // Compare enclosing records on the confirmed models, including when the
   // server replaced a whole array. A retained map's id is still a row key.
-  final retired = {...invalidated};
+  final retired = {...invalidated, ...filledRows};
   for (final row in templateRows) {
     if (!overlappingDraftPaths(path, row)) continue;
     if (before.hasPath(row) && missingDraftRow(before, after, row)) {
@@ -257,6 +293,7 @@ DraftInvalidation _invalidated(
     invalidated..add(path),
     record,
     retiredRows: retired,
+    filledRows: filledRows,
   );
 }
 
@@ -302,6 +339,7 @@ class DraftState {
     List<DraftOwner> owners,
     Map<String, String> dependencies, {
     required Set<String> maps,
+    required Set<String> vacantRows,
     bool incomplete = false,
   }) {
     final (original, present) = _inherited(changes, server, path);
@@ -316,6 +354,7 @@ class DraftState {
         source.base.length +
         source.component.length +
         maps.fold<int>(0, (size, path) => size + path.length) +
+        vacantRows.fold<int>(0, (size, path) => size + path.length) +
         dependencies.entries.fold<int>(
           0,
           (n, entry) => n + entry.key.length + entry.value.length,
@@ -336,6 +375,7 @@ class DraftState {
     }
     changes[path] = (
       maps: maps,
+      vacantRows: vacantRows,
       value: value,
       source: source,
       owners: owners,
@@ -365,7 +405,11 @@ class DraftState {
         localIds[id] = recordId(live.get(id));
       }
     }
-    return (maps: maps, localIds: localIds);
+    return (
+      maps: maps,
+      localIds: localIds,
+      vacantRows: captureVacantRows(confirmed, live, owners),
+    );
   }
 
   // Each dependency records both the observed path and the edit supplying
@@ -553,6 +597,7 @@ class DraftState {
           change.owners,
           next,
           maps: change.maps,
+          vacantRows: change.vacantRows,
           incomplete: change.incomplete,
         );
       }
@@ -657,6 +702,7 @@ class DraftState {
       owners,
       _dependencies(live, owners, owner),
       maps: owner.maps,
+      vacantRows: owner.vacantRows,
       incomplete: incomplete,
     );
     final reverted = prior != null && !edits.containsKey(path);
@@ -723,6 +769,7 @@ class DraftState {
     Set<String> collections = const {},
     Iterable<String> ruleMaps = const [],
     Iterable<String> templateRows = const [],
+    Iterable<String> vacantTemplateRows = const [],
   }) {
     // Only the confirmed model can determine whether a server write is legal.
     final data = patchedModel(confirmed.get('/'), body);
@@ -732,6 +779,10 @@ class DraftState {
     final watchedMaps =
         _versions[live]?.watchers.values.expand((maps) => maps) ??
         const <String>[];
+    final filledRows = {
+      for (final row in vacantTemplateRows)
+        if (fillsDraftVacancy(row, path, confirmed, server)) row,
+    };
     final reset = _invalidated(
       confirmed,
       server,
@@ -744,28 +795,8 @@ class DraftState {
           .followedBy(ruleMaps)
           .followedBy(watchedMaps),
       templateRows,
+      filledRows,
     );
-    final vacant = <String, bool>{};
-    bool wasVacant(String row) {
-      if (confirmed.hasPath(row)) return confirmed.get(row) == null;
-      return vacant.putIfAbsent(row, () {
-        // A locally filled array gap is still vacant unless an edit from
-        // another scope already established that row as a record.
-        return !changes.entries.any((entry) {
-          final change = entry.value;
-          if (change.owners.any((owner) => owner.row == row)) return false;
-          if (_covers(row, entry.key)) return change.value != null;
-          if (!_covers(entry.key, row)) return false;
-          final value = core.DataModel({'v': change.value});
-          try {
-            return value.get('/v${row.substring(entry.key.length)}') != null;
-          } finally {
-            value.dispose();
-          }
-        });
-      });
-    }
-
     final edits = Map.of(changes);
     var rebuild = false;
     for (final entry in changes.entries) {
@@ -788,13 +819,14 @@ class DraftState {
                                   live.get(owner.row),
                                   server.get(owner.row),
                                 ) ||
-                                live.get(owner.collection) is List &&
+                                change.vacantRows.contains(owner.row) &&
                                     !_covers(owner.row, key) &&
-                                    replacedRowValue(
-                                      confirmed.get(owner.row),
-                                      server.get(owner.row),
-                                    ) &&
-                                    wasVacant(owner.row))),
+                                    fillsDraftVacancy(
+                                      owner.row,
+                                      path,
+                                      confirmed,
+                                      server,
+                                    ))),
           )) {
         edits.remove(key);
         rebuild = true;
@@ -828,6 +860,7 @@ class DraftState {
           change.owners,
           change.dependencies,
           maps: change.maps,
+          vacantRows: change.vacantRows,
           incomplete: change.incomplete,
         );
         rebuild = true;
