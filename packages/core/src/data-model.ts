@@ -16,15 +16,31 @@ export function pointerParts(path: string, relative = false): string[] {
     .map((part) => part.replaceAll('~1', '/').replaceAll('~0', '~'));
 }
 
-/** Bound the original pointer before skipping empty 1.0 segments. */
-export function v1PointerParts(path: string, relative = false): string[] {
-  const encoder = new TextEncoder();
-  if (encoder.encode(path).length > 8192) throw new Error('path too long');
-  const parts = pointerParts(path, relative).filter(Boolean);
+const maxWirePathBytes = 8192;
+const maxPathSegmentBytes = 1024;
+const pathEncoder = new TextEncoder();
+
+export function fitsV1PathSegment(key: string): boolean {
+  return pathEncoder.encode(key).length <= maxPathSegmentBytes;
+}
+
+/** Bound raw pointers before normalization. Resolved paths have already
+ * consumed their wire budget and can include an enclosing row prefix. */
+export function v1PointerParts(
+  path: string,
+  mode: 'wire' | 'binding' | 'resolved' = 'wire',
+): string[] {
+  const maxLength =
+    mode === 'resolved'
+      ? MAX_V1_PATH_SEGMENTS * (2 * maxPathSegmentBytes + 1)
+      : maxWirePathBytes;
   if (
-    parts.length > MAX_V1_PATH_SEGMENTS ||
-    parts.some((key) => encoder.encode(key).length > 1024)
+    path.length > maxLength ||
+    (mode !== 'resolved' && pathEncoder.encode(path).length > maxLength)
   )
+    throw new Error('path too long');
+  const parts = pointerParts(path, mode === 'binding').filter(Boolean);
+  if (parts.length > MAX_V1_PATH_SEGMENTS || !parts.every(fitsV1PathSegment))
     throw new Error('path limit exceeded');
   return parts;
 }

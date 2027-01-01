@@ -6,23 +6,20 @@ import Ajv from 'ajv/dist/2020.js';
 
 import addFormats from 'ajv-formats';
 
+import {
+  isCalendarDate,
+  isClockTime,
+  isDateTime,
+} from '../packages/core/src/clock-format.ts';
+
 const checkout = process.argv[2];
 assert(checkout, 'pass the pinned upstream checkout as an argument');
 const ajv = new Ajv({ strict: false, allErrors: true });
 addFormats(ajv);
-// The renderer accepts clock hours 00–23 and offsets with minutes.
-for (const [format, clock] of [
-  ['time', (value) => value],
-  ['date-time', (value) => value.split(/[Tt ]/)[1] ?? ''],
-]) {
-  const upstream = addFormats.get(format);
-  ajv.addFormat(format, {
-    ...upstream,
-    validate: (value) =>
-      /^(?:[01]\d|2[0-3]):.*(?:z|[+-]\d{2}:\d{2})$/i.test(clock(value)) &&
-      upstream.validate(value),
-  });
-}
+// Basic shares the same literal calendar and clock rules as replay.
+ajv.addFormat('date', isCalendarDate);
+ajv.addFormat('time', isClockTime);
+ajv.addFormat('date-time', isDateTime);
 const schemas = new Map();
 for (const entry of readFileSync('spec/a2ui-v1.sha256', 'utf8')
   .trim()
@@ -181,6 +178,14 @@ const input = {
 };
 assert(dateInput(input), ajv.errorsText(dateInput.errors));
 for (const [min, valid] of [
+  ['0000-01-01', false],
+  ['2026-02-29', false],
+  ['2028-02-29', true],
+  ['23:59:59Z', true],
+  ['23:60:00+00:01', false],
+  ['23:59:60Z', false],
+  ['2026-01-01T23:60:00+00:01', false],
+  ['2026-01-01T23:59:60Z', false],
   ['yesterday', false],
   ['13:00:00+09', false],
   ['13:00:00+0900', false],
