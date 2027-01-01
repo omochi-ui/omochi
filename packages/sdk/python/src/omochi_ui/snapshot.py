@@ -757,7 +757,9 @@ def _common(node: dict[str, Any], catalog: str) -> None:
             _calls(node.get(key), catalog)
 
 
-def _check_binding_path(path: str) -> None:
+def _check_binding_path(path: str, *, sdk_input: bool = False) -> None:
+    if sdk_input and path.split("/")[:2] in (["", "inputs"], ["", "$local"]):
+        return
     if any(
         part.replace("~1", "/").replace("~0", "~")
         in ("__proto__", "constructor", "prototype")
@@ -829,7 +831,7 @@ def _validate_scoped_calls(
         if isinstance(value, dict):
             path = value.get("@path") if value is not context else None
             if isinstance(path, str):
-                _check_binding_path(path)
+                _check_binding_path(path, sdk_input=True)
             name = value.get("@call") if value is not context else None
             if at_root and name == "@index":
                 raise ValueError("@index outside a template")
