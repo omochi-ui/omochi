@@ -61,7 +61,7 @@ def flatten(surface_id: str, root: Node) -> dict[str, dict[str, Any]]:
             part.replace("~1", "/").replace("~0", "~")
             for part in pointer.split("/")[1:]
         ]
-        if not pointer.startswith("/") or pointer == "/":
+        if not pointer.startswith("/"):
             raise DeclarationError("slot path must be a non-root JSON Pointer")
 
         def is_index(key: str) -> bool:
@@ -97,18 +97,11 @@ def flatten(surface_id: str, root: Node) -> dict[str, dict[str, Any]]:
             **deepcopy(node.props),
         }
         for slot in node.slots:
+            slot.validate()
             ids = [visit(child) for child in slot.nodes]
             if slot.kind == "single":
-                if len(ids) != 1:
-                    raise DeclarationError(
-                        f"single slot {slot.path} must contain exactly one node"
-                    )
                 slot_value: Any = ids[0]
             elif slot.kind == "template":
-                if len(ids) != 1 or not slot.data_path:
-                    raise DeclarationError(
-                        f"template slot {slot.path} requires one node and data_path"
-                    )
                 slot_value = {"componentId": ids[0], "path": slot.data_path}
             else:
                 slot_value = ids
