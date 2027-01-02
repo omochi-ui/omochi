@@ -372,6 +372,19 @@ fn order_template_updates(
     let declaration_error = || Error::Declaration(result.to_string());
     // Replay prefixes instead of keeping a model per branch. Cap retries
     // to avoid factorial work on an unsatisfiable batch.
+    // Only roots read by either graph can affect template expansion.
+    let roots: BTreeSet<_> = nodes
+        .values()
+        .chain(previous_nodes.values())
+        .filter_map(|node| node["children"]["path"].as_str())
+        .map(|path| {
+            path.strip_prefix('/')
+                .unwrap_or(path)
+                .split('/')
+                .next()
+                .unwrap()
+        })
+        .collect();
     let initial = data;
     let mut choices: Vec<usize> = Vec::new();
     let total = messages.len() - start + usize::from(component.is_some());
@@ -405,7 +418,13 @@ fn order_template_updates(
                     return false;
                 };
                 // Scalar replacements cannot unblock a branch.
-                if changed && (at + 1 < pending.len() || update.is_some()) {
+                let path = next["path"].as_str().unwrap();
+                if changed
+                    && (at + 1 < pending.len() || update.is_some())
+                    && (roots.contains("")
+                        || path == "/"
+                        || roots.contains(path.split('/').nth(1).unwrap_or_default()))
+                {
                     retry = ordered.len() + 1;
                 }
                 true

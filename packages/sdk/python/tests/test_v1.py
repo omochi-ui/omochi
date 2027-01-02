@@ -1117,6 +1117,7 @@ class WireTests(unittest.TestCase):
         b.slots[0].data_path = "/b/0/new"
         d.data = {
             **{f"c{i}": 1 for i in range(case["scalars"])},
+            **{f"new{i}": 1 for i in range(case["scalars"])},
             "a": [None] * case["half"],
             "b": [{"old": [None] * case["half"], "new": []}],
         }

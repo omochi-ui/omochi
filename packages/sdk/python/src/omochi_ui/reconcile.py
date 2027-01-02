@@ -1630,6 +1630,14 @@ def _order_template_updates(
         # until a commuting write or the component batch makes it applicable.
         # Replay instead of retaining a model per branch. Bound retries to
         # avoid factorial work on an unsatisfiable batch.
+        # Only roots read by either graph can affect template expansion.
+        # An empty root denotes a template over the whole model.
+        roots = {
+            node["children"]["path"].removeprefix("/").partition("/")[0]
+            for graph in (previous_nodes, delivered)
+            for node in graph.values()
+            if isinstance(node.get("children"), dict)
+        }
         initial_data, initial_update = data, update
         choices: list[int] = []
         for _ in range(32):
@@ -1665,7 +1673,15 @@ def _order_template_updates(
                     choices.append(i)
                     # A scalar replacement leaves the template model unchanged.
                     # Permuting it cannot unblock any remaining update.
-                    if candidate is not data and (i + 1 < len(pending) or update):
+                    if (
+                        candidate is not data
+                        and (i + 1 < len(pending) or update)
+                        and (
+                            "" in roots
+                            or patch["path"] == "/"
+                            or patch["path"].split("/", 2)[1] in roots
+                        )
+                    ):
                         retry = len(choices)
                     data = candidate
                     ordered_messages.append(pending.pop(i))
