@@ -193,6 +193,109 @@ void main() {
     expect(live.get('/selection'), 'for B');
   });
 
+  test('scalar ownership follows the displayed choice in both directions', () {
+    final live = core.DataModel({
+      'groups': [
+        {'id': 'A'},
+      ],
+      'flags': [
+        {'id': 'X'},
+      ],
+      'choices': ['Red'],
+      'selection': 'original',
+    });
+    addTearDown(live.dispose);
+    var state = DraftState(live.get('/'));
+    void write(String path, String value, String list) {
+      final plan = state.edit(
+        live,
+        path,
+        value,
+        source,
+        owners: [(template: list, collection: '/$list', row: '/$list/0')],
+      );
+      live.set('/', plan.data);
+      state = plan.state;
+    }
+
+    write('/choices/0', 'Blue', 'groups');
+    write('/selection', 'for Blue', 'choices');
+    write('/groups/0/id', 'B', 'flags');
+    expect(live.get('/choices/0'), 'Red');
+    expect(live.get('/selection'), 'original');
+    write('/selection', 'for Red', 'choices');
+    final restored = state.components(live, [
+      {
+        'id': 'flags',
+        'children': {'path': '/boxes', 'componentId': 'field'},
+      },
+    ])!;
+    expect(restored.data['choices'], ['Blue']);
+    expect(restored.data['selection'], 'original');
+  });
+
+  test('matching first named ID releases its dependency', () {
+    final live = core.DataModel({
+      'items': {'A': null},
+      'selection': 'original',
+    });
+    addTearDown(live.dispose);
+    const owners = [(template: 'items', collection: '/items', row: '/items/A')];
+    final id = DraftState(live.get('/'))
+        .edit(live, '/items/A/id', 'X', source, owners: owners);
+    live.set('/', id.data);
+    final memo = id.state.edit(
+      live,
+      '/selection',
+      'memo',
+      source,
+      owners: owners,
+    );
+    live.set('/', memo.data);
+    final plan = memo.state.server(live, {'path': '/items/A/id', 'value': 'X'});
+    expect(plan.data['selection'], 'memo');
+    expect(plan.state.changes['/selection']!.dependencies, isEmpty);
+  });
+
+  for (final vacant in [true, false]) {
+    test('partial restore compares the previous display (vacant: $vacant)', () {
+      final live = core.DataModel({
+        'groups': vacant
+            ? [null]
+            : [
+                {'name': 'A'},
+                {'name': 'A'},
+              ],
+        'selection': 'original',
+        'memo': 'before',
+      });
+      addTearDown(live.dispose);
+      final state = DraftState(live.get('/'));
+      final first = state.edit(live, '/groups/0/name', 'C', source);
+      live.set('/', first.data);
+      final selection = first.state.edit(
+        live,
+        '/selection',
+        'draft',
+        source,
+        owners: [
+          (
+            template: 'groups',
+            collection: '/groups',
+            row: vacant ? '/groups/0' : '/groups/1',
+          ),
+        ],
+      );
+      live.set('/', selection.data);
+      final memo = selection.state.edit(live, '/memo', 'after', source);
+      final result = state.restore(
+        Map.of(memo.state.changes)..remove('/groups/0/name'),
+        previousWrites: memo.state.visibleWrites,
+      );
+      expect(result.data['selection'], 'original');
+      expect(result.data['memo'], 'after');
+    });
+  }
   for (final trigger in ['server', 'local', 'rebind']) {
     test(
       'revoking a draft checks projected siblings outside the write path ($trigger)',

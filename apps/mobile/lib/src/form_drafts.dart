@@ -11,6 +11,7 @@ typedef _Edit = ({Object? original, DraftChange? change, DraftBinding binding});
 typedef _Draft = ({
   String? form,
   Map<String, _Edit> edits,
+  Map<String, Object?> visibleWrites,
   bool omitted,
   Map<TemplateScope, DraftBinding> templates,
   List<_ReconnectRule> rules,
@@ -962,6 +963,7 @@ class FormDrafts {
     _pending[id] = (
       form: draft.form,
       edits: edits,
+      visibleWrites: state.visibleWrites,
       omitted: state.changes.length > edits.length,
       rules: rules,
       projectedRules: projectedRules,
@@ -1062,10 +1064,16 @@ class FormDrafts {
         continue;
       }
       if (result.isEmpty) break;
-      final projection = state.restore(
-        result,
-        collections: bindings.templates.map((scope) => scope.collection),
-      );
+      final DraftPlan projection;
+      try {
+        projection = state.restore(
+          result,
+          previousWrites: draft.visibleWrites,
+          collections: bindings.templates.map((scope) => scope.collection),
+        );
+      } on core.A2uiDataError {
+        return (plan: null, bindings: bindings);
+      }
       if (projection.state.changes.length != result.length) {
         result.removeWhere(
           (path, _) => !projection.state.changes.containsKey(path),
@@ -1075,7 +1083,28 @@ class FormDrafts {
       // Capacity is checked on each write above. Validate constraints
       // against the exact display that the restore decision will install.
       model = projection.data;
-      bindings = _index(surface, data: model);
+      try {
+        bindings = _index(surface, data: model);
+      } on FormatException {
+        // A dormant shrink can mask an oversized visible collection.
+        // Replay only active writes to locate the first unsafe prefix.
+        Object? prefix = surface.dataModel.get('/');
+        for (final entry in projection.state.visibleWrites.entries) {
+          try {
+            prefix = patchedModel(prefix, {
+              'path': entry.key,
+              'value': entry.value,
+            });
+            _index(surface, data: prefix);
+          } on FormatException {
+            rejected.add(entry.key);
+            break;
+          }
+        }
+        if (rejected.isEmpty) return (plan: null, bindings: bindings);
+        result.remove(rejected.first);
+        continue;
+      }
       for (final saved in retained) {
         if (!result.keys.any((path) => overlappingDraftPaths(path, saved.path)))
           continue;

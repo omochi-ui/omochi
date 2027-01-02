@@ -3250,3 +3250,70 @@ test('a partial clock blocks Save until completed or invalidated by its owner', 
   expect(view.field('time').value).toBe('14:20');
   await view.submit('2026-12-21T14:20:35Z');
 });
+for (const mode of ['scalar', 'partial', 'named']) {
+  test(`compare displayed owners on projection changes (${mode})`, async (t) => {
+    const named = mode === 'named';
+    const partial = mode === 'partial';
+    const view = fieldView(
+      partial ? '3' : 'original',
+      {
+        ...rawInput('/$local/book'),
+        id: 'when',
+        ...(partial ? { variant: 'number' } : {}),
+      },
+      {
+        groups: [{ id: 'A' }],
+        flags: [{ id: 'X' }],
+        choices: named ? { A: null } : partial ? [{ id: 'B' }] : ['Red'],
+        boxes: [{}],
+      },
+    );
+    t.after(view.dispose);
+    view.replace([
+      {
+        id: 'root',
+        component: 'Column',
+        children: named
+          ? ['choices', 'save']
+          : ['groups', 'flags', 'choices', 'save'],
+      },
+      template('groups', 'first', '/groups'),
+      template('flags', 'identity', '/flags'),
+      template('choices', named ? 'row' : 'when', '/choices'),
+      { id: 'row', component: 'Column', children: ['first', 'when'] },
+      {
+        ...rawInput(named ? 'id' : partial ? '/choices/0/id' : '/choices/0'),
+        id: 'first',
+      },
+      { ...rawInput('/groups/0/id'), id: 'identity' },
+    ]);
+    async function change(i: number, value: string, incomplete = false) {
+      await view.settle();
+      flushSync(() => {
+        const input = view.container.querySelectorAll('input')[i]!;
+        if (incomplete) simulatePartialInput(input);
+        input.value = value;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    }
+    if (named) {
+      await change(0, 'X');
+      await change(1, 'memo');
+      view.update('/choices/A/id', 'X');
+      await view.submit('memo');
+      return;
+    }
+    await change(0, partial ? 'B2' : 'Blue');
+    if (!partial) await change(2, 'for Blue');
+    await change(1, 'A2');
+    expect(view.model.get('/choices/0')).toEqual(partial ? { id: 'B' } : 'Red');
+    if (!partial) await view.submit('original');
+    await change(2, partial ? '' : 'for Red', partial);
+    view.replace([template('flags', 'identity', '/boxes')]);
+    await view.settle();
+    expect(view.model.get('/choices/0')).toEqual(
+      partial ? { id: 'B2' } : 'Blue',
+    );
+    await view.submit(partial ? '3' : 'original');
+  });
+}

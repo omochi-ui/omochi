@@ -143,7 +143,7 @@
     ]
   },
   "templateTransition": { "outer": 100, "inner": 1, "maxChildren": 9999, "oldRow": "z", "newRow": "a" },
-  "templateComponentOrdering": { "shrinks": 6000, "grows": 4500, "maxRelativeDepth": 125, "blockedPrefixes": ["001", "101", "110"], "unrelatedTexts": 7 },
+  "templateComponentOrdering": { "shrinks": 6000, "grows": 4500, "maxRelativeDepth": 125, "blockedPrefixes": ["001", "101", "110"], "unrelatedTexts": 7, "relativeText": {"path":"name"} },
   "templatePathKeyLengths": [
     { "length": 341, "accepted": true },
     { "length": 342, "accepted": false }

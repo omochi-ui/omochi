@@ -1805,9 +1805,14 @@ pub(crate) fn order_template_components(
     // Prefer parent-first order. If a legal choice leaves no safe
     // continuation, undo it and try the next independent definition.
     let mut position = 0;
+    // Remaining order is stable. Bound the size of each memoized subset.
+    let mut failed = std::collections::HashSet::new();
     let mut probes = remaining.len() + 10_000;
     while !remaining.is_empty() {
-        if position == remaining.len() {
+        if position == remaining.len() || (position == 0 && failed.contains(&remaining)) {
+            if remaining.len() <= 64 {
+                failed.insert(remaining.clone());
+            }
             let Some((index, previous, prior_position)) = accepted.pop() else {
                 return Err(cause);
             };

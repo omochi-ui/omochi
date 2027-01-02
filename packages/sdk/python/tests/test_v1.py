@@ -1182,14 +1182,16 @@ class WireTests(unittest.TestCase):
             }
 
         data = {
-            f"b{bit}": [{"a0": [items(f"{bit}0")], "a1": [items(f"{bit}1")]}]
+            f"b{bit}": [
+                {"name": str(bit), "a0": [items(f"{bit}0")], "a1": [items(f"{bit}1")]}
+            ]
             for bit in (0, 1)
         }
 
         def listing(key: str, path: str, child: Node) -> Node:
             return Node(key, "List", {}, [Slot("/children", "template", [child], path)])
 
-        def tree(bit: int, add_text: bool) -> Node:
+        def tree(bit: int, add_text: bool, relative: bool = False) -> Node:
             return listing(
                 "root",
                 f"/b{bit}",
@@ -1203,7 +1205,15 @@ class WireTests(unittest.TestCase):
                             "list",
                             [
                                 *(
-                                    Node(f"text{i}", "Text", {"text": str(bit)})
+                                    Node(
+                                        f"text{i}",
+                                        "Text",
+                                        {
+                                            "text": case["relativeText"]
+                                            if relative
+                                            else str(bit)
+                                        },
+                                    )
                                     for i in range(
                                         0
                                         if add_text and bit == 0
@@ -1225,13 +1235,13 @@ class WireTests(unittest.TestCase):
                 ),
             )
 
-        for add_text in (False, True):
+        for add_text, relative in ((False, False), (True, False), (False, True)):
             declaration = Declaration("main", STANDARD_CATALOG, tree(0, add_text), data)
             r = Reconciler(version="1.0")
             snapshot = A2uiSnapshot()
             for message in r.render(declaration):
                 snapshot.apply(message)
-            declaration.root = tree(1, add_text)
+            declaration.root = tree(1, add_text, relative)
             (batch,) = r.render(declaration)
             updates = batch["updateComponents"]["components"]
             self.assertEqual(
@@ -1243,7 +1253,8 @@ class WireTests(unittest.TestCase):
                 ["a1", "c1", "/b1"],
             )
             self.assertEqual(
-                sum(node.get("text") == "1" for node in updates), case["unrelatedTexts"]
+                sum(node["component"] == "Text" for node in updates),
+                case["unrelatedTexts"],
             )
             for node in updates:
                 snapshot.apply(

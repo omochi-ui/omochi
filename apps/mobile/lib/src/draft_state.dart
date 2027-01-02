@@ -463,6 +463,13 @@ class DraftState {
   final core.DataModel confirmed;
   final Map<String, DraftChange> changes;
 
+  // Keep only the bounded overlay for comparison, including edits that
+  // will not themselves be eligible for restoration.
+  Map<String, Object?> get visibleWrites => {
+    for (final entry in changes.entries)
+      if (!_inactive.contains(entry.key)) entry.key: entry.value.value,
+  };
+
   static const maxFields = 10000;
   static const maxSize = 4 * 1024 * 1024;
 
@@ -626,15 +633,20 @@ class DraftState {
     Map<String, DraftChange> edits,
     core.DataModel server,
     core.DataModel projection,
-    core.DataModel? previous,
+    core.DataModel previous,
     Map<String, List<String>> dependents,
+    String? ownWrite,
   ) {
     final pending = <String>[];
     final readers = <String, List<String>>{};
     final ends = <String, int?>{};
     for (final entry in edits.entries) {
       for (final owner in entry.value.owners) {
-        if (missingDraftRow(previous, projection, owner.row)) {
+        final old = previous.get(owner.row);
+        if (missingDraftRow(previous, projection, owner.row) ||
+            entry.key != ownWrite &&
+                old != null &&
+                replacedRowValue(old, projection.get(owner.row))) {
           pending.add(entry.key);
         } else if (!server.hasPath(owner.row)) {
           (readers[owner.row] ??= []).add(entry.key);
@@ -737,6 +749,7 @@ class DraftState {
     Map<String, DraftChange> edits,
     Json? data, {
     required core.DataModel previous,
+    Iterable<String> previousWrites = const [],
     String? changedPath,
     DraftInvalidation invalidated = const DraftInvalidation(),
     Iterable<String> projectionMaps = const [],
@@ -785,7 +798,14 @@ class DraftState {
           // A child edit can create its owning row. Recheck the projected
           // rows after any rollback, including rows created by removed edits.
           final count = edits.length;
-          _dropMissingOwners(edits, server, projection, previous, dependents);
+          _dropMissingOwners(
+            edits,
+            server,
+            projection,
+            previous,
+            dependents,
+            ownWrite,
+          );
           if (edits.length != count) {
             inactive = {};
             identityPasses = edits.length + 1;
@@ -797,6 +817,7 @@ class DraftState {
             previous,
             projection,
             {
+              ...previousWrites,
               if (changedPath != null) changedPath,
               for (final key in edits.keys)
                 if (!changes.containsKey(key)) key,
@@ -917,14 +938,26 @@ class DraftState {
     Map<String, DraftChange> approved, {
     Iterable<String> collections = const [],
     Iterable<String> templateRows = const [],
-  }) => _plan(
-    confirmed,
-    Map.of(approved),
-    null,
-    previous: confirmed,
-    projectionMaps: collections,
-    templateRows: templateRows,
-  );
+    Map<String, Object?> previousWrites = const {},
+  }) {
+    final previous = core.DataModel(confirmed.get('/'));
+    try {
+      for (final entry in previousWrites.entries) {
+        previous.set(entry.key, entry.value);
+      }
+      return _plan(
+        confirmed,
+        Map.of(approved),
+        null,
+        previous: previous,
+        previousWrites: previousWrites.keys,
+        projectionMaps: collections,
+        templateRows: templateRows,
+      );
+    } finally {
+      previous.dispose();
+    }
+  }
 
   DraftPlan edit(
     core.DataModel live,
@@ -1213,9 +1246,13 @@ class DraftState {
       final change = entry.value;
       final base = change.source.base;
       final invalidated = reset.forMaps(change.maps);
+      final confirmedProvider =
+          reset.keepsNamedRow(change.maps) &&
+          change.dependencies[path] == path &&
+          recordId(live.get(path)) == recordId(server.get(path));
       if (invalidatesDraft(invalidated, key) ||
           invalidatesDraft(invalidated, base) ||
-          change.dependencies.containsKey(path) ||
+          change.dependencies.containsKey(path) && !confirmedProvider ||
           change.owners.any(
             (owner) =>
                 invalidatesDraft(invalidated, owner.row) ||
@@ -1247,6 +1284,20 @@ class DraftState {
         rebuild = true;
       } else {
         final replacements = invalidated.where((row) => _covers(key, row));
+        if (confirmedProvider) {
+          _put(
+            edits,
+            server,
+            key,
+            change.value,
+            change.source,
+            change.owners,
+            Map.of(change.dependencies)..remove(path),
+            maps: change.maps,
+            vacantRows: change.vacantRows,
+            incomplete: change.incomplete,
+          );
+        }
         if (replacements.isEmpty) continue;
         final value = core.DataModel({'v': change.value});
         final Object? merged;
