@@ -1515,14 +1515,22 @@ export function orderTemplateComponents<T extends Record<string, unknown>>(
     // Prefer parent-first order when flattening order fails. A valid next
     // definition can still leave no safe continuation, so undo that choice
     // and try the next independent definition within a bounded search.
-    const remaining = [...updates].reverse();
+    const remaining: T[] = [];
+    const unchanged: T[] = [];
+    for (const node of updates) {
+      const previous = nodes.get(node.id as string);
+      (previous && sameTraversal(previous, node) ? unchanged : remaining).push(
+        node,
+      );
+    }
+    remaining.reverse();
     const accepted: { node: T; previous?: T; position: number }[] = [];
     const restore = (node: T, previous?: T) => {
       if (previous) put(previous);
       else candidate.delete(node.id as string);
     };
     let position = 0;
-    let probes = updates.length + 10_000;
+    let probes = remaining.length + 10_000;
     while (remaining.length) {
       if (position === remaining.length) {
         const last = accepted.pop();
@@ -1537,8 +1545,7 @@ export function orderTemplateComponents<T extends Record<string, unknown>>(
       const previous = candidate.get(node.id as string);
       put(node);
       try {
-        if (!previous || !sameTraversal(previous, node))
-          validateTemplatePaths(candidate, data);
+        validateTemplatePaths(candidate, data);
       } catch {
         restore(node, previous);
         position++;
@@ -1548,7 +1555,7 @@ export function orderTemplateComponents<T extends Record<string, unknown>>(
       remaining.splice(position, 1);
       position = 0;
     }
-    return accepted.map(({ node }) => node);
+    return [...accepted.map(({ node }) => node), ...unchanged];
   }
 }
 

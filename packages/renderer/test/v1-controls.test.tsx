@@ -1394,8 +1394,8 @@ test('a temporary ID from another row hides and restores confirmed-owner drafts'
   expect(view.model.get('/selection')).toBe('for A');
 });
 
-for (const local of [false, true]) {
-  test(`revoking a row owner rechecks siblings outside the written subtree (local=${local})`, async (t) => {
+for (const trigger of ['server', 'local', 'rebind']) {
+  test(`revoking a row owner rechecks siblings outside the written subtree (${trigger})`, async (t) => {
     const view = fieldView(
       'original',
       { ...rawInput('/$local/book'), id: 'when' },
@@ -1427,7 +1427,9 @@ for (const local of [false, true]) {
       second.dispatchEvent(new Event('input', { bubbles: true }));
     });
     await view.submit('draft');
-    if (local) {
+    if (trigger === 'rebind')
+      view.replace([template('flags', 'first', '/boxes')]);
+    else if (trigger === 'local') {
       flushSync(() => {
         const identity = view.container.querySelectorAll('input')[3]!;
         identity.value = 'Y';
