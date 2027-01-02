@@ -148,6 +148,12 @@ name, JSON props and optional child slots. Slots describe a JSON Pointer and
 `single`, `list` or `template` children. Builders create a `Column` root with key
 `root`; explicit stable keys preserve component identity across renders.
 
+Button helpers mark the action context on the in-memory node. A catalog's
+explicit literal action takes precedence. IR v2 serialization omits builder
+metadata. When replaying serialized custom declarations, supply the catalog's
+wire sites for expression fields. Rust callers constructing a raw `Node`
+literal must set `button_context: false` or use `..Node::default()`.
+
 Applications register Surfaces and typed actions before building the runtime.
 TypeScript uses explicit schemas, Python supports schemas or annotated input
 types, and Rust deserializes through Serde. Python additionally provides

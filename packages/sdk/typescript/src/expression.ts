@@ -3,6 +3,7 @@ import type { JsonObject, JsonValue, NodeIR } from './types.js';
 
 // Ownership is private to the SDK. A literal {path} has no owner, even
 // when its path happens to name a local in another render.
+export const buttonContexts = new WeakSet<object>();
 const owners = new WeakMap<object, object>();
 export function localReference<T extends object>(ref: T, owner: object): T {
   owners.set(ref, owner);
@@ -146,6 +147,7 @@ export function snapshotRoot(root: NodeIR, owner: object) {
       const result = Object.fromEntries(
         Object.entries(value).map(([key, item]) => [key, copy(item)]),
       );
+      if (buttonContexts.has(value)) buttonContexts.add(result);
       return result;
     } finally {
       ancestors.delete(value);

@@ -10,6 +10,7 @@ import {
 import type { WireSites } from './catalog.js';
 import { DeclarationError, ProtocolError } from './errors.js';
 import { BASIC_CATALOG, checkResultHints } from './catalog.js';
+import { buttonContexts } from './expression.js';
 import type { JsonObject, JsonValue, NodeIR } from './types.js';
 
 export const BASIC_V1 =
@@ -381,8 +382,6 @@ function validateCheckCall(
 
 // The builder is version independent. Visit the very same expression sites as
 // the encoder without imposing 1.0 validation on a legacy declaration.
-export const buttonContexts = new WeakSet<NodeIR>();
-
 export function usesObjectMerge(
   node: NodeIR,
   catalog: string,
