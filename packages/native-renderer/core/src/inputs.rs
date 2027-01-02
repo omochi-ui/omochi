@@ -157,6 +157,12 @@ pub fn accepts(kind: &str, props: &Value, current: Option<&Value>) -> bool {
         let Some(steps) = props["steps"].as_f64() else {
             return true;
         };
+        // Web and Flutter can produce the binary interpolation of a
+        // decimal tick. Both representations identify the same selection.
+        let index = (slider_position(min, max, selected) * steps).round();
+        if index > 0. && index < steps && selected == min + (index / steps) * (max - min) {
+            return true;
+        }
         return slider_edit(props, current.clone())
             .and_then(|v| v.as_f64())
             .is_some_and(|tick| {
