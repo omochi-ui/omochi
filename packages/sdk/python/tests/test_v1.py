@@ -85,7 +85,7 @@ class WireTests(unittest.TestCase):
             [Slot("/child", "single", [child])],
         )
         result = Reconciler(version="1.0").render(
-            Declaration("main", BASIC_CATALOG.id, root, {})
+            Declaration("main", fixture("basic")["declaration"]["catalogId"], root, {})
         )
         nodes = result[1]["updateComponents"]["components"]
         self.assertEqual(
@@ -903,7 +903,9 @@ class WireTests(unittest.TestCase):
                     "version": "1.0",
                     "updateComponents": {
                         "surfaceId": "main",
-                        "components": [{"id": "root", "component": "Text", "text": {"@path": path}}],
+                        "components": [
+                            {"id": "root", "component": "Text", "text": {"@path": path}}
+                        ],
                     },
                 }
                 if entry["accepted"]:
@@ -1103,12 +1105,14 @@ class WireTests(unittest.TestCase):
             root,
             {"a": [], "b": [{"old": [], "new": [None] * case["full"]}]},
         )
+        d.data.update({f"c{i}": 0 for i in range(case["scalars"])})
         r = Reconciler(version="1.0")
         snapshot = A2uiSnapshot()
         for message in r.render(d):
             snapshot.apply(message)
         b.slots[0].data_path = "/b/0/new"
         d.data = {
+            **{f"c{i}": 1 for i in range(case["scalars"])},
             "a": [None] * case["half"],
             "b": [{"old": [None] * case["half"], "new": []}],
         }

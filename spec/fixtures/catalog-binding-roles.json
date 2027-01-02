@@ -142,7 +142,7 @@
                     {
                       "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall",
                       "properties": {
-                        "@call": { "type": "string", "const": "getIcon" },
+                        "@call": { "enum": ["getIcon"] },
                         "args": {
                           "type": "object",
                           "properties": { "icon": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" } }

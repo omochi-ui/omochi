@@ -105,6 +105,7 @@ fn order_template_updates(
         let mut pending: Vec<_> = (start..messages.len()).collect();
         let mut ordered = Vec::new();
         let mut active = &previous_nodes;
+        let mut retry = 0;
         while !pending.is_empty() || update.is_some() {
             let accepted = pending.iter().enumerate().position(|(at, index)| {
                 if at < prefix.get(ordered.len()).copied().unwrap_or_default() {
@@ -123,7 +124,14 @@ fn order_template_updates(
                 {
                     return false;
                 }
-                validate_template_data_updates(active, &mut data, &[next]).is_ok()
+                let Ok(changed) = validate_template_data_updates(active, &mut data, &[next]) else {
+                    return false;
+                };
+                // Scalar replacements cannot unblock a branch.
+                if changed && (at + 1 < pending.len() || update.is_some()) {
+                    retry = ordered.len() + 1;
+                }
+                true
             });
             if let Some(at) = accepted {
                 choices.push(at);
@@ -144,12 +152,7 @@ fn order_template_updates(
             messages.splice(component_index.unwrap_or(start).., ordered);
             return Ok(());
         }
-        while choices
-            .last()
-            .is_some_and(|&at| at >= total - choices.len())
-        {
-            choices.pop();
-        }
+        choices.truncate(retry);
         let Some(last) = choices.last_mut() else {
             break;
         };
