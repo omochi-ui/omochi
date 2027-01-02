@@ -1,3 +1,4 @@
+import { validateSlot } from './wire.js';
 import {
   Expr,
   usesObjectMerge,
@@ -148,6 +149,7 @@ export class UI<Components extends ComponentMap = BasicComponentMap> {
     } finally {
       this.targets.pop();
     }
+    validateSlot(slot);
     return slot;
   }
 
@@ -225,11 +227,7 @@ export class UI<Components extends ComponentMap = BasicComponentMap> {
   card(options: Keyed<CardProps>, build: (ui: this) => void): void {
     const { key, ...props } = options;
     const node = this.append('Card', props as JsonObject, key);
-    const slot = this.slot(node, '/child', 'single', build);
-    if (slot.nodes.length !== 1)
-      throw new DeclarationError(
-        'card must build exactly one child; wrap multiple children in column()',
-      );
+    this.slot(node, '/child', 'single', build);
   }
 
   tabs(
@@ -251,16 +249,12 @@ export class UI<Components extends ComponentMap = BasicComponentMap> {
       key,
     );
     tabs.forEach((tab, index) => {
-      const slot = this.slot(
+      this.slot(
         node,
         `/tabs/${index}/child`,
         'single',
         tab.content as (ui: this) => void,
       );
-      if (slot.nodes.length !== 1)
-        throw new DeclarationError(
-          'each tab must build exactly one child; wrap multiple children in column()',
-        );
     });
   }
 
@@ -273,22 +267,8 @@ export class UI<Components extends ComponentMap = BasicComponentMap> {
   ): void {
     const { key, trigger, content, ...common } = options;
     const node = this.append('Modal', common as JsonObject, key);
-    const triggerSlot = this.slot(
-      node,
-      '/trigger',
-      'single',
-      trigger as (ui: this) => void,
-    );
-    const contentSlot = this.slot(
-      node,
-      '/content',
-      'single',
-      content as (ui: this) => void,
-    );
-    if (triggerSlot.nodes.length !== 1 || contentSlot.nodes.length !== 1)
-      throw new DeclarationError(
-        'modal trigger and content must each build exactly one child',
-      );
+    this.slot(node, '/trigger', 'single', trigger as (ui: this) => void);
+    this.slot(node, '/content', 'single', content as (ui: this) => void);
   }
 
   button(

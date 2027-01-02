@@ -34,6 +34,28 @@ def declaration(root, state):
 
 
 class LiteralJsonKeyTests(unittest.TestCase):
+    def test_slots(self):
+        for case in FIXTURE["slotCases"]:
+            children = [Node(f"n{i}", "Item") for i in range(case.get("count", 0))]
+            root = Node(
+                "root",
+                "Panel",
+                case["props"],
+                [Slot(case["path"], case.get("kind", "list"), children)],
+            )
+            decl = Declaration("main", "urn:test:slots", root, {})
+            if "expected" not in case:
+                with self.assertRaises(DeclarationError):
+                    Reconciler().render(decl)
+            else:
+                result = Reconciler().render(decl)
+                self.assertEqual(
+                    result[1]["updateComponents"]["components"][0][
+                        case["path"].split("/")[1]
+                    ],
+                    case["expected"],
+                )
+
     def test_component_preserves_self_property(self):
         ui = UI("main", BASIC_CATALOG, lambda *args: "unused")
         ui.component("Named", key="positional", self="positional")

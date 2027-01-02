@@ -92,3 +92,32 @@ fn flattens_shared_literal_slot_pointers() {
         })
     );
 }
+
+#[test]
+fn slot_containers_and_cardinalities() {
+    let mut fixture = fixture();
+    fixture["catalogId"] = json!("urn:test:slots");
+    for case in fixture["slotCases"].as_array().unwrap() {
+        let nodes: Vec<_> = (0..case["count"].as_u64().unwrap_or_default())
+            .map(|i| json!({"key":format!("n{i}"),"component":"Item","props":{}}))
+            .collect();
+        let root = json!({"key":"root","component":"Panel","props":case["props"],"slots":[{"kind":case["kind"].as_str().unwrap_or("list"),"path":case["path"],"nodes":nodes}]});
+        let result = Reconciler::default().render(declaration(
+            &fixture,
+            &root,
+            &json!({"data":{},"locals":{}}),
+        ));
+        if let Some(expected) = case.get("expected") {
+            assert_eq!(
+                &result.unwrap()[1]["updateComponents"]["components"][0]
+                    [case["path"].as_str().unwrap().split('/').nth(1).unwrap()],
+                expected
+            );
+        } else {
+            assert!(
+                matches!(result, Err(omochi_ui::Error::Declaration(_))),
+                "{case}"
+            );
+        }
+    }
+}
