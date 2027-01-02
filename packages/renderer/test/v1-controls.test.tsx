@@ -551,6 +551,30 @@ for (const initiallyMounted of [true, false])
     await view.submit('replacement');
   });
 
+test('a slider retains its evaluated row index', async (t) => {
+  const view = render(
+    [
+      template('root', 'slider', '/items'),
+      {
+        id: 'slider',
+        component: 'Slider',
+        min: 0,
+        max: 10,
+        value: { '@call': '@index', args: {} },
+      },
+    ],
+    { items: ['one', 'two'] },
+  );
+  t.after(view.dispose);
+  await view.settle();
+  expect(
+    Array.from(
+      view.container.querySelectorAll('input'),
+      (input) => input.value,
+    ),
+  ).toEqual(['0', '1']);
+});
+
 test('continuous sliders retain fractional positions', async (t) => {
   const view = fieldView(0.25, { component: 'Slider', min: 0, max: 1 });
   t.after(view.dispose);

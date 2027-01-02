@@ -179,7 +179,8 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
     for (const listener of listeners) listener();
   };
   const reset = () => {
-    for (const id of [...processor.model.surfacesMap.keys()]) {
+    const ids = [...processor.model.surfacesMap.keys()];
+    for (const id of ids) {
       processor.model.deleteSurface(id);
     }
     publish();
