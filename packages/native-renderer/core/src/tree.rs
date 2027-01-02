@@ -341,6 +341,7 @@ impl Surface {
         changed_record: Option<&RecordChange>,
     ) {
         local.retain(|key, edit| {
+            edit.ownership.release_confirmed_id(changed_record);
             let record = edit.ownership.replaced_record(changed_record);
             !self.input_scopes(key).any(|scope| {
                 crate::drafts::invalidated(reset, scope)

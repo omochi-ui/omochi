@@ -139,6 +139,7 @@ pub(super) struct Invalidation {
 pub(super) struct RecordChange {
     pub path: String,
     first_named_row: bool,
+    confirmed_id: bool,
 }
 
 impl RecordChange {
@@ -148,6 +149,7 @@ impl RecordChange {
             .filter(|record| Drafts::record_candidate(record))?;
         Some(Self {
             path: record.to_owned(),
+            confirmed_id: false,
             first_named_row: fills_named_row(before, record, path, populated),
         })
     }
@@ -173,6 +175,20 @@ pub(super) struct DisplayedOwners<'a> {
 }
 
 impl Ownership {
+    // Once the server confirms the displayed ID of a named key, all
+    // input kinds stop depending on the temporary provider.
+    fn confirms(&self, change: &RecordChange) -> bool {
+        change.confirmed_id && change.keeps_map(|key| self.maps.contains(key))
+    }
+
+    pub fn release_confirmed_id(&mut self, change: Option<&RecordChange>) {
+        if let Some(change) = change
+            && self.confirms(change)
+        {
+            self.local_ids.remove(&format!("{}/id", change.path));
+        }
+    }
+
     pub fn replaced_record<'a>(&self, record: Option<&'a RecordChange>) -> Option<&'a str> {
         record
             .filter(|change| !change.keeps_map(|path| self.maps.contains(path)))
@@ -1134,14 +1150,21 @@ impl Drafts {
                 arrays.iter().map(String::as_str),
                 maps,
             );
-            // An edit may stay in the draft set while its value disappears
-            // or returns. Scalar rows are owned by their displayed value.
+            // A scalar belongs to its displayed value, a vacancy to the
+            // array position, and a named map row to its key.
+            let indexed = |model: &Value, row: &str| {
+                row.rsplit_once('/')
+                    .is_some_and(|(parent, _)| model.pointer(parent).is_some_and(Value::is_array))
+            };
+            let changed_kind = |row: &str| indexed(displayed, row) != indexed(&projected, row);
             let replaced: BTreeSet<_> = self
                 .owner_rows()
                 .chain(mounted.rows.iter().copied())
                 .filter(|row| {
-                    displayed.pointer(row).is_some_and(|old| !old.is_null())
-                        && replaced_row_value(displayed.pointer(row), projected.pointer(row))
+                    let old = displayed.pointer(row);
+                    changed_kind(row)
+                        || (old.is_some_and(|v| !v.is_null()) || indexed(displayed, row))
+                            && replaced_row_value(old, projected.pointer(row))
                 })
                 .map(str::to_owned)
                 .collect();
@@ -1149,13 +1172,22 @@ impl Drafts {
                 break;
             }
             let count = self.edits.len();
-            // A provider outside the replaced row still owns its write.
+            // A suspended value is still owned by its writer. Filling a
+            // vacancy only retires external fields, never the child write.
+            let loses = |key: &str, row: &str| {
+                prefixes(row).any(|owner| {
+                    replaced.contains(owner)
+                        && (changed_kind(owner)
+                            || !(key == owner
+                                || (covers(owner, key)
+                                    && displayed.pointer(owner).is_some_and(Value::is_null))))
+                })
+            };
             self.edits.retain(|key, edit| {
-                own_write == Some(key.as_str())
-                    || !edit.scopes().any(|row| invalidated(&replaced, row))
+                own_write == Some(key.as_str()) || !edit.scopes().any(|row| loses(key, row))
             });
             self.rules
-                .retain(|binding, _| !binding.scopes().any(|row| invalidated(&replaced, row)));
+                .retain(|binding, _| !binding.scopes().any(|row| loses(&binding.path, row)));
             self.retire_collection_owners(&replaced);
             reset.extend(replaced);
             self.retire_ambiguous_rows(&ambiguous, own_write);
@@ -1293,7 +1325,9 @@ impl Drafts {
         self.retire_collection_owners(&reset);
         let recheck_projection = change.is_some()
             || removed_other
-            || id(before.pointer(&format!("{path}/id"))).is_some();
+            // An ancestor replacement can remove any descendant ID.
+            || before.pointer(&path).is_some_and(|v| v.is_array() || v.is_object())
+            || value.is_array() || value.is_object();
         if let Some(record) = &change {
             self.retain_collections(|source, maps| {
                 !record.owns(&source.scope) || record.keeps_map(|path| maps.contains(path))
@@ -1456,11 +1490,18 @@ impl Drafts {
                 })
                 .map(str::to_owned),
         );
-        let id_change = RecordChange::at(
+        let mut id_change = RecordChange::at(
             before,
             &path,
             after.pointer(&path).is_some_and(|value| !value.is_null()),
         );
+        if let Some(change) = &mut id_change {
+            change.confirmed_id = change.first_named_row
+                && id(after.pointer(&path)).is_some()
+                && live.as_ref().is_some_and(|model| {
+                    optional_equal(id(model.pointer(&path)), id(after.pointer(&path)))
+                });
+        }
         let displayed_id_changed =
             id_change.is_some() && self.id_changed(before, &path, after.pointer(&path));
         let changed_record = id_change.as_ref().filter(|change| {
@@ -1538,12 +1579,7 @@ impl Drafts {
             }
         }
         let dependency = |owner: &Ownership| {
-            let confirmed_first_id = changed_record.is_some_and(|change| {
-                change.first_named_row
-                    && change.keeps_map(|key| owner.maps.contains(key))
-                    && optional_equal(id(live.pointer(&path)), id(after.pointer(&path)))
-            });
-            (!confirmed_first_id).then_some(path.as_str())
+            (!changed_record.is_some_and(|change| owner.confirms(change))).then_some(path.as_str())
         };
         for (key, edit) in &self.edits {
             let affected = edit.ownership.affected(&path, changed_record);
@@ -1560,9 +1596,7 @@ impl Drafts {
                 continue;
             }
             let mut edit = edit.clone();
-            if dependency(&edit.ownership).is_none() {
-                edit.ownership.local_ids.remove(&path);
-            }
+            edit.ownership.release_confirmed_id(changed_record);
             let confirmed = after.pointer(key);
             // Apply the patch to each edited ancestor separately. Copying
             // from the displayed model here would also confirm child drafts.
@@ -1638,9 +1672,7 @@ impl Drafts {
                 && !ownership.external_to_filled_row(&binding.path, &filled_vacancies)
             {
                 let mut retained = rule.clone();
-                if dependency(ownership).is_none() {
-                    retained.ownership.local_ids.remove(&path);
-                }
+                retained.ownership.release_confirmed_id(changed_record);
                 next.rules.insert(binding.clone(), retained);
             }
         }

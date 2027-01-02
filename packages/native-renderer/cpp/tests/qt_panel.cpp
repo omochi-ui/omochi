@@ -112,8 +112,11 @@ static void check_deleted_row_cancels_checkbox_press() {
         "the retired checkbox kept its presentation lifetime");
 }
 
-static void check_restored_id_cancels_checkbox_press(bool indirect,
-                                                     bool whole_row, bool collection = false) {
+enum class IdentityChange { Direct, Indirect, Row, Collection, Overwrite };
+
+static void check_restored_id_cancels_checkbox_press(IdentityChange change) {
+  const bool overwrite = change == IdentityChange::Overwrite;
+  const bool indirect = !overwrite && change != IdentityChange::Direct;
   omochi::Panel panel;
   panel.apply(R"({
     "version":"1.0","createSurface":{"surfaceId":"main",
@@ -134,19 +137,23 @@ static void check_restored_id_cancels_checkbox_press(bool indirect,
       {"id":"root","component":"Column","children":["orders","flag","save"]}
     ]}})");
   }
-  if (collection) {
+  if (change == IdentityChange::Collection || overwrite) {
     panel.apply(
         R"({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
       {"id":"identity","component":"TextField","label":"ID","value":{"@path":"/groups"}}
     ]}})");
-  } else if (whole_row) {
+  } else if (change == IdentityChange::Row) {
     panel.apply(
         R"({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
       {"id":"identity","component":"TextField","label":"ID","value":{"@path":"/groups/0"}}
     ]}})");
   }
-  check(panel.edit("main", "identity", R"("B")"),
-        "could not set the temporary ID");
+  auto write = [&]() {
+    check(panel.edit("main", "identity", R"("B")"),
+          "could not set the temporary ID");
+  };
+  if (!overwrite) write();
+  int toggled = 0;
   omochi::QtPanel view(panel, "main", [](std::string) {});
   view.show();
   QApplication::processEvents();
@@ -156,7 +163,9 @@ static void check_restored_id_cancels_checkbox_press(bool indirect,
   QApplication::processEvents();
   send_key(QEvent::KeyPress, Qt::Key_Space);
   check(pressed->isDown(), "Space did not press the temporary checkbox");
-  if (indirect) {
+  if (overwrite) {
+    write();
+  } else if (indirect) {
     panel.apply(R"({"version":"1.0","updateDataModel":{
       "surfaceId":"main","path":"/orders/0/id","value":"Y"}})");
   } else {
@@ -166,8 +175,12 @@ static void check_restored_id_cancels_checkbox_press(bool indirect,
   view.refresh();
   auto *replacement = view.findChild<QCheckBox *>();
   check(replacement, "missing checkbox for the restored ID");
+  QObject::connect(replacement, &QCheckBox::toggled, &view,
+                   [&](bool) { ++toggled; });
   QKeyEvent released(QEvent::KeyRelease, Qt::Key_Space, Qt::NoModifier);
   QApplication::sendEvent(replacement, &released);
+  check(toggled == 0, "Space transferred to a different record");
+  if (overwrite) return;
   const auto row = omochi::parse_json(
       panel.action("main", "save"))["action"]["context"]["groups"][0];
   check(row["id"] == "A" && row["ok"] == false,
@@ -393,10 +406,10 @@ int main(int argc, char **argv) {
   try {
     check_scalar_editor();
     check_deleted_row_cancels_checkbox_press();
-    check_restored_id_cancels_checkbox_press(false, false);
-    check_restored_id_cancels_checkbox_press(true, false);
-    check_restored_id_cancels_checkbox_press(true, true);
-    check_restored_id_cancels_checkbox_press(true, false, true);
+    for (auto change : {IdentityChange::Direct, IdentityChange::Indirect,
+                        IdentityChange::Row, IdentityChange::Collection,
+                        IdentityChange::Overwrite})
+      check_restored_id_cancels_checkbox_press(change);
     check_slider_steps();
     check_daily_time_limit();
     check_date_confirmation();

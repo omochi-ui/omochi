@@ -2605,6 +2605,7 @@ fn reactivating_a_draft_rechecks_its_visible_siblings() {
 fn displayed_rows_own_edits_when_a_provider_is_hidden_or_restored() {
     for (initial, target, temporary) in [
         (json!(["Red"]), "/choices/0", "Blue"),
+        (json!([null]), "/choices/0/name", "Blue"),
         (json!([{"id":"A"}]), "/choices/0/id", "B"),
         (json!({"A":null}), "/choices/A/id", "X"),
     ] {
@@ -2653,5 +2654,49 @@ fn displayed_rows_own_edits_when_a_provider_is_hidden_or_restored() {
         panel.apply(&patch("/flags/0/id", json!("X"))).unwrap();
         assert_eq!(action(&panel)["input"], "original");
         assert_ne!(action(&panel)["choices"], initial);
+    }
+}
+
+#[test]
+fn a_suspended_row_keeps_its_own_value_and_confirmed_literal_fields() {
+    for named in [false, true] {
+        let mut panel = Panel::default();
+        let row = if named { "/groups/A" } else { "/groups/0" };
+        panel.apply(&json!({"version":"1.0","createSurface":{
+            "surfaceId":"main","catalogId":BASIC_CATALOG,
+            "dataModel":{"groups":if named {json!({"A":null})}else{json!([{"id":"X","choices":["Red"]}])},"flags":[{"id":"F"}]},
+            "components":[
+                {"id":"root","component":"Column","children":["groups","flags","save"]},
+                {"id":"flags","component":"List","children":{"path":"/flags","componentId":"identity"}},
+                {"id":"identity","component":"TextField","label":"ID","value":{"@path":format!("{row}/id")}},
+                {"id":"groups","component":"List","children":{"path":"/groups","componentId":"row"}},
+                {"id":"row","component":"Column","children":["local","id","choices"]},
+                {"id":"local","component":"TextField","label":"Local","value":"initial"},
+                {"id":"id","component":"TextField","label":"Row ID","value":{"@path":"id"}},
+                {"id":"choices","component":"List","children":{"path":"choices","componentId":"choice"}},
+                {"id":"choice","component":"TextField","label":"Choice","value":{"@path":"/groups/0/choices/0"}},
+                {"id":"save","component":"Button","child":"label","action":{"event":{"name":"save","context":{"input":{"@path":"/groups/0/choices/0"}}}}},
+                {"id":"label","component":"Text","text":"Save"}
+            ]
+        }})).unwrap();
+        let read = |p: &Panel| {
+            if named {
+                p.tree("main").unwrap().children[0].children[0].children[0].props["value"].clone()
+            } else {
+                p.action("main", "save").unwrap()["action"]["context"]["input"].clone()
+            }
+        };
+        if named {
+            panel.edit("main", "id", json!("X")).unwrap();
+            panel.edit("main", "local", json!("Blue")).unwrap();
+            panel.apply(&patch("/groups/A/id", json!("X"))).unwrap();
+        } else {
+            panel.edit("main", "choice", json!("Blue")).unwrap();
+        }
+        assert_eq!(read(&panel), "Blue");
+        panel.edit("main", "identity", json!("Y")).unwrap();
+        assert_eq!(read(&panel), if named { "initial" } else { "Red" });
+        panel.edit("main", "identity", json!("X")).unwrap();
+        assert_eq!(read(&panel), "Blue");
     }
 }

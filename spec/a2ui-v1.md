@@ -239,7 +239,11 @@ Check for collisions in the confirmed model and after recomposing the
 displayed model. This includes drafts that become visible or are withdrawn
 after a write, a template rebind, or a partial reconnect restore. Compare
 the displayed owners before and after each transition. A scalar row belongs
-to its displayed value. Capture temporary IDs only while visible, and
+to its displayed value. Suspending a row's own write preserves that write
+for its original owner. External inputs follow the displayed value, including
+when an edit reappears and fills an array vacancy. On reconnect check for
+new duplicate rows in both the confirmed and displayed models.
+Capture temporary IDs only while visible, and
 cancel unfinished interactions if any enclosing record on the input path
 changes identity. On reconnect also check the full confirmed row. A map key identifies its
 row. A child write that populates a null map value preserves that key's
