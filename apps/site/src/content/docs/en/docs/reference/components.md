@@ -7,9 +7,9 @@ sidebar:
 
 ## Basic Catalog
 
-The SDKs provide typed helpers for all 18 Basic Catalog A2UI v0.9 components. Use the language's `UI` builder to declare text, image/video/audio, rows/columns/lists, cards, tabs, modals, dividers, buttons, fields, checkboxes, choices, sliders, and date/time inputs.
+The SDKs provide typed helpers for all 18 Basic Catalog components (A2UI 1.0). Use the language's `UI` builder to declare text, image/video/audio, rows/columns/lists, cards, tabs, modals, dividers, buttons, fields, checkboxes, choices, sliders, and date/time inputs.
 
-Python and TypeScript's `component()` accepts wire-level properties, with its component name selecting the generated property type. See the [generated catalog types](https://github.com/omochi-ui/omochi/blob/main/packages/sdk/typescript/src/catalog.ts) for exact property names and required fields.
+In Python and TypeScript, pass SDK properties to `component()`. The component name selects the generated property type. For example, bind a Text component’s `text` to `{"path": "/name"}`. Declare a function with `call`, `args`, and `returnType`. The SDK converts expression keys `path` and `call` to `@path` and `@call` and omits `returnType` when sending A2UI 1.0 messages. See the [generated catalog types](https://github.com/omochi-ui/omochi/blob/main/packages/sdk/typescript/src/catalog.ts) for exact property names and required fields.
 
 Rust uses `ui.add(...)`, for example `ui.add(Text::new("Hello"))?`. Control builders use `.default(...)` for an initial value or `.bind(...)` for a Local binding; these are mutually exclusive. Use `CatalogComponent::new(key, props)` for generated custom-catalog properties.
 

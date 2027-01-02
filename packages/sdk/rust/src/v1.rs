@@ -408,7 +408,13 @@ fn strict_expression_site(role: &str) -> bool {
     )
 }
 
-fn check_bindings(path: &str, value: &Value, roles: &[(&str, &str)], catalog: &str) -> Result<()> {
+fn check_bindings(
+    path: &str,
+    value: &Value,
+    roles: &[(&str, &str)],
+    catalog: &str,
+    scope: &mut IndexScope,
+) -> Result<()> {
     let binding = value
         .as_object()
         .is_some_and(|obj| obj.len() == 1 && value["path"].is_string());
@@ -418,7 +424,19 @@ fn check_bindings(path: &str, value: &Value, roles: &[(&str, &str)], catalog: &s
             .iter()
             .any(|(site, role)| *role == "check-condition" && *site == format!("{path}.~5"))
     {
-        validate_hints(value, catalog, &mut IndexScope::default(), Role::Condition)?;
+        let mut check = IndexScope::default();
+        validate_hints(value, catalog, &mut check, Role::Condition)?;
+        if check.providers > 0 {
+            check.project_hints = Some(if catalog == BASIC_V1 {
+                extension
+            } else {
+                |name| name != "omochiMergeObjects"
+            });
+        }
+        let condition = expression(value, &mut check, false);
+        validate_check_call(&condition, catalog)?;
+        scope.rejects_root_check |=
+            crate::snapshot::non_condition_call(&condition, true, catalog == BASIC_V1);
     }
     if let Some((_, role)) = roles
         .iter()
@@ -460,7 +478,7 @@ fn check_bindings(path: &str, value: &Value, roles: &[(&str, &str)], catalog: &s
     }
     if let Some(items) = value.as_array() {
         for item in items {
-            check_bindings(&format!("{prefix}*"), item, roles, catalog)?;
+            check_bindings(&format!("{prefix}*"), item, roles, catalog, scope)?;
         }
     } else if let Some(fields) = value.as_object() {
         let record_prefix = format!("{prefix}~4.");
@@ -481,7 +499,7 @@ fn check_bindings(path: &str, value: &Value, roles: &[(&str, &str)], catalog: &s
                 } else {
                     &exact
                 };
-                check_bindings(field, item, roles, catalog)?;
+                check_bindings(field, item, roles, catalog, scope)?;
             }
         }
     }
@@ -509,7 +527,7 @@ fn encode(
         });
     if kind == Some("fields") {
         if !scope.capabilities_only {
-            check_bindings(path, value, roles, catalog)?;
+            check_bindings(path, value, roles, catalog, scope)?;
         }
         if let Some(fields) = value.as_object_mut() {
             for argument in fields.values_mut() {
@@ -643,7 +661,7 @@ fn encode(
             scope.rejects_root_check |=
                 crate::snapshot::non_condition_call(condition, true, catalog == BASIC_V1);
         }
-        check_bindings(path, value, roles, catalog)?;
+        check_bindings(path, value, roles, catalog, scope)?;
         *value = encoded;
         return validate_calls(value, catalog, scope);
     }
@@ -708,14 +726,20 @@ fn encode(
     }
     Ok(())
 }
-// Walk only the encoder's expression sites, without imposing 1.0 validation
-// on builders that can also produce legacy declarations.
-pub(crate) fn uses_object_merge(root: &Node, catalog: &str, sites: &CatalogSites) -> bool {
-    let catalog = if catalog == crate::STANDARD_CATALOG {
-        BASIC_V1
+fn field_roles(
+    catalog: &str,
+    component: &str,
+    sites: &CatalogSites,
+) -> &'static [(&'static str, &'static str)] {
+    if catalog == BASIC_V1 {
+        &[]
     } else {
-        catalog
-    };
+        sites.get(component).copied().unwrap_or_default()
+    }
+}
+
+// Infer requirements at the encoder's expression sites before wire validation.
+pub(crate) fn uses_object_merge(root: &Node, catalog: &str, sites: &CatalogSites) -> bool {
     let mut scope = IndexScope {
         capabilities_only: true,
         ..Default::default()
@@ -723,14 +747,7 @@ pub(crate) fn uses_object_merge(root: &Node, catalog: &str, sites: &CatalogSites
     let mut pending = vec![root];
     while let Some(node) = pending.pop() {
         scope.button_context = node.button_context;
-        let roles = if catalog == BASIC_V1 {
-            &[][..]
-        } else {
-            sites
-                .get(node.component.as_str())
-                .copied()
-                .unwrap_or_default()
-        };
+        let roles = field_roles(catalog, &node.component, sites);
         for (name, value) in &node.props {
             encode(
                 &segment(name),
@@ -757,16 +774,12 @@ fn properties(
     sites: &CatalogSites,
     scope: &mut IndexScope,
 ) -> Result<JsonObject> {
+    let roles = field_roles(catalog, component, sites);
+    let custom_field = |name: &str| roles.iter().any(|(field, _)| *field == name);
     let providers = scope.providers;
     let encoded = props
         .iter()
         .map(|(name, v)| {
-            let roles = if catalog == BASIC_V1 {
-                &[][..]
-            } else {
-                sites.get(component).copied().unwrap_or_default()
-            };
-            let custom_field = |key: &str| roles.iter().any(|(field, _)| *field == key);
             let common = matches!(
                 name.as_str(),
                 "@accessibility" | "@checks" | "@metadata" | "@catalogId"

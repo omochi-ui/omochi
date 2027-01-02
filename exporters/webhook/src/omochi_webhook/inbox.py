@@ -177,7 +177,7 @@ def build_inbox():
                 if inbox.history
                 else "Waiting for notifications"
             )
-        ui.text(detail, key="detail")
+        ui.text(detail, key="detail", metadata={"extensions": {"omochiMarkdown": True}})
 
     app.mount(view)
     return app.build()

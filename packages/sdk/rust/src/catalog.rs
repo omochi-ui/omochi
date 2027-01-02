@@ -101,5 +101,5 @@ component!(DateTimeInputProps, "DateTimeInput", { value: Value, enable_date: Opt
 
 pub struct BasicCatalog;
 impl BasicCatalog {
-    pub const ID: &'static str = "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json";
+    pub const ID: &'static str = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
 }

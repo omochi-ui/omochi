@@ -63,16 +63,20 @@ async fn ready_resource_client(
     let uri = resources.bytes(b"media", "video/mp4").unwrap();
     transport.set_resources(resources);
     transport
-        .send(&json!({ "version": "v0.9", "createSurface": { "surfaceId": "main", "catalogId": "test" } }))
+        .send(&json!({ "version": "1.0", "createSurface": { "surfaceId": "main", "catalogId": "test", "components":[{"id":"increment","component":"Button"}] } }))
         .await
         .unwrap();
     let mut client = BufReader::new(UnixStream::connect(transport.socket_path()).await.unwrap());
-    let replay = read_messages(&mut client, 2).await;
+    let replay = read_messages(&mut client, 3).await;
     assert_eq!(
         replay[0],
         json!({ "omochi": "resources/1", "kind": "hello" })
     );
     assert_eq!(replay[1]["createSurface"]["surfaceId"], "main");
+    assert_eq!(
+        replay[2]["updateComponents"]["components"][0]["id"],
+        "increment"
+    );
     let request = format!(
         "{}\n",
         json!({ "omochi": "resources/1", "kind": "request", "id": "read", "op": "stat", "resource": uri.rsplit('/').next().unwrap() })
@@ -259,9 +263,9 @@ async fn publishes_a_discoverable_service_and_fans_it_out() {
 
     // The message sequence a Runtime produces for one surface.
     for message in [
-        json!({ "version": "v0.9", "createSurface": { "surfaceId": "main", "catalogId": "test", "sendDataModel": true } }),
-        json!({ "version": "v0.9", "updateComponents": { "surfaceId": "main", "components": [{ "id": "count", "component": "Text", "text": "Count: 0" }] } }),
-        json!({ "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/", "value": { "count": 0 } } }),
+        json!({ "version": "1.0", "createSurface": { "surfaceId": "main", "catalogId": "test", "sendDataModel": true } }),
+        json!({ "version": "1.0", "updateComponents": { "surfaceId": "main", "components": [{ "id": "count", "component": "Text", "text": "Count: 0" }, { "id": "increment", "component": "Button" }] } }),
+        json!({ "version": "1.0", "updateDataModel": { "surfaceId": "main", "path": "/", "value": { "count": 0 } } }),
     ] {
         transport.send(&message).await.unwrap();
     }
@@ -276,11 +280,11 @@ async fn publishes_a_discoverable_service_and_fans_it_out() {
             format!(
                 "{}\n",
                 json!({
-                    "version": "v0.9",
+                    "version": "1.0",
                     "action": {
                         "name": "increment",
                         "surfaceId": "main",
-                        "sourceComponentId": "action:increment",
+                        "sourceComponentId": "increment",
                         "timestamp": "2026-08-12T00:00:00.000Z",
                         "context": {},
                     },
@@ -294,8 +298,8 @@ async fn publishes_a_discoverable_service_and_fans_it_out() {
     assert_eq!(received["action"]["name"], json!("increment"));
 
     for message in [
-        json!({ "version": "v0.9", "updateComponents": { "surfaceId": "main", "components": [{ "id": "count", "component": "Text", "text": "Count: 1" }] } }),
-        json!({ "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/count", "value": 1 } }),
+        json!({ "version": "1.0", "updateComponents": { "surfaceId": "main", "components": [{ "id": "count", "component": "Text", "text": "Count: 1" }] } }),
+        json!({ "version": "1.0", "updateDataModel": { "surfaceId": "main", "path": "/count", "value": 1 } }),
     ] {
         transport.send(&message).await.unwrap();
     }
@@ -365,14 +369,14 @@ async fn drops_client_messages_that_carry_no_action() {
             .await
             .unwrap();
     transport
-        .send(&json!({ "version": "v0.9", "createSurface": { "surfaceId": "main", "catalogId": "test" } }))
+        .send(&json!({ "version": "1.0", "createSurface": { "surfaceId": "main", "catalogId": "test", "components":[{"id":"root","component":"Button"}] } }))
         .await
         .unwrap();
 
     let mut client = BufReader::new(UnixStream::connect(transport.socket_path()).await.unwrap());
-    read_messages(&mut client, 1).await;
-    let error = json!({ "version": "v0.9", "error": { "code": "VALIDATION_FAILED", "surfaceId": "main", "path": "/x", "message": "bad" } });
-    let action = json!({ "version": "v0.9", "action": { "name": "run", "surfaceId": "main", "sourceComponentId": "root", "timestamp": "2026-08-12T00:00:00.000Z", "context": {} } });
+    read_messages(&mut client, 2).await;
+    let error = json!({ "version": "1.0", "error": { "code": "VALIDATION_FAILED", "surfaceId": "main", "path": "/x", "message": "bad" } });
+    let action = json!({ "version": "1.0", "action": { "name": "run", "surfaceId": "main", "sourceComponentId": "root", "timestamp": "2026-08-12T00:00:00.000Z", "context": {} } });
     client
         .get_mut()
         .write_all(format!("{error}\n{action}\n").as_bytes())
@@ -458,7 +462,7 @@ async fn isolates_malformed_client_frames() {
         .chain(errors["invalid"].as_array().unwrap())
     {
         let mut bad = BufReader::new(UnixStream::connect(transport.socket_path()).await.unwrap());
-        read_messages(&mut bad, 2).await;
+        read_messages(&mut bad, 3).await;
         let mut tail = actions["actions"][0].clone();
         tail["action"]["name"] = json!("disconnected-peer");
         bad.get_mut()

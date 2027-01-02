@@ -25,6 +25,28 @@ int main(int argc, char **argv) {
     io.Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
     omochi::Panel panel;
     load_catalog(panel, argv[1]);
+    auto props = omochi::parse_json(
+        R"({"value":["gone","hidden","hidden","old","old"],"options":[{"value":"old"},{"value":"hidden"},{"value":"new"}]})");
+    require(
+        omochi::choose(props, "new", true) ==
+            omochi::parse_json(R"(["hidden","old","new"])"),
+        "multiple selection failed to keep unique available values in order");
+    require(omochi::choose(props, "old", true) ==
+                omochi::parse_json(R"(["hidden"])"),
+            "deselecting one item left another duplicate");
+    auto calendar = [&](const char *candidate) {
+      return panel.bounded_datetime(candidate, "2026-05-31", "2026-06-01");
+    };
+    require(calendar("2026-06-30") == "2026-06-01" &&
+                calendar("2026-05-01T12:30:00") == "2026-05-31T12:30:00",
+            "changing month made the adjacent day unreachable");
+    auto time = [&](const char *candidate) {
+      return panel.bounded_datetime(candidate, "09:45:00Z", "10:15:00Z");
+    };
+    require(
+        time("10:45:00Z") == "10:15:00Z" && time("09:15:00Z") == "09:45:00Z" &&
+            time("19:00:00.125+09:00") == "19:00:00.125+09:00",
+        "hour edits must reach both limits without changing an in-range clock");
     ImVec2 pos, center;
     bool popup = false;
     int actions = 0;
@@ -63,7 +85,7 @@ int main(int argc, char **argv) {
     auto root = [&](const char *definition) {
       panel.apply(
           std::string(
-              R"({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[)") +
+              R"({"version":"1.0","updateComponents":{"surfaceId":"main","components":[)") +
           definition + "]}}");
     };
     frame();
@@ -108,8 +130,10 @@ int main(int argc, char **argv) {
       std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     require(received_image, "tab failed to display decoded SVG pixels");
+    auto poster = omochi::parse_json(panel.tree_json(
+        "main"))["children"][1u]["children"][0u]["props"]["url"];
     root(
-        R"({"id":"root","component":"CheckBox","label":"Subscribe","value":{"path":"/users/1/subscribed"}})");
+        R"({"id":"root","component":"CheckBox","label":"Subscribe","value":{"@path":"/users/1/subscribed"}})");
     frame();
     click(center);
     require(omochi::parse_json(panel.tree_json("main"))["props"]["value"] ==
@@ -134,13 +158,24 @@ int main(int argc, char **argv) {
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
       }
       require(received_video, "video did not produce a decoded frame");
-      auto &asset =
-          panel.imgui_mounts->views.begin()->second.assets.begin()->second;
+      video["posterUrl"] = poster;
+      received_image = false;
+      root(omochi::json_wire(video).c_str());
+      for (int i = 0; i < 150 && !received_image; ++i) {
+        frame();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      }
+      require(received_image, "video did not display the resolved poster");
+      auto &assets = panel.imgui_mounts->views.begin()->second.assets;
+      auto &asset = assets.begin()->second;
       require(omochi::omochi_player_paused(asset.player.get()),
               "video autoplayed");
       click({pos.x + 10, pos.y + 360 + ImGui::GetStyle().ItemSpacing.y + 10});
       require(!omochi::omochi_player_paused(asset.player.get()),
               "video Play control did not start playback");
+      frame();
+      require(assets.size() == 1 && asset.texture,
+              "poster remained after playback started");
     }
     root(
         R"({"id":"root","component":"Modal","trigger":"details","content":"title"})");
@@ -154,7 +189,7 @@ int main(int argc, char **argv) {
     frame();
     io.AddKeyEvent(ImGuiKey_Escape, false);
     frame();
-    panel.apply(R"({"version":"v0.9.1","deleteSurface":{"surfaceId":"main"}})");
+    panel.apply(R"({"version":"1.0","deleteSurface":{"surfaceId":"main"}})");
     frame();
     require(panel.imgui_mounts->views.begin()->second.assets.empty(),
             "deleted surface retained media");

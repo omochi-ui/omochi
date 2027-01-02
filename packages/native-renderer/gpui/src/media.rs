@@ -70,6 +70,7 @@ pub(super) fn picture(
         "smallFeature" => frame.w(px(120.)).h(px(80.)),
         "largeFeature" => frame.w_full().h(px(240.)),
         "header" => frame.w_full().h(px(160.)),
+        "poster" => frame.size_full(),
         _ => frame.w(px(240.)).h(px(160.)),
     };
     let fit = match fit {
@@ -129,6 +130,7 @@ struct Playback {
 pub(super) fn playback(n: &Node, w: &mut Window, cx: &mut App) -> AnyElement {
     let video = n.kind == "Video";
     let url = string(&n.props, "url");
+    let poster = string(&n.props, "posterUrl");
     let state = w.use_keyed_state(image_key("player", &(video, url)), cx, |w, cx| {
         cx.on_release_in(w, |playback: &mut Playback, w, _| {
             if let Some(image) = playback.frame.take() {
@@ -165,7 +167,8 @@ pub(super) fn playback(n: &Node, w: &mut Window, cx: &mut App) -> AnyElement {
         if let Some(error) = data.error.take() {
             return Err(error);
         }
-        if video && let Some((width, height)) = player.dimensions() {
+        let show_video = video && (poster.is_empty() || player.started());
+        if show_video && let Some((width, height)) = player.dimensions() {
             let scale = (720. / width.max(height) as f32).min(1.);
             let (width, height) = (
                 (width as f32 * scale).max(1.) as u32,
@@ -190,7 +193,7 @@ pub(super) fn playback(n: &Node, w: &mut Window, cx: &mut App) -> AnyElement {
             paused,
             player.position(),
             player.duration(),
-            data.frame.clone(),
+            if show_video { data.frame.clone() } else { None },
         ))
     });
     let (paused, position, duration, frame) = match info {
@@ -198,10 +201,13 @@ pub(super) fn playback(n: &Node, w: &mut Window, cx: &mut App) -> AnyElement {
         Err(error) => return body.child(error).into_any_element(),
     };
     if video {
-        body =
-            body.child(div().w_full().h(px(200.)).bg(rgb(0)).children(
-                frame.map(|image| img(image).size_full().object_fit(ObjectFit::Contain)),
-            ));
+        let mut screen = div().w_full().h(px(200.)).bg(rgb(0));
+        if let Some(image) = frame {
+            screen = screen.child(img(image).size_full().object_fit(ObjectFit::Contain));
+        } else if !poster.is_empty() {
+            screen = screen.child(picture(poster, "poster", "contain", "", w, cx));
+        }
+        body = body.child(screen);
     }
     let player = state.clone();
     let play = Button::new("play")

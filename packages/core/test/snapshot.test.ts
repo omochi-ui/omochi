@@ -20,9 +20,9 @@ test('materializes and replays the shared snapshot fixture', () => {
 });
 
 test('rejects non-JSON models before publishing a create or update', () => {
-  const createSurface = { surfaceId: 'main', catalogId: 'test' };
+  const { messages } = fixture;
   const snapshot = new A2uiSnapshot();
-  snapshot.apply({ version: '1.0', createSurface });
+  snapshot.apply(messages[0]);
   const before = snapshot.messages();
   for (const price of [
     new Date(),
@@ -44,7 +44,7 @@ test('rejects non-JSON models before publishing a create or update', () => {
       snapshot.apply({
         version: '1.0',
         createSurface: {
-          ...createSurface,
+          ...messages[0].createSurface,
           surfaceId: 'new',
           dataModel: value,
         },
@@ -81,25 +81,25 @@ test('rejects non-JSON metadata and component extensions before retaining a fram
   assert.deepEqual(snapshot.messages(), before);
 });
 
-test('materializes the leaf at the cumulative sparse-array limit', () => {
+test('materializes the leaf at the per-array index limit', () => {
   const snapshot = new A2uiSnapshot();
   snapshot.apply(fixture.messages[0]!);
   snapshot.apply(fixture.acceptedGapBoundary);
   const replay = snapshot.messages().at(-1)!;
   assert.ok('updateDataModel' in replay);
-  const { value } = replay.updateDataModel as { value: unknown[][] };
-  assert.equal(value[50000]?.[50000], true);
+  const { value } = replay.updateDataModel as { value: { items: unknown[][] } };
+  assert.equal(value.items[10000]?.[10000], true);
 });
 
 test('prototype-sensitive updates are literal and surface-local', () => {
   const snapshot = new A2uiSnapshot();
   for (const surfaceId of ['one', 'two']) {
     snapshot.apply({
-      version: 'v0.9',
+      version: '1.0',
       createSurface: { surfaceId, catalogId: 'test' },
     });
     snapshot.apply({
-      version: 'v0.9',
+      version: '1.0',
       updateDataModel: { surfaceId, value: {} },
     });
   }
@@ -110,13 +110,17 @@ test('prototype-sensitive updates are literal and surface-local', () => {
     '/prototype/snapshotPolluted',
   ]) {
     snapshot.apply({
-      version: 'v0.9',
+      version: '1.0',
       updateDataModel: { surfaceId: 'one', path, value: true },
     });
   }
   snapshot.apply({
-    version: 'v0.9',
-    updateDataModel: { surfaceId: 'one', path: '/__proto__/snapshotPolluted' },
+    version: '1.0',
+    updateDataModel: {
+      surfaceId: 'one',
+      path: '/__proto__/snapshotPolluted',
+      value: null,
+    },
   });
   const data = snapshot
     .messages()
@@ -140,14 +144,14 @@ test('prototype-sensitive updates are literal and surface-local', () => {
 test('array traversal ignores inherited numeric properties', () => {
   const snapshot = new A2uiSnapshot();
   snapshot.apply({
-    version: 'v0.9',
+    version: '1.0',
     createSurface: { surfaceId: 'one', catalogId: 'test' },
   });
   // A hole survives structuredClone; a property on Array.prototype must not fill it.
   const rows: unknown[] = [];
   rows.length = 4;
   snapshot.apply({
-    version: 'v0.9',
+    version: '1.0',
     updateDataModel: { surfaceId: 'one', value: { rows } },
   });
   const inherited = { kept: true };
@@ -159,7 +163,7 @@ test('array traversal ignores inherited numeric properties', () => {
   });
   try {
     snapshot.apply({
-      version: 'v0.9',
+      version: '1.0',
       updateDataModel: {
         surfaceId: 'one',
         path: '/rows/3/changed',
@@ -173,22 +177,21 @@ test('array traversal ignores inherited numeric properties', () => {
     assert.deepEqual(value.rows[3], { changed: true });
     assert.equal(Object.getPrototypeOf(value.rows), Array.prototype);
     snapshot.apply({
-      version: 'v0.9',
+      version: '1.0',
       updateDataModel: { surfaceId: 'one', path: '/rows', value: rows },
     });
-    snapshot.apply({
-      version: 'v0.9',
-      updateDataModel: { surfaceId: 'one', path: '/rows/0' },
-    });
-    const deletion = snapshot.messages().find((m) => 'updateDataModel' in m)!;
-    const shifted = (deletion.updateDataModel as { value: { rows: unknown[] } })
-      .value.rows;
-    assert.equal(shifted.length, 3);
-    assert.equal(
-      Object.hasOwn(shifted, 2),
-      false,
-      'deletion must not copy an inherited index',
+    assert.throws(() =>
+      snapshot.apply({
+        version: '1.0',
+        updateDataModel: { surfaceId: 'one', path: '/rows/0', value: null },
+      }),
     );
+    const deletion = snapshot.messages().find((m) => 'updateDataModel' in m)!;
+    const retained = (
+      deletion.updateDataModel as { value: { rows: unknown[] } }
+    ).value.rows;
+    assert.equal(retained.length, 4);
+    assert.equal(Object.hasOwn(retained, 3), false);
     assert.deepEqual(inherited, { kept: true });
   } finally {
     if (previous) Object.defineProperty(Array.prototype, '3', previous);
@@ -199,12 +202,12 @@ test('array traversal ignores inherited numeric properties', () => {
 test('prototype-sensitive leaf keys are ordinary data properties', () => {
   const snapshot = new A2uiSnapshot();
   snapshot.apply({
-    version: 'v0.9',
+    version: '1.0',
     createSurface: { surfaceId: 'one', catalogId: 'test' },
   });
   for (const key of ['__proto__', 'constructor', 'prototype']) {
     snapshot.apply({
-      version: 'v0.9',
+      version: '1.0',
       updateDataModel: {
         surfaceId: 'one',
         path: `/${key}`,
@@ -223,8 +226,8 @@ test('prototype-sensitive leaf keys are ordinary data properties', () => {
       configurable: true,
     });
     snapshot.apply({
-      version: 'v0.9',
-      updateDataModel: { surfaceId: 'one', path: `/${key}` },
+      version: '1.0',
+      updateDataModel: { surfaceId: 'one', path: `/${key}`, value: null },
     });
     const deleted = snapshot.messages().find((m) => 'updateDataModel' in m)!;
     assert.deepEqual((deleted.updateDataModel as { value: unknown }).value, {});
@@ -248,17 +251,17 @@ for (const rejected of fixture.rejectedUpdates.cases) {
   });
 }
 
-test('snapshot replacements only inherit a type present on the wire', () => {
+test('snapshot requires an own component type on every replacement', () => {
   const snapshot = new A2uiSnapshot();
   snapshot.apply({
-    version: 'v0.9',
+    version: '1.0',
     createSurface: { surfaceId: 'main', catalogId: 'test' },
   });
   const message = {
-    version: 'v0.9',
+    version: '1.0',
     updateComponents: { surfaceId: 'main', components: [{ id: 'a' }] },
   };
-  snapshot.apply(message);
+  assert.throws(() => snapshot.apply(message));
   const previous = Object.getOwnPropertyDescriptor(
     Object.prototype,
     'component',
@@ -269,11 +272,11 @@ test('snapshot replacements only inherit a type present on the wire', () => {
     writable: true,
   });
   try {
-    snapshot.apply(message);
+    assert.throws(() => snapshot.apply(message));
   } finally {
     if (previous)
       Object.defineProperty(Object.prototype, 'component', previous);
     else Reflect.deleteProperty(Object.prototype, 'component');
   }
-  assert.deepEqual(snapshot.messages()[1], message);
+  assert.equal(snapshot.messages().length, 1);
 });

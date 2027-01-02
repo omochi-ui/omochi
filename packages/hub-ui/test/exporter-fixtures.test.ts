@@ -1,7 +1,7 @@
 import { expect } from 'bun:test';
 import { test } from '@omochi-ui/core/testing';
 import type { ClientMessage, LiveSession } from '@omochi-ui/core/browser';
-import { type A2uiMessage } from '@a2ui/web_core/v0_9';
+import type { A2uiMessage } from '@omochi-ui/core/browser';
 import {
   createA2uiRenderer,
   resourceCatalog,
@@ -101,7 +101,7 @@ for (const mode of ['standalone', 'dashboard']) {
       await Promise.resolve();
       const { timestamp: _time, ...attributes } = expected;
       expect(actions.splice(0)).toMatchObject([
-        { version: 'v0.9', action: attributes },
+        { version: '1.0', action: attributes },
       ]);
       feed(inbox[provider + 'Details']);
       await content('main');

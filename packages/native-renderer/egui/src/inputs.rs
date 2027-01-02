@@ -1,7 +1,7 @@
-use super::{View, accessible, string};
-use chrono::{Datelike, Local, NaiveDate, NaiveTime, Timelike};
+use super::{View, string};
+use chrono::{Datelike, Local, NaiveDate, Timelike};
 use egui::{Id, Response, Ui};
-use omochi_renderer_core::{Node, parse_input_datetime};
+use omochi_renderer_core::{Node, bounded_datetime, input_clock, slider_position, slider_value};
 use serde_json::{Value, json};
 
 impl View<'_> {
@@ -22,8 +22,39 @@ impl View<'_> {
                 let min = node.props["min"].as_f64().unwrap_or(0.);
                 let max = node.props["max"].as_f64().unwrap_or(100.);
                 let mut number = value.as_f64().unwrap_or(min);
-                let r = ui.add(egui::Slider::new(&mut number, min..=max).text(label));
+                // egui computes its rail and ticks from max - min. Switch to
+                // positions when that difference cannot be represented.
+                let wide = max > min && !(max - min).is_finite();
+                let mut slider = if wide {
+                    number = slider_position(min, max, number);
+                    egui::Slider::new(&mut number, 0.0..=1.)
+                        .custom_formatter(move |t, _| format!("{:e}", slider_value(min, max, t)))
+                        .custom_parser(move |text| {
+                            let value = text.parse::<f64>().ok()?;
+                            value.is_finite().then(|| slider_position(min, max, value))
+                        })
+                } else {
+                    egui::Slider::new(&mut number, min..=max)
+                }
+                // Preserve the unedited value for change detection, even
+                // when the range shrinks and the user selects its endpoint.
+                .clamping(egui::SliderClamping::Edits)
+                .text(label);
+                if let Some(steps) = node.props["steps"].as_f64() {
+                    slider = slider.step_by(if wide {
+                        1. / steps
+                    } else {
+                        (max - min) / steps
+                    });
+                }
+                let r = ui.add(slider);
                 if r.changed() {
+                    if wide {
+                        number = slider_value(min, max, number);
+                    } else if max >= min {
+                        // Rounding to a step can put the last tick just outside the range.
+                        number = number.clamp(min, max);
+                    }
                     next = Some(json!(number));
                 }
                 r
@@ -42,13 +73,11 @@ impl View<'_> {
                 let r = ui.add(
                     widget
                         .id(id.with("input"))
+                        .hint_text(string(node, "placeholder"))
                         .desired_width(ui.available_width().min(320.)),
                 );
                 if r.changed()
-                    && (variant != "number"
-                        || s.is_empty()
-                        || ["-", "+", ".", "-."].contains(&s.as_str())
-                        || s.parse::<f64>().is_ok_and(f64::is_finite))
+                    && (variant != "number" || omochi_renderer_core::number_input_text(&s))
                 {
                     next = Some(json!(s));
                 }
@@ -75,7 +104,7 @@ impl View<'_> {
                 let filter = filter.to_lowercase();
                 let multi = string(node, "variant") == "multipleSelection";
                 let chips = string(node, "displayStyle") == "chips";
-                let mut list = value.as_array().cloned().unwrap_or_default();
+                let mut list = omochi_renderer_core::current_choices(&node.props);
                 let render = |ui: &mut Ui| {
                     for option in node.props["options"].as_array().into_iter().flatten() {
                         let name = option["label"].as_str().unwrap_or_default();
@@ -119,7 +148,6 @@ impl View<'_> {
             }
             _ => return None,
         };
-        accessible(&r, node);
         if let Some(next) = next
             && let Err(error) = self.panel.edit_instance(self.surface, &node.key, next)
         {
@@ -137,19 +165,9 @@ fn date_time(ui: &mut Ui, node: &Node, next: &mut Option<Value>) {
     }
     let current = string(node, "value");
     let now = Local::now().naive_local();
-    let (date_part, time_part) =
-        current
-            .split_once('T')
-            .unwrap_or(if date { (current, "") } else { ("", current) });
+    let (date_part, _) = omochi_renderer_core::split_input_datetime(current);
     let day = NaiveDate::parse_from_str(date_part, "%Y-%m-%d").unwrap_or(now.date());
-    let zone_start = time_part
-        .char_indices()
-        .find(|(_, c)| matches!(c, 'Z' | '+' | '-'))
-        .map_or(time_part.len(), |(i, _)| i);
-    let (clock, zone) = time_part.split_at(zone_start);
-    let t = NaiveTime::parse_from_str(clock, "%H:%M:%S%.f")
-        .or_else(|_| NaiveTime::parse_from_str(clock, "%H:%M"))
-        .unwrap_or_default();
+    let (t, suffix) = input_clock(current).unwrap_or_default();
     let mut y = day.year();
     let mut m = day.month();
     let mut d = day.day();
@@ -193,20 +211,13 @@ fn date_time(ui: &mut Ui, node: &Node, next: &mut Option<Value>) {
     }
     if changed {
         let day = format!("{y:04}-{m:02}-{d:02}");
-        let time_str = format!("{h:02}:{min:02}:{s:02}{zone}");
-        let mut result = match (date, time) {
+        let time_str = format!("{h:02}:{min:02}:{s:02}{suffix}");
+        let result = match (date, time) {
             (true, true) => format!("{day}T{time_str}"),
             (true, false) => day,
             _ => time_str,
         };
-        for (bound, min) in [("min", true), ("max", false)] {
-            let limit = string(node, bound);
-            if let (Some(a), Some(b)) = (parse_input_datetime(&result), parse_input_datetime(limit))
-                && ((min && a < b) || (!min && a > b))
-            {
-                result = limit.to_owned();
-            }
-        }
+        let result = bounded_datetime(&result, string(node, "min"), string(node, "max"));
         *next = Some(json!(result));
     }
 }

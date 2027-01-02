@@ -17,7 +17,7 @@ function fixture(name: string) {
   );
 }
 
-test('mixed renderer dispatches a 1.0 form and replays inline data without losing siblings', async (t) => {
+test('renderer dispatches a 1.0 form and replays inline data without losing siblings', async (t) => {
   const sockets: Socket[] = [];
   const sent: string[] = [];
   class Socket {
@@ -59,12 +59,12 @@ test('mixed renderer dispatches a 1.0 form and replays inline data without losin
   const socket = sockets[0]!;
   socket.onopen!();
   socket.push({
-    version: 'v0.9',
+    version: '1.0',
     createSurface: {
-      surfaceId: 'legacy',
+      surfaceId: 'sibling',
       sendDataModel: true,
       catalogId:
-        'https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json',
+        'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
     },
   });
   const basic = fixture('basic');
@@ -73,7 +73,7 @@ test('mixed renderer dispatches a 1.0 form and replays inline data without losin
   const model = state.processor!.model;
   const surface = model.surfacesMap.get('main')!;
   assert.equal(surface.protocolVersion, '1.0');
-  assert.equal(model.surfacesMap.get('legacy')?.protocolVersion, 'v0.9');
+  assert.equal(model.surfacesMap.get('sibling')?.protocolVersion, '1.0');
   const [expected] = fixture('actions');
   const binder = new GenericBinder<{ action: () => void }>(
     new ComponentContext(surface, expected.action.sourceComponentId),
@@ -89,14 +89,14 @@ test('mixed renderer dispatches a 1.0 form and replays inline data without losin
   expected.action.timestamp = action.action.timestamp;
   assert.deepEqual(action, expected);
   binder.dispose();
-  const legacy = model.surfacesMap.get('legacy')!;
-  legacy.dataModel.set('/', { draft: 'old' });
-  await legacy.dispatchAction({ event: { name: 'save', context: {} } }, 'root');
-  const legacyFrame = JSON.parse(sent[1]!);
-  assert.deepEqual(legacyFrame.metadata.a2uiClientDataModel, {
-    version: 'v0.9',
-    surfaces: { legacy: { draft: 'old' } },
-  });
+  const sibling = model.surfacesMap.get('sibling')!;
+  sibling.dataModel.set('/', { draft: 'old' });
+  await sibling.dispatchAction(
+    { event: { name: 'save', context: {} } },
+    'root',
+  );
+  const siblingFrame = JSON.parse(sent[1]!);
+  assert.ok(!('metadata' in siblingFrame));
   socket.push({ version: '1.0', deleteSurface: { surfaceId: 'main' } });
   const replay = fixture('snapshot');
   for (const message of replay.messages.slice(0, -1)) socket.push(message);
@@ -125,8 +125,7 @@ test('mixed renderer dispatches a 1.0 form and replays inline data without losin
     updateDataModel: { surfaceId: 'main', path: '/rows/2', value: 3 },
   });
   assert.deepEqual(live.dataModel.get('/rows'), [null, null, 3]);
-  assert(model.surfacesMap.has('legacy'));
-
+  assert(model.surfacesMap.has('sibling'));
   // A per-surface expansion refusal must not retract this service's leases.
   socket.push({
     version: '1.0',
@@ -206,8 +205,8 @@ test('mixed renderer dispatches a 1.0 form and replays inline data without losin
   sent.length = 0;
   create('b');
   const views = state.processor!.model;
-  const sibling = views.getSurface('b')!;
-  sibling.dataModel.set('/unsent', 'draft');
+  const liveSibling = views.getSurface('b')!;
+  liveSibling.dataModel.set('/unsent', 'draft');
   deliver('unsupported', {
     createSurface: {
       surfaceId: 'unsupported',
@@ -227,9 +226,9 @@ test('mixed renderer dispatches a 1.0 form and replays inline data without losin
     ],
   );
   assert.equal(views.getSurface('unsupported'), undefined);
-  assert.equal(views.getSurface('b'), sibling);
-  assert.equal(sibling.dataModel.get('/unsent'), 'draft');
-  assert.equal(sibling.dataModel.get('/hello'), 'world');
+  assert.equal(views.getSurface('b'), liveSibling);
+  assert.equal(liveSibling.dataModel.get('/unsent'), 'draft');
+  assert.equal(liveSibling.dataModel.get('/hello'), 'world');
 
   create('a');
   sent.length = 0;
@@ -251,10 +250,10 @@ test('mixed renderer dispatches a 1.0 form and replays inline data without losin
     ],
   );
   assert.equal(views.getSurface('a'), undefined);
-  assert.equal(views.getSurface('b'), sibling);
-  assert.equal(sibling.dataModel.get('/unsent'), 'draft');
-  assert.deepEqual(sibling.dataModel.get('/items'), [7]);
-  await sibling.dispatchAction({ event: { name: 'stillLive' } }, 'root');
+  assert.equal(views.getSurface('b'), liveSibling);
+  assert.equal(liveSibling.dataModel.get('/unsent'), 'draft');
+  assert.deepEqual(liveSibling.dataModel.get('/items'), [7]);
+  await liveSibling.dispatchAction({ event: { name: 'stillLive' } }, 'root');
   assert.equal(JSON.parse(sent.at(-1)!).action.name, 'stillLive');
 
   // A native Hub can replay literal keys that are forbidden as path segments.
@@ -292,31 +291,4 @@ test('mixed renderer dispatches a 1.0 form and replays inline data without losin
     ['ack', 'ack', 'ack', 'reject'],
   );
   assert.equal(views.getSurface(surfaceId), undefined);
-
-  sent.length = 0;
-  const legacyId = 'legacyA';
-  const sendLegacy = (handle: string, body: object) =>
-    deliver(handle, { version: 'v0.9', ...body });
-  sendLegacy(legacyId, {
-    createSurface: {
-      surfaceId: legacyId,
-      catalogId:
-        'https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json',
-    },
-  });
-  const editor = views.getSurface(legacyId)!;
-  editor.dataModel.set('/draft', 'typing');
-  sendLegacy('legacyB', {
-    createSurface: { surfaceId: 'legacyB', catalogId: 'urn:unsupported' },
-  });
-  sendLegacy(legacyId, {
-    updateDataModel: { surfaceId: legacyId, path: '/count', value: 1 },
-  });
-  assert.deepEqual(
-    sent.map((frame) => JSON.parse(frame).kind),
-    ['ack', 'reject', 'ack'],
-  );
-  assert.equal(views.getSurface(legacyId), editor);
-  assert.deepEqual(editor.dataModel.get('/'), { draft: 'typing', count: 1 });
-  assert.equal(views.getSurface('legacyB'), undefined);
 });

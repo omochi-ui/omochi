@@ -145,7 +145,7 @@ void main() {
           'op': 'action',
           'handle': handle,
           'message': {
-            'version': 'v0.9',
+            'version': '1.0',
             'action': {'name': 'run'},
           },
         }),
@@ -162,7 +162,7 @@ void main() {
           'op': 'action',
           'handle': handle,
           'message': {
-            'version': 'v0.9',
+            'version': '1.0',
             'action': {'name': 'run'},
           },
         }),

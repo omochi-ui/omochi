@@ -43,7 +43,7 @@ finally { await t.close(); }
                 raise AssertionError(result.stdout + result.stderr)
         reader, writer = await open_connection(owner.endpoint)
         message = {
-            "version": "v0.9",
+            "version": "1.0",
             "createSurface": {"surfaceId": "main", "catalogId": "test"},
         }
         await owner.send(message)

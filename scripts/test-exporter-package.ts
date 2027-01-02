@@ -167,7 +167,7 @@ try {
   for (const [id, component] of requests)
     socket.send(
       JSON.stringify({
-        version: 'v0.9',
+        version: '1.0',
         action: {
           name: 'decide',
           surfaceId,

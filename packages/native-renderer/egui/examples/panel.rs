@@ -30,7 +30,7 @@ fn main() -> eframe::Result {
     let mut args = std::env::args().skip(1);
     let input = match args.next().as_deref() {
         Some("--catalog") => {
-            include_str!("../../../../spec/fixtures/native-renderer-v0.9.1.json").to_owned()
+            include_str!("../../../../spec/fixtures/native-renderer-1.0.json").to_owned()
         }
         Some(path) => std::fs::read_to_string(path).expect("read fixture"),
         None => include_str!("../../../../spec/fixtures/native-renderer.json").to_owned(),

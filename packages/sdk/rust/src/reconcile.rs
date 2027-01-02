@@ -485,7 +485,7 @@ impl Reconciler {
     }
 
     pub fn new(capabilities: impl IntoIterator<Item = String>) -> Self {
-        Self::with_version(capabilities, WireVersion::V0_9)
+        Self::with_version(capabilities, WireVersion::default())
     }
     pub fn with_version(
         capabilities: impl IntoIterator<Item = String>,
@@ -512,13 +512,11 @@ impl Reconciler {
         crate::ir::validate_declaration_surface_id(&declaration.surface_id)?;
         let surface_id = declaration.surface_id.clone();
         let wire = SurfaceWire(&surface_id, self.version);
-        let mut scopes = if self.version == WireVersion::V1 {
+        let mut scopes = {
             if declaration.root.key != "root" {
                 return Err(Error::Declaration("expected root component".into()));
             }
             crate::v1::encode_tree(&mut declaration.root, &declaration.catalog_id, sites)?
-        } else {
-            BTreeMap::new()
         };
         if scopes.values().any(|scope| scope.needs_merge) {
             declaration
@@ -612,22 +610,15 @@ impl Reconciler {
                 resets.insert(path);
             }
             let before = &previous.data;
-            if self.version == WireVersion::V1 {
-                protection = protect_inputs(
-                    previous,
-                    &components,
-                    &scopes,
-                    &after,
-                    &resets,
-                    &declaration.locals,
-                )?;
-            }
-            let changes = plan_changes(
-                before,
+            protection = protect_inputs(
+                previous,
+                &components,
+                &scopes,
                 &after,
-                &mut protection,
-                self.version == WireVersion::V1,
+                &resets,
+                &declaration.locals,
             )?;
+            let changes = plan_changes(before, &after, &mut protection)?;
             for change in &changes {
                 if protection.parents.contains(&change.path) {
                     return Err(Error::Declaration(
@@ -636,53 +627,53 @@ impl Reconciler {
                 }
                 messages.push(wire.data(&change.path, change.value.clone())?);
             }
-            if self.version == WireVersion::V1 {
-                let checkpoints = if protection.inputs.map_bindings.is_empty() {
-                    Vec::new()
-                } else {
-                    owner_replay_indices(&protection.registered, &changes, before, &after)
+            let checkpoints = if protection.inputs.map_bindings.is_empty() {
+                Vec::new()
+            } else {
+                owner_replay_indices(&protection.registered, &changes, before, &after)
+            };
+            if let Some(&last) = checkpoints.last() {
+                let mut selected = checkpoints.into_iter().peekable();
+                let mut replay = InputHistory {
+                    map_bindings: std::mem::take(&mut protection.registered),
+                    ..Default::default()
                 };
-                if let Some(&last) = checkpoints.last() {
-                    let mut selected = checkpoints.into_iter().peekable();
-                    // Collisions use the map roles active before each wire patch.
-                    let mut replay = InputHistory {
-                        map_bindings: std::mem::take(&mut protection.registered),
-                        ..Default::default()
-                    };
-                    let mut applied = std::borrow::Cow::Borrowed(before);
-                    for (index, change) in changes[..=last].iter().enumerate() {
-                        if replay.map_bindings.is_empty() {
-                            break;
-                        }
-                        let check = selected.next_if_eq(&index).is_some();
-                        if check {
-                            let candidate = crate::snapshot::update_at_pointer(
-                                Some(&applied),
-                                &change.path,
-                                change.value.clone(),
-                                true,
-                            )?
-                            .expect("a model root cannot be deleted");
-                            replay.retain_templates(&applied, &candidate, true);
-                            applied = std::borrow::Cow::Owned(candidate);
-                            continue;
-                        }
-                        let candidate = crate::snapshot::update_model(
-                            Some(applied),
+                let mut applied = std::borrow::Cow::Borrowed(before);
+                for (index, change) in changes[..=last].iter().enumerate() {
+                    if replay.map_bindings.is_empty() {
+                        break;
+                    }
+                    let mut remaining = crate::snapshot::MAX_GAPS;
+                    let check = selected.next_if_eq(&index).is_some();
+                    if check {
+                        let candidate = crate::snapshot::update_at_pointer(
+                            Some(std::borrow::Cow::Borrowed(&applied)),
                             &change.path,
                             change.value.clone(),
                             true,
+                            &mut remaining,
                         )?
                         .expect("a model root cannot be deleted");
+                        replay.retain_templates(&applied, &candidate, true);
                         applied = std::borrow::Cow::Owned(candidate);
+                        continue;
                     }
-                    protection
-                        .inputs
-                        .map_bindings
-                        .retain(|chain| replay.map_bindings.contains(chain));
+                    let candidate = crate::snapshot::update_at_pointer(
+                        Some(applied),
+                        &change.path,
+                        change.value.clone(),
+                        true,
+                        &mut remaining,
+                    )?
+                    .expect("a model root cannot be deleted");
+                    applied = std::borrow::Cow::Owned(candidate);
                 }
-                finish_inputs(&mut protection.inputs, &changes, before, &after)?;
+                protection
+                    .inputs
+                    .map_bindings
+                    .retain(|chain| replay.map_bindings.contains(chain));
             }
+            finish_inputs(&mut protection.inputs, &changes, before, &after)?;
             messages.extend(local_updates);
         } else {
             let values: Vec<_> = component_values
@@ -714,30 +705,23 @@ impl Reconciler {
                 .iter()
                 .map(|(key, node)| (key.clone(), Value::Object(node.clone()))),
         );
-        if self.version == WireVersion::V1
-            && has_unsafe_row_id(
-                &after,
-                &declaration.locals,
-                &components,
-                &scopes,
-                &BTreeSet::new(),
-                || {
-                    let mut maps = registration_paths(&protection.inputs.map_bindings);
-                    maps.extend(protection.live_maps.iter().cloned());
-                    maps
-                },
-            )?
-        {
+        if has_unsafe_row_id(
+            &after,
+            &declaration.locals,
+            &components,
+            &scopes,
+            &BTreeSet::new(),
+            || {
+                let mut maps = registration_paths(&protection.inputs.map_bindings);
+                maps.extend(protection.live_maps.iter().cloned());
+                maps
+            },
+        )? {
             return Err(Error::Declaration(
                 "use a string for an integer row ID outside the safe range".into(),
             ));
         }
-        if self.version == WireVersion::V1
-            && matches!(
-                declaration.catalog_id.as_str(),
-                crate::STANDARD_CATALOG | BASIC_V1
-            )
-        {
+        if declaration.catalog_id == BASIC_V1 {
             order_template_updates(&mut messages, &delivered, previous, &protection.inputs)?;
         }
         self.surfaces.insert(
@@ -763,10 +747,8 @@ impl Reconciler {
     ) -> Option<bool> {
         let surface = self.surfaces.get(surface_id)?;
         Some(surface.components.get(source).is_some_and(|node| {
-            !matches!(
-                surface.catalog_id.as_str(),
-                crate::STANDARD_CATALOG | crate::v1::BASIC_V1
-            ) || (node["component"] == "Button" && node["action"]["event"]["name"] == name)
+            surface.catalog_id != crate::STANDARD_CATALOG
+                || (node["component"] == "Button" && node["action"]["event"]["name"] == name)
         }))
     }
 
@@ -780,26 +762,24 @@ impl Reconciler {
     pub fn sync_data(&mut self, surface_id: &str, data: JsonObject) {
         if let Some(surface) = self.surfaces.get_mut(surface_id) {
             let data = Value::Object(data);
-            if self.version == WireVersion::V1 {
-                let mut retained = InputHistory {
-                    rows: surface.inputs.rows.clone(),
-                    collections: surface.inputs.collections.clone(),
-                    map_bindings: surface.inputs.map_bindings.clone(),
-                    ..Default::default()
-                };
-                retained.retain_templates(&surface.data, &data, false);
-                if has_unsafe_row_id(
-                    &data,
-                    &surface.locals,
-                    &surface.components,
-                    &surface.scopes,
-                    &retained_rows(&retained, &surface.data, &data),
-                    || registration_paths(&retained.map_bindings),
-                )
-                .unwrap_or(true)
-                {
-                    return;
-                }
+            let mut retained = InputHistory {
+                rows: surface.inputs.rows.clone(),
+                collections: surface.inputs.collections.clone(),
+                map_bindings: surface.inputs.map_bindings.clone(),
+                ..Default::default()
+            };
+            retained.retain_templates(&surface.data, &data, false);
+            if has_unsafe_row_id(
+                &data,
+                &surface.locals,
+                &surface.components,
+                &surface.scopes,
+                &retained_rows(&retained, &surface.data, &data),
+                || registration_paths(&retained.map_bindings),
+            )
+            .unwrap_or(true)
+            {
+                return;
             }
             if !json_equal(&surface.data, &data) {
                 // A sync confirms only changed values. Other hidden inputs
@@ -2342,7 +2322,6 @@ fn plan_changes(
     before: &Value,
     after: &Value,
     protection: &mut InputProtection,
-    modern: bool,
 ) -> Result<Vec<Change>> {
     protection
         .collections
@@ -2351,18 +2330,11 @@ fn plan_changes(
         // Publish releases before changes interpreted under the new map roles.
         let released = release_stage(before, after, &protection.removed, "");
         let attempt = (|| {
-            let mut changes = data_diff(Some(before), &released, "", protection, modern, false)?;
+            let mut changes = data_diff(Some(before), &released, "", protection, false)?;
             protection
                 .collections
                 .retain(|key| !protection.retiring.contains(key));
-            changes.extend(data_diff(
-                Some(&released),
-                after,
-                "",
-                protection,
-                modern,
-                false,
-            )?);
+            changes.extend(data_diff(Some(&released), after, "", protection, false)?);
             Ok(changes)
         })();
         if attempt.is_ok() {
@@ -2372,28 +2344,21 @@ fn plan_changes(
             .collections
             .extend(protection.retiring.iter().cloned());
     }
-    let result = data_diff(Some(before), after, "", protection, modern, false);
+    let result = data_diff(Some(before), after, "", protection, false);
     if !protection.retiring.is_empty()
         && matches!(&result, Err(Error::Declaration(reason)) if reason == row_order::AMBIGUOUS_ROWS)
     {
         // Find a safe prefix ending at the last release. Verify both
         // halves under the collection roles in effect for each.
         protection.prerequisites = Some(protection.removed.clone());
-        data_diff(Some(before), after, "", protection, modern, false)?;
+        data_diff(Some(before), after, "", protection, false)?;
         let paths = protection.prerequisites.take().unwrap();
         let stage = release_stage(before, after, &paths, "");
-        let mut changes = data_diff(Some(before), &stage, "", protection, modern, false)?;
+        let mut changes = data_diff(Some(before), &stage, "", protection, false)?;
         protection
             .collections
             .retain(|key| !protection.retiring.contains(key));
-        changes.extend(data_diff(
-            Some(&stage),
-            after,
-            "",
-            protection,
-            modern,
-            false,
-        )?);
+        changes.extend(data_diff(Some(&stage), after, "", protection, false)?);
         return Ok(changes);
     }
     result
@@ -2404,7 +2369,6 @@ fn data_diff(
     after: &Value,
     path: &str,
     protection: &mut InputProtection,
-    modern: bool,
     named_row: bool,
 ) -> Result<Vec<Change>> {
     if before.is_some_and(|v| json_equal(v, after)) {
@@ -2434,7 +2398,7 @@ fn data_diff(
                 continue;
             }
             let row_path = format!("{path}/{index}");
-            changes.extend(data_diff(Some(a), b, &row_path, protection, modern, false)?);
+            changes.extend(data_diff(Some(a), b, &row_path, protection, false)?);
         }
         return row_order::order_rows(left, right, path, protection, changes);
     }
@@ -2446,11 +2410,7 @@ fn data_diff(
         .and_then(Value::as_object)
         .or(creating.then_some(&empty));
     if let (Some(left), Some(right)) = (left, after.as_object()) {
-        if modern
-            && !path.is_empty()
-            && requires_replacement(left, right)
-            && !protected.contains(path)
-        {
+        if !path.is_empty() && requires_replacement(left, right) && !protected.contains(path) {
             return Ok(vec![Change {
                 path: path.into(),
                 value: Some(after.clone()),
@@ -2472,7 +2432,7 @@ fn data_diff(
             None
         };
         let mut changes = Vec::new();
-        let named = modern && protection.collections.contains(path);
+        let named = protection.collections.contains(path);
         for key in first.into_iter().chain(keys) {
             let child_path = format!("{path}/{}", key.replace('~', "~0").replace('/', "~1"));
             match right.get(key) {
@@ -2485,7 +2445,6 @@ fn data_diff(
                     value,
                     &child_path,
                     protection,
-                    modern,
                     named,
                 )?),
             }

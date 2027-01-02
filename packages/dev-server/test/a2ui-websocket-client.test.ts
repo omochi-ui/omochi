@@ -30,13 +30,13 @@ test('resolves and validates the SPA WebSocket URL', () => {
     /must use ws:/,
   );
   assert.equal(
-    isA2uiMessage({ version: 'v0.9', deleteSurface: { surfaceId: 'main' } }),
+    isA2uiMessage({ version: '1.0', deleteSurface: { surfaceId: 'main' } }),
     true,
   );
   assert.equal(isA2uiMessage({ kind: 'not-a2ui' }), false);
 });
 
-test('creates a raw A2UI action message with the current client model', () => {
+test('creates a raw A2UI action message without client model metadata', () => {
   const action = {
     name: 'run',
     surfaceId: 'main',
@@ -44,20 +44,5 @@ test('creates a raw A2UI action message with the current client model', () => {
     context: {},
     timestamp: '2026-08-12T00:00:00.000Z',
   };
-  assert.deepEqual(
-    createActionMessage(action, {
-      version: 'v0.9',
-      surfaces: { main: { value: 42 } },
-    }),
-    {
-      version: 'v0.9',
-      action,
-      metadata: {
-        a2uiClientDataModel: {
-          version: 'v0.9',
-          surfaces: { main: { value: 42 } },
-        },
-      },
-    },
-  );
+  assert.deepEqual(createActionMessage(action), { version: '1.0', action });
 });

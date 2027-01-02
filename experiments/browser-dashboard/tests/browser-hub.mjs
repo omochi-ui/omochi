@@ -252,10 +252,10 @@ try {
           (message) =>
             message.kind === 'action-observed' && message.gateway === 0,
         ),
-      'SDK client model observation',
+      'SDK action observation',
     );
     passed(
-      'raw form metadata is narrowed to the target SDK',
+      'the SDK receives only the submitted draft in context',
       fixture.messages.some(
         (message) =>
           message.kind === 'action-observed' &&

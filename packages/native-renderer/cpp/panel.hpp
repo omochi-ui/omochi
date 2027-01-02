@@ -31,6 +31,7 @@ bool omochi_panel_can_activate(const Handle *, Bytes surface, Bytes id);
 bool omochi_panel_action(Handle *, Bytes surface, Bytes id);
 bool omochi_panel_tree(Handle *, Bytes surface);
 bool omochi_panel_theme(Handle *, Bytes surface);
+bool omochi_panel_bounded_datetime(Handle *, Bytes value, Bytes min, Bytes max);
 bool omochi_panel_edit(Handle *, Bytes surface, Bytes key, Bytes json);
 bool omochi_panel_edit_instance(Handle *, Bytes surface, Bytes key, Bytes json);
 bool omochi_panel_activate(Handle *, Bytes surface, Bytes key);
@@ -90,6 +91,15 @@ public:
       throw std::invalid_argument(copy(omochi_panel_result(handle)));
     return copy(omochi_panel_result(handle));
   }
+  std::string bounded_datetime(std::string_view value, std::string_view min,
+                               std::string_view max) {
+    if (!omochi_panel_bounded_datetime(handle, bytes(value), bytes(min),
+                                       bytes(max)))
+      throw std::invalid_argument(copy(omochi_panel_result(handle)));
+    return copy(omochi_panel_result(handle));
+  }
+  // Read immediately after a failed edit, before a tree refresh.
+  std::string edit_error() const { return copy(omochi_panel_result(handle)); }
   bool edit(std::string_view surface, std::string_view key,
             std::string_view value) {
     return edit_with(omochi_panel_edit, surface, key, value);
@@ -97,6 +107,14 @@ public:
   bool edit_instance(std::string_view surface, std::string_view key,
                      std::string_view value) {
     return edit_with(omochi_panel_edit_instance, surface, key, value);
+  }
+  // A successful instance edit returns only the continuing editor's key.
+  bool edit_and_rebind(std::string_view surface, std::string &key,
+                       std::string_view value) {
+    if (!edit_instance(surface, key, value))
+      return false;
+    key = copy(omochi_panel_result(handle));
+    return true;
   }
   std::optional<std::string> activate(std::string_view surface,
                                       std::string_view key) {

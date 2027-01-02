@@ -102,12 +102,10 @@ impl Connection {
     /// Route a renderer-produced Action to this connection's producer only.
     pub fn send_action(&self, action: &Value) -> io::Result<()> {
         self.check_open()?;
-        if !matches!(action["version"].as_str(), Some("v0.9" | "v0.9.1"))
-            || !action["action"].is_object()
-        {
+        if !matches!(action["version"].as_str(), Some("1.0")) || !action["action"].is_object() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "expected v0.9 or v0.9.1 Action",
+                "expected 1.0 Action",
             ));
         }
         let line = serde_json::to_string(action)?;
@@ -146,7 +144,7 @@ mod tests {
         let wakeup = std::sync::Arc::new(tokio::sync::Notify::new());
         let notify = wakeup.clone();
         let connection = Connection::attach(reader, writer, move || notify.notify_one());
-        let action = serde_json::json!({"version":"v0.9","action":{"name":"run"}});
+        let action = serde_json::json!({"version":"1.0","action":{"name":"run"}});
         for _ in 0..QUEUE_DEPTH {
             connection.send_action(&action).unwrap();
         }
@@ -168,7 +166,7 @@ mod tests {
         plugin.write_all(b"{}\ninvalid\n").await.unwrap();
         connection.stopped.changed().await.unwrap();
         assert!(connection.next_update().is_err());
-        let action = serde_json::json!({"version":"v0.9","action":{"name":"run"}});
+        let action = serde_json::json!({"version":"1.0","action":{"name":"run"}});
         assert!(connection.send_action(&action).is_err());
     }
 }

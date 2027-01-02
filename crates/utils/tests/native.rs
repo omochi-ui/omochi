@@ -164,7 +164,7 @@ async fn button_only_runs_on_action_and_publishes_completion() {
     .await
     .unwrap();
     assert!(!root.path().join("runs").exists());
-    let action = b"{\"version\":\"v0.9\",\"action\":{\"surfaceId\":\"main\",\"name\":\"run\",\"context\":{}}}\n";
+    let action = b"{\"version\":\"1.0\",\"action\":{\"surfaceId\":\"main\",\"name\":\"run\",\"sourceComponentId\":\"root\",\"timestamp\":\"2026-12-17T01:00:00Z\",\"context\":{}}}\n";
     write.write_all(action).await.unwrap();
     tokio::time::timeout(Duration::from_secs(3), async {
         let mut exited = false;
@@ -255,7 +255,7 @@ async fn process_restart_policies_and_manual_stop() {
         assert!(!root.path().join("runs").exists());
         let action = |name: &str| {
             format!(
-                "{{\"version\":\"v0.9\",\"action\":{{\"surfaceId\":\"main\",\"name\":\"{name}\",\"context\":{{}}}}}}\n"
+                "{{\"version\":\"1.0\",\"action\":{{\"surfaceId\":\"main\",\"name\":\"{name}\",\"sourceComponentId\":\"root\",\"timestamp\":\"2026-12-17T01:00:00Z\",\"context\":{{}}}}}}\n"
             )
         };
         write.write_all(action("start").as_bytes()).await.unwrap();
@@ -382,7 +382,7 @@ async fn watch_diff_history_pause_and_resume() {
     .unwrap();
     let action = |name: &str| {
         format!(
-            "{{\"version\":\"v0.9\",\"action\":{{\"surfaceId\":\"main\",\"name\":\"{name}\",\"context\":{{}}}}}}\n"
+            "{{\"version\":\"1.0\",\"action\":{{\"surfaceId\":\"main\",\"name\":\"{name}\",\"sourceComponentId\":\"root\",\"timestamp\":\"2026-12-17T01:00:00Z\",\"context\":{{}}}}}}\n"
         )
     };
     write.write_all(action("pause").as_bytes()).await.unwrap();
@@ -560,7 +560,7 @@ async fn http_reports_unhealthy_and_recovery_through_native_action_loop() {
     ] {
         status.store(code, Ordering::SeqCst);
         if expected != "Initial result: healthy" {
-            write.write_all(b"{\"version\":\"v0.9\",\"action\":{\"surfaceId\":\"main\",\"name\":\"run\",\"context\":{}}}\n").await.unwrap();
+            write.write_all(b"{\"version\":\"1.0\",\"action\":{\"surfaceId\":\"main\",\"name\":\"run\",\"sourceComponentId\":\"root\",\"timestamp\":\"2026-12-17T01:00:00Z\",\"context\":{}}}\n").await.unwrap();
         }
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {

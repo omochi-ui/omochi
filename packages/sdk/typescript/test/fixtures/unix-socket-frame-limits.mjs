@@ -18,7 +18,7 @@ transport.resources = resources;
 const uri = resources.bytes(new Uint8Array([1, 2, 3]), 'image/png');
 const clients = [];
 const action = (input) => ({
-  version: 'v0.9',
+  version: '1.0',
   action: {
     name: 'submit',
     surfaceId: 'main',
@@ -52,6 +52,11 @@ async function connect() {
   lines.on('error', () => {});
   const messages = lines[Symbol.asyncIterator]();
   assert.equal(JSON.parse((await messages.next()).value).kind, 'hello');
+  assert.ok(JSON.parse((await messages.next()).value).createSurface);
+  assert.equal(
+    JSON.parse((await messages.next()).value).updateComponents.components[0].id,
+    'submit',
+  );
   // A reset can close the socket before Bun calls a pending write callback.
   const disconnected = closed.then(() => new Error('socket closed'));
   const write = (chunk) =>
@@ -63,6 +68,14 @@ async function connect() {
 }
 try {
   await transport.ready;
+  await transport.send({
+    version: '1.0',
+    createSurface: {
+      surfaceId: 'main',
+      catalogId: 'test',
+      components: [{ id: 'submit', component: 'Button' }],
+    },
+  });
   const healthy = await connect();
   const received = transport[Symbol.asyncIterator]();
   const verifyHealthy = async () => {

@@ -27,6 +27,7 @@ const fixture = JSON.parse(
   ),
 ) as {
   catalogId: string;
+  customCatalogId: string;
   slotCases: {
     path: string;
     props: JsonObject;
@@ -63,7 +64,7 @@ function declaration(
 }
 
 test('reconciles literal JSON keys using the shared fixture', () => {
-  const reconciler = new Reconciler();
+  const reconciler = new Reconciler([], '1.0');
   for (const step of fixture.steps) {
     const value = declaration(fixture.root, step.state);
     assert.deepEqual(
@@ -98,7 +99,12 @@ test('public builder retains prototype names as local and default input keys', (
   assert.deepEqual(serialized, result);
   assert.equal(Object.getPrototypeOf(result.locals), Object.prototype);
   assert.equal(Object.getPrototypeOf(result.data.inputs), Object.prototype);
-  const messages = new Reconciler().render(result);
+  const reconciler = new Reconciler([], '1.0');
+  assert.throws(() => reconciler.render(result), /invalid data binding path/);
+  const messages = reconciler.render({
+    ...result,
+    root: { key: 'root', component: 'Text', props: { text: 'Literal keys' } },
+  });
   assert.deepEqual(messages.at(-1)!.updateDataModel, {
     surfaceId: 'main',
     path: '/',
@@ -119,9 +125,10 @@ test('public builder retains prototype names as local and default input keys', (
 
 test('slot pointers create own properties without changing object prototypes', () => {
   const prototype = Object.getOwnPropertyDescriptors(Object.prototype);
-  const messages = new Reconciler().render(
-    declaration(fixture.flatten.root, { data: {}, locals: {} }),
-  );
+  const messages = new Reconciler([], '1.0').render({
+    ...declaration(fixture.flatten.root, { data: {}, locals: {} }),
+    catalogId: fixture.customCatalogId,
+  });
   assert.deepEqual(
     Object.getOwnPropertyDescriptors(Object.prototype),
     prototype,

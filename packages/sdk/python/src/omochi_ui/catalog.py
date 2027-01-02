@@ -65,6 +65,7 @@ V1CheckRule = CheckRule
 
 
 class CommonProps(TypedDict, total=False):
+    metadata: dict[str, Any]
     accessibility: Accessibility
     weight: float
 
@@ -257,6 +258,6 @@ class Catalog(Generic[UIType]):
 
 
 BASIC_CATALOG: Catalog[Any] = Catalog(
-    id="https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json",
+    id="https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
     name="BasicCatalog",
 )

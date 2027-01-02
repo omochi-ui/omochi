@@ -162,7 +162,7 @@ impl Backend {
     }
     pub(crate) fn enqueue_action(&self, action: OutboundAction) -> Result<()> {
         let message = &action.message;
-        if !matches!(message["version"].as_str(), Some("v0.9" | "1.0"))
+        if !matches!(message["version"].as_str(), Some("1.0"))
             || !["action", "error"]
                 .iter()
                 .any(|kind| message[*kind]["surfaceId"].is_string())

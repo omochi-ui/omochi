@@ -37,7 +37,7 @@ export interface LocalDeclaration {
   resetKey?: JsonValue;
 }
 
-export type WireVersion = 'v0.9' | '1.0';
+export type WireVersion = '1.0';
 export interface A2UIMessage {
   version: WireVersion;
   [messageType: string]: JsonValue;

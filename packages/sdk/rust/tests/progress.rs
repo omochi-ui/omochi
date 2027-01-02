@@ -47,7 +47,7 @@ async fn tabs_match_shared_fixture() {
     assert_eq!(
         runtime.update(|s| *s = "Renamed".into()).await.unwrap(),
         vec![json!({
-            "version": "v0.9", "updateComponents": { "surfaceId": "main", "components": fixture["afterUpdateComponents"] }
+            "version": "1.0", "updateComponents": { "surfaceId": "main", "components": fixture["afterUpdateComponents"] }
         })]
     );
 }
@@ -176,9 +176,9 @@ async fn handler_completion_drains_publications_and_rejects_late_updates() {
 
         let result = runtime.invoke("work", Value::Null).await;
         let expected = vec![json!({
-            "version": "v0.9",
+            "version": "1.0",
             "updateComponents": {"surfaceId": "main", "components": [
-                {"id": "value", "component": "Text", "text": "1"}
+                {"id": "x76616c7565", "component": "Text", "text": "1"}
             ]}
         })];
         assert_eq!(*sent.lock().unwrap(), expected);

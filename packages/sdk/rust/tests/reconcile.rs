@@ -5,7 +5,7 @@ fn declaration(value: &Value) -> Declaration {
     serde_json::from_value(json!({
         "irVersion": "2",
         "surfaceId": "main",
-        "catalogId": "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json",
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
         "root": {
             "key": "root", "component": "Button",
             "props": { "action": { "event": { "name": "set", "context": { "input": value } } } },
@@ -53,7 +53,7 @@ async fn reconciles_shared_local_reset_key_presence() {
     ))
     .unwrap();
     for case in fixture["localResetCases"].as_array().unwrap() {
-        let mut reconciler = Reconciler::default();
+        let mut reconciler = Reconciler::new([]);
         let mut before = declaration(&json!("unchanged"));
         before
             .locals
@@ -101,7 +101,7 @@ fn reconciles_shared_json_type_changes() {
     ))
     .unwrap();
     for case in fixture["cases"].as_array().unwrap() {
-        let mut reconciler = Reconciler::default();
+        let mut reconciler = Reconciler::new([]);
         reconciler.render(declaration(&case["before"])).unwrap();
         assert_eq!(
             Value::Array(reconciler.render(declaration(&case["after"])).unwrap()),

@@ -233,7 +233,7 @@ for (const fixture of [
                             isValid: true,
                             note: 'note',
                             accessibility: { label: 'accessible' },
-                            checks: [],
+                            '@checks': [],
                             validationErrors: ['error'],
                           },
                         ];
@@ -370,11 +370,10 @@ test(
     if (profile !== 'debug' && profile !== 'release')
       throw new Error('invalid native profile');
     const reference = (name: string) => ({
-      $ref: `https://a2ui.org/specification/v0_9/common_types.json#/$defs/${name}`,
+      $ref: `https://a2ui.org/specification/v1_0/common_types.json#/$defs/${name}`,
     });
     const symbols = [
       ['AccessibilityAttributes', 'Accessibility'],
-      ['CheckRule', 'CheckRule'],
       ['DataBinding', 'DataBinding'],
       ['DynamicBoolean', 'DynamicBoolean'],
       ['DynamicNumber', 'DynamicNumber'],
@@ -382,6 +381,7 @@ test(
       ['DynamicStringList', 'DynamicStringList'],
       ['DynamicValue', 'DynamicValue'],
       ['FunctionCall', 'FunctionCall'],
+      ['CheckRule', 'V1CheckRule'],
       ['Action', 'WireAction'],
     ] as const;
     const literalNames = symbols.map(([, symbol]) => symbol);

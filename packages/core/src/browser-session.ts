@@ -1,14 +1,10 @@
 import type { V1Message } from './a2ui-snapshot.js';
 import type { V1Client } from './client-frame.js';
-import type { A2uiClientMessage, A2uiMessage } from '@a2ui/web_core/v0_9';
-
 export type Unsubscribe = () => void;
 export type ServiceKey = string;
 export type LeaseId = string;
 export type ImagePolicy = 'native' | 'sdk-png' | 'hub';
-export type ClientMessage = (A2uiClientMessage | V1Client) & {
-  metadata?: { a2uiClientDataModel?: unknown };
-};
+export type ClientMessage = V1Client;
 export interface ServiceView {
   id: ServiceKey;
   name: string;
@@ -97,14 +93,14 @@ export type RenderEvent =
       kind: 'commit';
       service: ServiceKey;
       epoch: number;
-      messages: readonly (A2uiMessage | V1Message)[];
+      messages: readonly V1Message[];
       leases: readonly SurfaceLease[];
     }
   | {
       kind: 'update';
       service: ServiceKey;
       epoch: number;
-      message: A2uiMessage | V1Message;
+      message: V1Message;
       lease?: SurfaceLease;
       budget?: RenderBudget;
     }

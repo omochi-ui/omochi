@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import json
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from omochi_ui import UI
-from omochi_ui.catalog import BASIC_CATALOG
+from omochi_ui.catalog import BASIC_CATALOG, Catalog
 from omochi_ui.errors import DeclarationError
 from omochi_ui.ir import Declaration, Node, Slot
 from omochi_ui.reconcile import Reconciler
@@ -57,25 +58,32 @@ class LiteralJsonKeyTests(unittest.TestCase):
                 )
 
     def test_component_preserves_self_property(self):
-        ui = UI("main", BASIC_CATALOG, lambda *args: "unused")
+        catalog = Catalog(FIXTURE["customCatalogId"], "LiteralKeys")
+        ui = UI("main", catalog, lambda *args: "unused")
         ui.component("Named", key="positional", self="positional")
         ui.component(component="Named", key="keyword", self="keyword")
         result = ui.build()
         self.assertEqual(
-            Reconciler().render(result)[1]["updateComponents"]["components"],
+            Reconciler(version="1.0").render(result)[1]["updateComponents"][
+                "components"
+            ],
             [
-                {"id": "positional", "component": "Named", "self": "positional"},
-                {"id": "keyword", "component": "Named", "self": "keyword"},
+                {
+                    "id": "x706f736974696f6e616c",
+                    "component": "Named",
+                    "self": "positional",
+                },
+                {"id": "x6b6579776f7264", "component": "Named", "self": "keyword"},
                 {
                     "id": "root",
                     "component": "Column",
-                    "children": ["positional", "keyword"],
+                    "children": ["x706f736974696f6e616c", "x6b6579776f7264"],
                 },
             ],
         )
 
     def test_shared_reconciliation(self):
-        reconciler = Reconciler()
+        reconciler = Reconciler(version="1.0")
         for step in FIXTURE["steps"]:
             with self.subTest(step=step["name"]):
                 value = declaration(FIXTURE["root"], step["state"])
@@ -99,8 +107,12 @@ class LiteralJsonKeyTests(unittest.TestCase):
             },
         )
         self.assertEqual(json.loads(json.dumps(result.to_dict())), result.to_dict())
+        reconciler = Reconciler(version="1.0")
+        with self.assertRaisesRegex(DeclarationError, "invalid data binding path"):
+            reconciler.render(result)
+        literal = replace(result, root=Node("root", "Text", {"text": "Literal keys"}))
         self.assertEqual(
-            Reconciler().render(result)[-1]["updateDataModel"],
+            reconciler.render(literal)[-1]["updateDataModel"],
             {
                 "surfaceId": "main",
                 "path": "/",
@@ -120,8 +132,10 @@ class LiteralJsonKeyTests(unittest.TestCase):
         )
 
     def test_shared_slot_pointers(self):
-        messages = Reconciler().render(
-            declaration(FIXTURE["flatten"]["root"], {"data": {}, "locals": {}})
+        messages = Reconciler(version="1.0").render(
+            Declaration(
+                "main", FIXTURE["customCatalogId"], node(FIXTURE["flatten"]["root"]), {}
+            )
         )
         self.assertEqual(
             messages[1]["updateComponents"],

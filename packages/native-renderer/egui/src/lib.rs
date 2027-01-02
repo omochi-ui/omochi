@@ -12,8 +12,28 @@ fn string<'a>(node: &'a Node, key: &str) -> &'a str {
 }
 
 fn accessible(response: &Response, node: &Node) {
+    use egui::accesskit::Live;
     response.ctx.accesskit_node_builder(response.id, |a| {
         let props = &node.props["accessibility"];
+        if props["hidden"] == true {
+            a.set_hidden();
+        } else if let Some(mode) = props["live"].as_str() {
+            a.set_live(match mode {
+                "polite" => Live::Polite,
+                "assertive" => Live::Assertive,
+                _ => Live::Off,
+            });
+        }
+        // egui uses the painted caption as the button's default label.
+        // Suppress that fallback while retaining an explicit button label.
+        if node.kind == "Button"
+            && node
+                .children
+                .first()
+                .is_some_and(|child| child.props["accessibility"]["hidden"] == true)
+        {
+            a.clear_label();
+        }
         if let Some(label) = props["label"].as_str().or(node.props["label"].as_str()) {
             a.set_label(label);
         }
@@ -55,11 +75,13 @@ pub fn show(ui: &mut Ui, panel: &Panel, surface_id: &str) -> Vec<Value> {
                         let icon = Node {
                             id: String::new(),
                             key: String::new(),
+                            view_generation: 0,
                             kind: "Image".into(),
                             props: serde_json::json!({"url":url,"variant":"icon","fit":"contain"}),
                             children: Vec::new(),
                             enabled: true,
                             errors: Vec::new(),
+                            notices: Vec::new(),
                         };
                         media::show(ui, &icon, view.mount.with("agent-icon"));
                     }
@@ -87,7 +109,7 @@ impl View<'_> {
         if node.kind == "Missing" {
             return;
         }
-        let id = self.mount.with(&node.key);
+        let id = self.mount.with(node.view_key());
         let r = ui.scope_builder(UiBuilder::new().scope_id(id), |ui| {
             let margin = match node.kind.as_str() {
                 "Row" | "Column" | "List" | "Modal" | "Tabs" => 0,
@@ -100,6 +122,9 @@ impl View<'_> {
                 }
                 for error in &node.errors {
                     ui.colored_label(ui.visuals().error_fg_color, error);
+                }
+                for notice in &node.notices {
+                    ui.label(&notice.message);
                 }
             })
         });
@@ -281,7 +306,7 @@ fn text_widget(
         _ => 1.0,
     };
     let size = egui::TextStyle::Body.resolve(ui.style()).size * scale;
-    let runs = omochi_renderer_core::text_runs(string(node, "text"));
+    let runs = omochi_renderer_core::component_text_runs(&node.props);
     let bold = runs.iter().any(|r| r.style.bold).then(|| {
         runs.iter()
             .flat_map(|r| r.text.chars().map(|_| r.style.bold))

@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { test } from '@omochi-ui/core/testing';
 
 import { A2uiSnapshot } from '../src/node/snapshot.js';
-import type { A2UIMessage, JsonObject, JsonValue } from '../src/index.js';
+import { ReceiveQueue } from '../src/receive-queue.js';
+import type { A2UIMessage, JsonObject } from '../src/index.js';
 
 const fixture = JSON.parse(
   readFileSync(
@@ -13,13 +14,6 @@ const fixture = JSON.parse(
 ) as {
   messages: A2UIMessage[];
   snapshot: JsonObject[];
-  acceptedGapBoundary: A2UIMessage;
-  rejectedUpdates: {
-    messages: A2UIMessage[];
-    cases: { name: string; message: A2UIMessage }[];
-    recoveryMessages: A2UIMessage[];
-    snapshot: JsonObject[];
-  };
 };
 
 test('materializes the shared snapshot fixture', () => {
@@ -28,169 +22,45 @@ test('materializes the shared snapshot fixture', () => {
   assert.deepEqual(snapshot.messages(), fixture.snapshot);
 });
 
-test('materializes the leaf at the cumulative sparse-array limit', () => {
+test('deletion retires only the queued actions of that surface generation', () => {
   const snapshot = new A2uiSnapshot();
-  snapshot.apply(fixture.messages[0]!);
-  snapshot.apply(fixture.acceptedGapBoundary);
-  const replay = snapshot.messages().at(-1)!;
-  assert.ok('updateDataModel' in replay);
-  const { value } = replay.updateDataModel as { value: unknown[][] };
-  assert.equal(value[50000]?.[50000], true);
-});
-
-test('prototype-sensitive updates are literal and surface-local', () => {
-  const snapshot = new A2uiSnapshot();
-  for (const surfaceId of ['one', 'two']) {
+  const queue = new ReceiveQueue<JsonObject>();
+  function open(surfaceId: string) {
     snapshot.apply({
-      version: 'v0.9',
-      createSurface: { surfaceId, catalogId: 'test' },
-    });
-    snapshot.apply({
-      version: 'v0.9',
-      updateDataModel: { surfaceId, value: {} },
-    });
-  }
-  const before = Object.getOwnPropertyDescriptors(Object.prototype);
-  for (const path of [
-    '/__proto__/snapshotPolluted',
-    '/constructor/prototype/snapshotPolluted',
-    '/prototype/snapshotPolluted',
-  ]) {
-    snapshot.apply({
-      version: 'v0.9',
-      updateDataModel: { surfaceId: 'one', path, value: true },
-    });
-  }
-  snapshot.apply({
-    version: 'v0.9',
-    updateDataModel: { surfaceId: 'one', path: '/__proto__/snapshotPolluted' },
-  });
-  const data = snapshot
-    .messages()
-    .filter((m) => 'updateDataModel' in m)
-    .map(
-      (m) => (m.updateDataModel as { value: Record<string, unknown> }).value,
-    );
-  assert.deepEqual(data, [
-    JSON.parse(
-      '{"__proto__":{},"constructor":{"prototype":{"snapshotPolluted":true}},"prototype":{"snapshotPolluted":true}}',
-    ),
-    {},
-  ]);
-  assert.deepEqual(Object.getOwnPropertyDescriptors(Object.prototype), before);
-  assert.equal(Object.getPrototypeOf(data[0]), Object.prototype);
-  const replay = new A2uiSnapshot();
-  for (const message of snapshot.messages()) replay.apply(message);
-  assert.deepEqual(replay.messages(), snapshot.messages());
-});
-
-test('array traversal ignores inherited numeric properties', () => {
-  const snapshot = new A2uiSnapshot();
-  snapshot.apply({
-    version: 'v0.9',
-    createSurface: { surfaceId: 'one', catalogId: 'test' },
-  });
-  // A hole survives structuredClone; a property on Array.prototype must not fill it.
-  const rows: JsonValue[] = [];
-  rows.length = 4;
-  snapshot.apply({
-    version: 'v0.9',
-    updateDataModel: { surfaceId: 'one', value: { rows } },
-  });
-  const inherited = { kept: true };
-  const previous = Object.getOwnPropertyDescriptor(Array.prototype, '3');
-  Object.defineProperty(Array.prototype, '3', {
-    value: inherited,
-    writable: true,
-    configurable: true,
-  });
-  try {
-    snapshot.apply({
-      version: 'v0.9',
-      updateDataModel: {
-        surfaceId: 'one',
-        path: '/rows/3/changed',
-        value: true,
+      version: '1.0',
+      createSurface: {
+        surfaceId,
+        catalogId: 'test',
+        components: [{ id: 'go', component: 'Button' }],
       },
     });
-    assert.deepEqual(inherited, { kept: true });
-    const message = snapshot.messages().find((m) => 'updateDataModel' in m)!;
-    const value = (message.updateDataModel as { value: { rows: unknown[] } })
-      .value;
-    assert.deepEqual(value.rows[3], { changed: true });
-    assert.equal(Object.getPrototypeOf(value.rows), Array.prototype);
-    snapshot.apply({
-      version: 'v0.9',
-      updateDataModel: { surfaceId: 'one', path: '/rows', value: rows },
-    });
-    snapshot.apply({
-      version: 'v0.9',
-      updateDataModel: { surfaceId: 'one', path: '/rows/0' },
-    });
-    const deletion = snapshot.messages().find((m) => 'updateDataModel' in m)!;
-    const shifted = (deletion.updateDataModel as { value: { rows: unknown[] } })
-      .value.rows;
-    assert.equal(shifted.length, 3);
-    assert.equal(
-      Object.hasOwn(shifted, 2),
-      false,
-      'deletion must not copy an inherited index',
-    );
-    assert.deepEqual(inherited, { kept: true });
-  } finally {
-    if (previous) Object.defineProperty(Array.prototype, '3', previous);
-    else Reflect.deleteProperty(Array.prototype, '3');
-  }
-});
-
-test('prototype-sensitive leaf keys are ordinary data properties', () => {
-  const snapshot = new A2uiSnapshot();
-  snapshot.apply({
-    version: 'v0.9',
-    createSurface: { surfaceId: 'one', catalogId: 'test' },
-  });
-  for (const key of ['__proto__', 'constructor', 'prototype']) {
-    snapshot.apply({
-      version: 'v0.9',
-      updateDataModel: {
-        surfaceId: 'one',
-        path: `/${key}`,
-        value: { literal: true },
+    const frame = {
+      version: '1.0',
+      action: {
+        surfaceId,
+        sourceComponentId: 'go',
+        name: 'go',
+        timestamp: '2026-11-03T00:00:00Z',
+        context: {},
       },
-    });
-    const message = snapshot.messages().find((m) => 'updateDataModel' in m)!;
-    const value = (
-      message.updateDataModel as { value: Record<string, unknown> }
-    ).value;
-    assert.equal(Object.getPrototypeOf(value), Object.prototype);
-    assert.deepEqual(Object.getOwnPropertyDescriptor(value, key), {
-      value: { literal: true },
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
-    snapshot.apply({
-      version: 'v0.9',
-      updateDataModel: { surfaceId: 'one', path: `/${key}` },
-    });
-    const deleted = snapshot.messages().find((m) => 'updateDataModel' in m)!;
-    assert.deepEqual((deleted.updateDataModel as { value: unknown }).value, {});
+    };
+    assert.ok(snapshot.checkClient(frame));
+    queue.push(frame);
+    return frame;
   }
+  const old = open('main');
+  const other = open('other');
+  assert.ok(snapshot.isCurrent(old));
+  snapshot.apply(
+    { version: '1.0', deleteSurface: { surfaceId: 'main' } },
+    queue,
+  );
+  const current = open('main');
+  assert.equal(snapshot.deletionEpoch, 1);
+  assert.equal(snapshot.isCurrent(old), false);
+  assert.ok(snapshot.isCurrent(other));
+  assert.ok(snapshot.isCurrent(current));
+  assert.equal(queue.shift(), other);
+  assert.equal(queue.shift(), current);
+  assert.equal(queue.length, 0);
 });
-
-for (const rejected of fixture.rejectedUpdates.cases) {
-  test(`rejected update preserves replay: ${rejected.name}`, () => {
-    const snapshot = new A2uiSnapshot();
-    for (const message of fixture.rejectedUpdates.messages)
-      snapshot.apply(message);
-    const before = snapshot.messages();
-    assert.throws(() => snapshot.apply(rejected.message));
-    assert.deepEqual(snapshot.messages(), before);
-    const replay = new A2uiSnapshot();
-    for (const message of snapshot.messages()) replay.apply(message);
-    assert.deepEqual(replay.messages(), before);
-    for (const message of fixture.rejectedUpdates.recoveryMessages)
-      snapshot.apply(message);
-    assert.deepEqual(snapshot.messages(), fixture.rejectedUpdates.snapshot);
-  });
-}

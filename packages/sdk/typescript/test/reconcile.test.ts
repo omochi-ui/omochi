@@ -58,7 +58,7 @@ function declaration(value: JsonValue): Declaration {
     irVersion: '2',
     surfaceId: 'main',
     catalogId:
-      'https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json',
+      'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
     root: {
       key: 'root',
       component: 'Button',
@@ -78,7 +78,7 @@ function declaration(value: JsonValue): Declaration {
 }
 
 test('undefined reset keys match omitted keys and differ from null', () => {
-  const reconciler = new Reconciler();
+  const reconciler = new Reconciler([], '1.0');
   const render = (local: LocalDeclaration) =>
     reconciler.render({
       ...declaration('unchanged'),
@@ -86,7 +86,7 @@ test('undefined reset keys match omitted keys and differ from null', () => {
     });
   const reset: A2UIMessage[] = [
     {
-      version: 'v0.9',
+      version: '1.0',
       updateDataModel: {
         surfaceId: 'main',
         path: '/$local/form',
@@ -103,7 +103,7 @@ test('undefined reset keys match omitted keys and differ from null', () => {
 
 for (const scenario of fixture.localResetCases) {
   test(`reconciles local reset key presence: ${scenario.name}`, () => {
-    const reconciler = new Reconciler();
+    const reconciler = new Reconciler([], '1.0');
     const before = {
       ...declaration('unchanged'),
       locals: { form: scenario.before },
@@ -135,7 +135,7 @@ for (const scenario of fixture.localResetCases) {
 
 for (const scenario of fixture.cases) {
   test(`reconciles JSON types: ${scenario.name}`, () => {
-    const reconciler = new Reconciler();
+    const reconciler = new Reconciler([], '1.0');
     reconciler.render(declaration(scenario.before));
     assert.deepEqual(
       reconciler.render(declaration(scenario.after)),

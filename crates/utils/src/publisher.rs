@@ -106,8 +106,8 @@ impl Publisher {
     }
 }
 fn validate(message: &Value) -> Result<()> {
-    if !matches!(message["version"].as_str(), Some("v0.9" | "1.0")) {
-        bail!("expected A2UI 1.0 or v0.9");
+    if !matches!(message["version"].as_str(), Some("1.0")) {
+        bail!("expected A2UI 1.0");
     }
     let kinds = [
         "createSurface",
@@ -194,11 +194,11 @@ mod tests {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
     fn data(value: Value) -> Value {
-        json!({"version":"v0.9","updateDataModel":{"surfaceId":"main","path":"/","value":value}})
+        json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/","value":value}})
     }
 
     fn patch(key: &str, value: &str) -> Value {
-        json!({"version":"v0.9","updateDataModel":{"surfaceId":"main","path":format!("/{key}"),"value":value}})
+        json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":format!("/{key}"),"value":value}})
     }
 
     fn framed_size(message: &Value) -> usize {
@@ -229,7 +229,7 @@ mod tests {
                 .unwrap();
         publisher
             .publish(vec![
-                json!({"version":"v0.9","createSurface":{"surfaceId":"main","catalogId":"test"}}),
+                json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test"}}),
                 data(value),
             ])
             .await
@@ -335,10 +335,8 @@ mod tests {
         let options = LocalServerOptions::new("test").with_runtime_dir(root.path());
         let (publisher, task) = Publisher::open(options.clone()).await.unwrap();
         assert!(Publisher::open(options).await.is_err());
-        let create =
-            json!({"version":"v0.9","createSurface":{"surfaceId":"main","catalogId":"test"}});
-        let missing =
-            json!({"version":"v0.9","updateDataModel":{"surfaceId":"missing","value":{}}});
+        let create = json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test","components":[{"id":"root","component":"Button"}]}});
+        let missing = json!({"version":"1.0","updateDataModel":{"surfaceId":"missing","value":{}}});
         assert!(
             publisher
                 .publish(vec![create.clone(), missing])
@@ -346,8 +344,14 @@ mod tests {
                 .is_err()
         );
         assert_eq!(publisher.list().await.unwrap()["surfaceIds"], json!([]));
-        publisher.publish(vec![create, json!({"version":"v0.9","updateDataModel":{"surfaceId":"main","value":{"count":1}}})]).await.unwrap();
-        publisher.publish(vec![json!({"version":"v0.9","updateDataModel":{"surfaceId":"main","path":"/count","value":2}})]).await.unwrap();
+        publisher
+            .publish(vec![
+                create,
+                json!({"version":"1.0","updateDataModel":{"surfaceId":"main","value":{"count":1}}}),
+            ])
+            .await
+            .unwrap();
+        publisher.publish(vec![json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/count","value":2}})]).await.unwrap();
         let socket = tokio::net::UnixStream::connect(socket_path(&publisher.endpoint))
             .await
             .unwrap();
@@ -356,13 +360,15 @@ mod tests {
         let replay = tokio::time::timeout(std::time::Duration::from_secs(2), async {
             let first = lines.next_line().await.unwrap().unwrap();
             let second = lines.next_line().await.unwrap().unwrap();
-            (first, second)
+            let third = lines.next_line().await.unwrap().unwrap();
+            (first, second, third)
         })
         .await
         .unwrap();
         assert!(replay.0.contains("createSurface"));
-        assert!(replay.1.contains("\"count\":2"));
-        write.write_all(b"{\"version\":\"v0.9\",\"action\":{\"surfaceId\":\"main\",\"name\":\"submit\",\"context\":{}}}\n").await.unwrap();
+        assert!(replay.1.contains("updateComponents"));
+        assert!(replay.2.contains("\"count\":2"));
+        write.write_all(b"{\"version\":\"1.0\",\"action\":{\"sourceComponentId\":\"root\",\"timestamp\":\"2026-12-17T01:00:00Z\",\"surfaceId\":\"main\",\"name\":\"submit\",\"context\":{}}}\n").await.unwrap();
         assert_eq!(
             publisher
                 .events

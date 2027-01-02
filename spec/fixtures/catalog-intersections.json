@@ -15,7 +15,7 @@
           {"enum": [true, 1]}
         ]},
         "children": {"allOf": [
-          {"$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/ChildList"},
+          {"$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ChildList"},
           {"type": "object", "properties": {"marker": {"type": "string"}}, "required": ["marker"]}
         ]},
         "nested": {"type": "array", "items": {"type": "array", "items": {"allOf": [

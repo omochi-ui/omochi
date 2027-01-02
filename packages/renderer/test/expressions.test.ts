@@ -1,3 +1,4 @@
+import { A2uiButton as ButtonApi } from '@a2ui/web_core/catalogs/basic/v1';
 import assert from 'node:assert/strict';
 import { test } from '@omochi-ui/core/testing';
 import {
@@ -5,22 +6,34 @@ import {
   ComponentContext,
   DataContext,
   GenericBinder,
-  ButtonApi,
   Catalog,
   createFunctionImplementation,
   signal,
-  type A2uiClientAction,
-} from '@a2ui/web_core/v0_9';
+  type ActionPayload as A2uiClientAction,
+} from '@a2ui/web_core';
 import { z } from 'zod';
 import { resourceCatalog } from '../src/resources.js';
 import { assertResolvedInput, resolveInput } from '../src/expressions.js';
 
+function wireExpression(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(wireExpression);
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => key !== 'returnType')
+      .map(([key, item]) => [
+        key === 'path' || key === 'call' ? '@' + key : key,
+        wireExpression(item),
+      ]),
+  );
+}
 const merge = (...objects: unknown[]) => ({
   call: 'omochiMergeObjects',
   args: { objects },
   returnType: 'object',
 });
-function setup(input: unknown, catalog = resourceCatalog) {
+function setup(expression: unknown, catalog = resourceCatalog) {
+  const input = wireExpression(expression);
   const actions: A2uiClientAction[] = [];
   const errors: string[] = [];
   const processor = new MessageProcessor([catalog], (action) => {
@@ -33,11 +46,11 @@ function setup(input: unknown, catalog = resourceCatalog) {
   });
   processor.processMessages([
     {
-      version: 'v0.9',
+      version: '1.0',
       createSurface: { surfaceId: 'main', catalogId: catalog.id },
     },
     {
-      version: 'v0.9',
+      version: '1.0',
       updateComponents: {
         surfaceId: 'main',
         components: [
@@ -186,6 +199,7 @@ test('ordinary functions resolve nested arguments once and preserve model data a
   );
   const catalog = new Catalog(
     resourceCatalog.id,
+    resourceCatalog.protocolVersion,
     [...resourceCatalog.components.values()],
     [...resourceCatalog.functions.values(), echoFunction],
     resourceCatalog.themeSchema,
@@ -219,25 +233,36 @@ test('ordinary functions resolve nested arguments once and preserve model data a
     nested: { items: [3, true] },
     pathData,
     callData,
-    truthyData: false,
+    truthyData: true,
   });
   assert.deepEqual(s.errors, []);
 });
 
 test('ordinary function failures and excessive argument nesting prevent sending', async (t) => {
+  assert.throws(
+    () =>
+      setup(
+        merge({
+          allowed: { call: 'and', args: { values: { path: '/values' } } },
+        }),
+      ),
+    /and/,
+  );
   const s = setup(
-    merge({ allowed: { call: 'and', args: { values: { path: '/values' } } } }),
+    merge({
+      allowed: { call: 'and', args: { values: [{ path: '/flag' }, true] } },
+    }),
   );
   t.after(() => {
     s.binder.dispose();
     s.surface.dispose();
   });
-  s.surface.dataModel.set('/values', false);
+  s.surface.dataModel.set('/flag', undefined);
   s.click();
   await Promise.resolve();
   assert.equal(s.actions.length, 0);
   assert.ok(s.errors.some((message) => message.includes('and')));
-  s.surface.dataModel.set('/values', [true, true]);
+  s.surface.dataModel.set('/flag', true);
   s.click();
   await Promise.resolve();
   assert.deepEqual(s.actions[0]?.context.input, { allowed: true });
@@ -248,4 +273,30 @@ test('ordinary function failures and excessive argument nesting prevent sending'
     () => resolveInput(nested, s.context),
     /maximum expression depth/,
   );
+});
+
+test('1.0 boolean functions use DynamicBoolean rules for strings and validation results', async (t) => {
+  const flag = { path: '/flag' };
+  const s = setup(
+    merge({
+      all: { call: 'and', args: { values: [true, flag] } },
+      any: { call: 'or', args: { values: [false, flag] } },
+      inverse: { call: 'not', args: { value: flag } },
+    }),
+  );
+  t.after(() => {
+    s.binder.dispose();
+    s.surface.dispose();
+  });
+  for (const value of ['false', { valid: false }, 'true', { valid: true }]) {
+    s.surface.dataModel.set('/flag', value);
+    s.click();
+    await Promise.resolve();
+    const expected = typeof value === 'string' ? value === 'true' : value.valid;
+    assert.deepEqual(s.actions.pop()?.context.input, {
+      all: expected,
+      any: expected,
+      inverse: !expected,
+    });
+  }
 });

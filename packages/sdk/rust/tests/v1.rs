@@ -32,6 +32,7 @@ fn catalog_sites() {
             ("accessibility", "literal"),
             ("accessibility.label", "child"),
             ("checks", "literal"),
+            ("@checks.*.condition", "expression"),
             ("panels.*.child", "child"),
             ("panels.*.title", "expression"),
             ("action.event.context", "fields"),
@@ -1065,7 +1066,7 @@ fn v1_replay() {
             .unwrap();
     }
     fresh
-        .apply(&json!({"version":"v0.9","createSurface":{"surfaceId":"main","catalogId":"test"}}))
+        .apply(&json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test"}}))
         .unwrap();
     assert_eq!(fresh.messages().len(), 1);
 }

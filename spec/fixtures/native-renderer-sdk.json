@@ -5,43 +5,31 @@
         "input": "Done"
       },
       "name": "run",
-      "sourceComponentId": "action:run",
+      "sourceComponentId": "x616374696f6e3a72756e",
       "surfaceId": "main",
       "timestamp": "2026-08-12T00:00:00.000Z"
     },
-    "metadata": {
-      "a2uiClientDataModel": {
-        "version": "v0.9",
-        "surfaces": {
-          "main": {
-            "$local": {"next": "Done"},
-            "inputs": {}
-          }
-        }
-      }
-    },
-    "version": "v0.9"
+    "version": "1.0"
   },
   "initial": [
     {
       "createSurface": {
-        "catalogId": "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json",
-        "sendDataModel": true,
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
         "surfaceId": "main"
       },
-      "version": "v0.9"
+      "version": "1.0"
     },
     {
       "updateComponents": {
         "components": [
           {
             "component": "Text",
-            "id": "status",
+            "id": "x737461747573",
             "text": "Ready"
           },
           {
             "component": "Text",
-            "id": "action:run:label",
+            "id": "x616374696f6e3a72756e3a6c6162656c",
             "text": "Run"
           },
           {
@@ -49,20 +37,20 @@
               "event": {
                 "context": {
                   "input": {
-                    "path": "/$local/next"
+                    "@path": "/$local/next"
                   }
                 },
                 "name": "run"
               }
             },
-            "child": "action:run:label",
+            "child": "x616374696f6e3a72756e3a6c6162656c",
             "component": "Button",
-            "id": "action:run"
+            "id": "x616374696f6e3a72756e"
           },
           {
             "children": [
-              "status",
-              "action:run"
+              "x737461747573",
+              "x616374696f6e3a72756e"
             ],
             "component": "Column",
             "id": "root"
@@ -70,7 +58,7 @@
         ],
         "surfaceId": "main"
       },
-      "version": "v0.9"
+      "version": "1.0"
     },
     {
       "updateDataModel": {
@@ -83,7 +71,7 @@
           "inputs": {}
         }
       },
-      "version": "v0.9"
+      "version": "1.0"
     }
   ],
   "updates": [
@@ -92,13 +80,13 @@
         "components": [
           {
             "component": "Text",
-            "id": "status",
+            "id": "x737461747573",
             "text": "Done"
           }
         ],
         "surfaceId": "main"
       },
-      "version": "v0.9"
+      "version": "1.0"
     }
   ]
 }

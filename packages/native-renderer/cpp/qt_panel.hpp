@@ -1,22 +1,29 @@
 #pragma once
 #include "qt_media.hpp"
+#include <QAccessibleWidget>
 #include <QApplication>
+#include <QCalendarWidget>
 #include <QCheckBox>
 #include <QDateTimeEdit>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleValidator>
+#include <QKeyEvent>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPlainTextEdit>
 #include <QPointer>
+#include <QScopedValueRollback>
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QTabWidget>
+#include <QTimeZone>
 #include <QTimer>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <map>
+#include <memory>
 #include <set>
 
 namespace omochi {
@@ -51,13 +58,165 @@ inline void empty_layout(QLayout *layout) {
 }
 
 class QtPanel : public QWidget {
+  // A step can cross a daily bound before the next section can be edited.
+  // Keep explicit out-of-range input on the normal validation path.
+  class ClockEdit final : public QDateTimeEdit {
+    bool stepping = false, dateEnabled = false, timeEnabled = false;
+    std::string minimum, maximum;
+    QString suffix;
+    QDateTime committed;
+    bool clamped = false;
+
+    // Selecting the date already on screen need not emit dateTimeChanged.
+    // A refresh or focus loss alone must never confirm the projected date.
+    void confirm(QDate day) {
+      if (clamped && day == date() && !signalsBlocked())
+        submit(dateTime());
+    }
+    void keyPressEvent(QKeyEvent *event) override {
+      QDateTimeEdit::keyPressEvent(event);
+      if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)
+        confirm(date());
+    }
+
+    // Use a fixed calendar so local DST cannot shift the projected fields.
+    QDateTime editorValue(QString wall) const {
+      if (timeEnabled && !dateEnabled)
+        wall.prepend("2000-01-01T");
+      else if (dateEnabled && !timeEnabled)
+        wall += "T00:00:00";
+      return QDateTime::fromString(wall + "Z", Qt::ISODate);
+    }
+
+  public:
+    using QDateTimeEdit::QDateTimeEdit;
+    std::function<void(QDateTime)> submit;
+    void stepBy(int steps) override {
+      QScopedValueRollback<bool> guard(stepping, true);
+      QDateTimeEdit::stepBy(steps);
+    }
+    QString configure(const Json::Value &p, const Json::Value &clock) {
+      dateEnabled = flag(p, "enableDate");
+      timeEnabled = flag(p, "enableTime");
+      auto format = dateEnabled && timeEnabled ? "yyyy-MM-dd HH:mm:ss"
+                    : timeEnabled              ? "HH:mm:ss"
+                                               : "yyyy-MM-dd";
+      setVisible(dateEnabled || timeEnabled);
+      if (displayFormat() != format)
+        setDisplayFormat(format);
+      minimum = str(p, "min");
+      maximum = str(p, "max");
+      setCalendarPopup(dateEnabled);
+
+      clearMinimumDateTime();
+      clearMaximumDateTime();
+      setTimeRange(QTime(0, 0), QTime(23, 59, 59, 999));
+      suffix = qtext(clock, "suffix");
+      const auto lo = qtext(clock, "min"), hi = qtext(clock, "max");
+      // Qt disables stepping before stepBy if an intermediate clock
+      // (09:45 -> 10:45) would cross the limit (10:15). Constrain only
+      // calendar days here. Core checks the full clock for every edit.
+      auto day = [](const QString &value) {
+        return QDate::fromString(value.section('T', 0, 0), Qt::ISODate);
+      };
+      if (const auto min = day(lo); min.isValid())
+        setMinimumDate(min);
+      if (const auto max = day(hi); max.isValid())
+        setMaximumDate(max);
+      const auto selected = editorValue(qtext(clock, "value"));
+      setSpecialValueText(selected.isValid() ? QString() : " ");
+      setDateTime(selected.isValid() ? selected : minimumDateTime());
+      committed = dateTime();
+      clamped = dateEnabled && selected.isValid() && selected.date() != date();
+      if (!clamped)
+        return {};
+      auto *calendar = calendarWidget();
+      connect(calendar, &QCalendarWidget::clicked, this, &ClockEdit::confirm,
+              Qt::UniqueConnection);
+      connect(calendar, &QCalendarWidget::activated, this, &ClockEdit::confirm,
+              Qt::UniqueConnection);
+      return tr("%1 is outside the allowed range. Select a date or press Enter "
+                "to confirm %2.")
+          .arg(selected.date().toString(Qt::ISODate),
+               date().toString(Qt::ISODate));
+    }
+    std::string candidate(Panel &panel, const QDateTime &dt) const {
+      auto value = dateEnabled && timeEnabled
+                       ? dt.toString("yyyy-MM-dd'T'HH:mm:ss")
+                   : dateEnabled ? dt.date().toString(Qt::ISODate)
+                                 : dt.time().toString(Qt::ISODate);
+      if (timeEnabled)
+        value += suffix;
+      if (timeEnabled && stepping)
+        return panel.bounded_datetime(value.toStdString(), minimum, maximum);
+      return value.toStdString();
+    }
+
+    void accept(const QDateTime &dt, const std::string &next) {
+      clamped = false;
+      committed = dt;
+      if (timeEnabled && stepping) {
+        // Use the bounded wall clock without converting its zone.
+        const auto bounded = QString::fromStdString(next);
+        const int width = dateEnabled ? 19 : 8;
+        committed = editorValue(bounded.left(width));
+        const QSignalBlocker blocker(this);
+        setDateTime(committed);
+        suffix = bounded.mid(width);
+      }
+      setProperty("a2uiEditError", {});
+    }
+
+    void reject(const std::string &error) {
+      setProperty("a2uiEditError", QString::fromStdString(error));
+      const QSignalBlocker blocker(this);
+      setDateTime(committed);
+    }
+  };
+
+  // Hide the whole accessible subtree without changing painting, focus,
+  // or the widget-specific interfaces of visible controls.
+  class AccessibleGroup final : public QAccessibleWidget {
+    bool hidden() const {
+      return widget()->property("accessibilityHidden").toBool();
+    }
+
+  public:
+    explicit AccessibleGroup(QWidget *widget) : QAccessibleWidget(widget) {}
+    QAccessible::State state() const override {
+      auto result = QAccessibleWidget::state();
+      if (hidden())
+        result.invisible = true;
+      return result;
+    }
+    int childCount() const override {
+      return hidden() ? 0 : QAccessibleWidget::childCount();
+    }
+    QAccessibleInterface *child(int index) const override {
+      return hidden() ? nullptr : QAccessibleWidget::child(index);
+    }
+    int indexOfChild(const QAccessibleInterface *item) const override {
+      return hidden() ? -1 : QAccessibleWidget::indexOfChild(item);
+    }
+    QAccessibleInterface *focusChild() const override {
+      return hidden() ? nullptr : QAccessibleWidget::focusChild();
+    }
+    QAccessibleInterface *childAt(int x, int y) const override {
+      return hidden() ? nullptr : QAccessibleWidget::childAt(x, y);
+    }
+  };
+
   struct Slot {
     QPointer<QWidget> wrapper, control;
+    // A recycled editor dispatches through its current callback. A widget
+    // awaiting deleteLater keeps its own expired key.
+    std::shared_ptr<std::string> callback_key = std::make_shared<std::string>();
     QLabel *label{}, *error{};
     QBoxLayout *body{};
     QDialog *dialog{};
     QLineEdit *filter{};
     QString type;
+    QString announcement;
   };
   Panel &panel;
   std::string surface;
@@ -73,9 +232,10 @@ class QtPanel : public QWidget {
     if (widget && (widget->focusPolicy() & Qt::TabFocus))
       order.push_back(widget);
   }
-  void edit(const std::string &key, const Json::Value &value) {
-    if (panel.edit_instance(surface, key, json_wire(value)))
-      schedule_refresh();
+  bool edit(std::string &key, const Json::Value &value) {
+    const bool accepted = panel.edit_and_rebind(surface, key, json_wire(value));
+    schedule_refresh();
+    return accepted;
   }
   void schedule_refresh() {
     if (pending)
@@ -110,7 +270,7 @@ class QtPanel : public QWidget {
   QWidget *render(const Json::Value &node, QWidget *parent) {
     if (node.isNull() || node["kind"] == "Missing")
       return nullptr;
-    const auto kind = str(node, "kind"), key = str(node, "key");
+    const auto kind = str(node, "kind"), key = view_key(node);
     const auto &p = node["props"], &children = node["children"];
     auto &slot = slots_[key];
     QString type = QString::fromStdString(kind);
@@ -121,11 +281,14 @@ class QtPanel : public QWidget {
       slot.wrapper->deleteLater();
       slot = {};
     }
+    *slot.callback_key = str(node, "key");
     live.insert(key);
     const bool fresh = !slot.wrapper;
     if (fresh) {
       slot.type = type;
       slot.wrapper = new QWidget(parent);
+      QAccessible::registerAccessibleInterface(
+          new AccessibleGroup(slot.wrapper));
       slot.wrapper->setObjectName(QString::fromStdString(key));
       slot.wrapper->setProperty("componentId", qtext(node, "id"));
       auto *outer = new QVBoxLayout(slot.wrapper);
@@ -136,7 +299,7 @@ class QtPanel : public QWidget {
       slot.label = new QLabel(slot.wrapper);
       slot.label->setTextFormat(Qt::PlainText);
       outer->addWidget(slot.label);
-      slot.control = make_control(slot, kind, key);
+      slot.control = make_control(slot, kind);
       outer->addWidget(slot.control);
       slot.error = new QLabel(slot.wrapper);
       slot.error->setTextFormat(Qt::PlainText);
@@ -145,6 +308,18 @@ class QtPanel : public QWidget {
     }
     if (slot.wrapper->parentWidget() != parent)
       slot.wrapper->setParent(parent);
+    const auto &a11y = p["accessibility"];
+    // The modal uses this same control for its trigger.
+    const bool hidden =
+        flag(a11y, "hidden") ||
+        (kind == "Modal" &&
+         flag(children[0u]["props"]["accessibility"], "hidden"));
+    if (hidden != slot.wrapper->property("accessibilityHidden").toBool()) {
+      slot.wrapper->setProperty("accessibilityHidden", hidden);
+      QAccessibleEvent event(slot.wrapper, hidden ? QAccessible::ObjectHide
+                                                  : QAccessible::ObjectShow);
+      QAccessible::updateAccessibility(&event);
+    }
     auto *control = slot.control.data();
     const auto label = qtext(p, "label");
     bool show_label = !label.isEmpty() && kind != "CheckBox";
@@ -153,13 +328,24 @@ class QtPanel : public QWidget {
       slot.label->setText(label);
       slot.label->setBuddy(control);
     }
+    const QSignalBlocker blocker(control);
     QStringList errors;
+    if (kind == "DateTimeInput") {
+      auto *date = static_cast<ClockEdit *>(control);
+      if (auto notice = date->configure(p, node["clock"]); !notice.isEmpty())
+        errors << notice;
+    }
+    if (auto error = control->property("a2uiEditError"); error.isValid()) {
+      errors << error.toString();
+      control->setProperty("a2uiEditError", {});
+    }
     for (const auto &msg : node["errors"])
       if (msg.isString())
         errors << QString::fromStdString(msg.asString());
+    for (const auto &notice : node["notices"])
+      errors << qtext(notice, "message");
     slot.error->setText(errors.join('\n'));
     slot.error->setVisible(!errors.empty());
-    const auto &a11y = p["accessibility"];
     control->setAccessibleName(
         qtext(a11y, "label").isEmpty() ? label : qtext(a11y, "label"));
     auto description = qtext(a11y, "description");
@@ -167,7 +353,6 @@ class QtPanel : public QWidget {
       description = qtext(p, "description");
     control->setAccessibleDescription(
         description + (errors.empty() ? QString() : " " + errors.join(' ')));
-    const QSignalBlocker blocker(control);
     if (kind == "TextField" || kind == "Slider" || kind == "ChoicePicker" ||
         kind == "CheckBox" || kind == "DateTimeInput")
       control->setEnabled(flag(node, "enabled"));
@@ -186,7 +371,7 @@ class QtPanel : public QWidget {
     } else if (kind == "Icon" || kind == "Image") {
       static_cast<QtImage *>(control)->configure(p, kind == "Icon");
     } else if (kind == "AudioPlayer" || kind == "Video") {
-      static_cast<QtPlayer *>(control)->configure(qtext(p, "url"));
+      static_cast<QtPlayer *>(control)->configure(p);
     } else if (kind == "Row" || kind == "Column" || kind == "Card" ||
                kind == "List") {
       const bool horizontal =
@@ -197,15 +382,23 @@ class QtPanel : public QWidget {
     } else if (kind == "Button" || kind == "Modal") {
       auto *button = static_cast<QPushButton *>(control);
       const auto &trigger = children[0u];
+      if (kind == "Modal" && !hidden && button->accessibleName().isEmpty())
+        button->setAccessibleName(
+            qtext(trigger["props"]["accessibility"], "label"));
       const auto &child = kind == "Modal" && trigger["kind"] == "Button"
                               ? trigger["children"][0u]
                               : trigger;
-      const bool plain = child.isNull() || (child["kind"] == "Text" &&
-                                            styled_html(child).isEmpty());
+      // Qt falls back to QPushButton::text() when its accessible name
+      // is empty. Keep hidden captions in their own visual-only subtree.
+      const bool hiddenCaption =
+          flag(child["props"]["accessibility"], "hidden");
+      const bool plain =
+          child.isNull() || (child["kind"] == "Text" && !hiddenCaption &&
+                             styled_html(child).isEmpty());
       QString text =
           plain ? QString::fromStdString(visible_text(child)) : QString();
       button->setText(text.replace("&", "&&"));
-      if (button->accessibleName().isEmpty())
+      if (!hiddenCaption && button->accessibleName().isEmpty())
         button->setAccessibleName(QString::fromStdString(visible_text(child)));
       empty_layout(slot.body);
       QWidget *content = nullptr;
@@ -269,6 +462,7 @@ class QtPanel : public QWidget {
     } else if (kind == "TextField") {
       if (auto *field = qobject_cast<QLineEdit *>(control)) {
         auto variant = str(p, "variant");
+        field->setPlaceholderText(qtext(p, "placeholder"));
         field->setEchoMode(variant == "obscured" ? QLineEdit::Password
                                                  : QLineEdit::Normal);
         field->setInputMethodHints(
@@ -280,6 +474,7 @@ class QtPanel : public QWidget {
           field->setText(qtext(p, "value"));
       } else {
         auto *multiline = static_cast<QPlainTextEdit *>(control);
+        multiline->setPlaceholderText(qtext(p, "placeholder"));
         if (multiline->toPlainText() != qtext(p, "value"))
           multiline->setPlainText(qtext(p, "value"));
       }
@@ -294,51 +489,42 @@ class QtPanel : public QWidget {
       double lo = number(p, "min"), hi = number(p, "max", 1);
       slider->setProperty("minimumValue", lo);
       slider->setProperty("maximumValue", hi);
-      slider->setValue(
-          hi > lo
-              ? int(10000 *
-                    std::clamp((number(p, "value") - lo) / (hi - lo), 0., 1.))
-              : 0);
+      slider->setRange(0, static_cast<int>(std::min(
+                              number(p, "steps", 10000),
+                              double(std::numeric_limits<int>::max()))));
+      double position = 0;
+      if (hi > lo) {
+        const double value = std::clamp(number(p, "value"), lo, hi);
+        const double scale = std::isfinite(hi - lo) ? 1. : .5;
+        position = (value * scale - lo * scale) / (hi * scale - lo * scale);
+      }
+      slider->setValue(int(std::round(slider->maximum() * position)));
       focusable(slider);
     } else if (kind == "ChoicePicker") {
-      configure_choices(slot, p, key);
+      configure_choices(slot, p);
     } else if (kind == "DateTimeInput") {
-      auto *date = static_cast<QDateTimeEdit *>(control);
-      bool d = flag(p, "enableDate"), t = flag(p, "enableTime");
-      auto format = d && t ? "yyyy-MM-dd HH:mm:ss"
-                    : t    ? "HH:mm:ss"
-                           : "yyyy-MM-dd";
-      date->setVisible(d || t);
-      date->setDisplayFormat(format);
-      date->setCalendarPopup(d);
-      date->setProperty("a2uiEnableDate", d);
-      date->setProperty("a2uiEnableTime", t);
-      date->clearMinimumDateTime();
-      date->clearMaximumDateTime();
-      auto input = [&](QString str) {
-        if (d && t)
-          return QDateTime::fromString(str, Qt::ISODate);
-        if (t)
-          return QDateTime(QDate(2000, 1, 1),
-                           QTime::fromString(str, Qt::ISODate));
-        return QDateTime(QDate::fromString(str, Qt::ISODate), QTime(0, 0));
-      };
-      auto min = input(qtext(p, "min")), max = input(qtext(p, "max")),
-           selected = input(qtext(p, "value"));
-      if (min.isValid())
-        date->setMinimumDateTime(min);
-      if (max.isValid())
-        date->setMaximumDateTime(max);
-      if (selected.isValid())
-        date->setDateTime(selected);
-      else {
-        date->setSpecialValueText(" ");
-        date->setDateTime(date->minimumDateTime());
-      }
-      if (selected.isValid())
-        date->setSpecialValueText({});
-      focusable(date);
+      focusable(control);
     }
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    // Announce changed content once. Never include editable text, which
+    // can contain obscured input.
+    QStringList parts{control->accessibleName(),
+                      QString::fromStdString(visible_text(node)),
+                      control->accessibleDescription()};
+    parts.removeAll(QString());
+    parts.removeDuplicates();
+    const auto announcement = parts.join(' ');
+    const auto mode = str(a11y, "live");
+    if (!fresh && !hidden && !announcement.isEmpty() &&
+        announcement != slot.announcement &&
+        (mode == "polite" || mode == "assertive")) {
+      QAccessibleAnnouncementEvent event(control, announcement);
+      if (mode == "assertive")
+        event.setPoliteness(QAccessible::AnnouncementPoliteness::Assertive);
+      QAccessible::updateAccessibility(&event);
+    }
+    slot.announcement = announcement;
+#endif
     return slot.wrapper;
   }
 
@@ -382,8 +568,8 @@ class QtPanel : public QWidget {
       layout->addStretch(1);
   }
 
-  QWidget *make_control(Slot &slot, const std::string &kind,
-                        const std::string &key) {
+  QWidget *make_control(Slot &slot, const std::string &kind) {
+    auto key = slot.callback_key;
     auto *parent = slot.wrapper.data();
     if (kind == "Text") {
       auto *label = new QLabel(parent);
@@ -440,7 +626,7 @@ class QtPanel : public QWidget {
                 [this] { schedule_refresh(); });
       } else
         connect(button, &QPushButton::clicked, this, [this, key] {
-          if (auto action = panel.activate_instance(surface, key))
+          if (auto action = panel.activate_instance(surface, *key))
             send(*action);
         });
       return button;
@@ -449,7 +635,7 @@ class QtPanel : public QWidget {
       if (slot.type.endsWith("/long")) {
         auto *edit = new QPlainTextEdit(parent);
         connect(edit, &QPlainTextEdit::textChanged, this, [this, key, edit] {
-          this->edit(key, edit->toPlainText().toStdString());
+          this->edit(*key, edit->toPlainText().toStdString());
         });
         return edit;
       }
@@ -457,22 +643,23 @@ class QtPanel : public QWidget {
       new QDoubleValidator(edit);
       connect(
           edit, &QLineEdit::textEdited, this,
-          [this, key](const QString &v) { this->edit(key, v.toStdString()); });
+          [this, key](const QString &v) { this->edit(*key, v.toStdString()); });
       return edit;
     }
     if (kind == "CheckBox") {
       auto *check = new QCheckBox(parent);
       connect(check, &QCheckBox::toggled, this,
-              [this, key](bool b) { edit(key, b); });
+              [this, key](bool b) { edit(*key, b); });
       return check;
     }
     if (kind == "Slider") {
       auto *slider = new QSlider(Qt::Horizontal, parent);
-      slider->setRange(0, 10000);
       connect(slider, &QSlider::valueChanged, this, [this, key, slider](int x) {
         auto lo = slider->property("minimumValue").toDouble(),
              hi = slider->property("maximumValue").toDouble();
-        edit(key, lo + (hi - lo) * x / 10000.);
+        const double fraction = double(x) / slider->maximum();
+        if (hi >= lo)
+          edit(*key, std::clamp(lo * (1. - fraction) + hi * fraction, lo, hi));
       });
       return slider;
     }
@@ -504,7 +691,7 @@ class QtPanel : public QWidget {
                 } else
                   values.append(
                       item->data(Qt::UserRole).toString().toStdString());
-                edit(key, values);
+                edit(*key, values);
               });
       connect(list, &QListWidget::itemClicked, list,
               [list](QListWidgetItem *item) {
@@ -516,23 +703,26 @@ class QtPanel : public QWidget {
       return container;
     }
     if (kind == "DateTimeInput") {
-      auto *picker = new QDateTimeEdit(parent);
-      connect(picker, &QDateTimeEdit::dateTimeChanged, this,
-              [this, key, picker](QDateTime dt) {
-                bool d = picker->property("a2uiEnableDate").toBool(),
-                     t = picker->property("a2uiEnableTime").toBool();
-                auto value = d && t ? dt.toString(Qt::ISODate)
-                             : d    ? dt.date().toString(Qt::ISODate)
-                                    : dt.time().toString(Qt::ISODate);
-                edit(key, value.toStdString());
-              });
+      auto *picker = new ClockEdit(parent);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
+      picker->setTimeZone(QTimeZone::UTC);
+#else
+      picker->setTimeSpec(Qt::UTC);
+#endif
+      picker->submit = [this, key, picker](QDateTime dt) {
+        const auto next = picker->candidate(panel, dt);
+        if (edit(*key, next))
+          picker->accept(dt, next);
+        else
+          picker->reject(panel.edit_error());
+      };
+      connect(picker, &QDateTimeEdit::dateTimeChanged, this, picker->submit);
       return picker;
     }
     return new QWidget(parent);
   }
 
-  void configure_choices(Slot &slot, const Json::Value &p,
-                         const std::string &) {
+  void configure_choices(Slot &slot, const Json::Value &p) {
     auto *list = slot.control->findChild<QListWidget *>();
     const QSignalBlocker block(list);
     bool chips = p["displayStyle"] == "chips",

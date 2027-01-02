@@ -79,7 +79,7 @@ closes the pipe, the exporter stops sending updates and training continues.
 Calling `close()` removes the run’s surfaces from the stream so another run
 can publish to the same renderer.
 
-**Renderer contract.** A2UI v0.9 Basic Catalog. Every surface uses Column and
+**Renderer contract.** A2UI 1.0 Basic Catalog. Every surface uses Column and
 Text with literal values. There are no data references or Actions. SDK
 component updates carry subsequent samples. GPU availability can create or
 delete its surface during a run.

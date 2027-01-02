@@ -46,15 +46,23 @@ async function roundTrip() {
         m.createSurface?.surfaceId.endsWith('~python-example/main'),
       ),
     );
-    const surfaceId = messages.find((m) => m.createSurface).createSurface
-      .surfaceId;
+    const { surfaceId } = messages.find((m) =>
+      m.createSurface?.surfaceId.endsWith('~python-example/main'),
+    ).createSurface;
+    const runButton = () =>
+      messages
+        .map((m) => m.updateComponents ?? m.createSurface)
+        .filter((update) => update?.surfaceId === surfaceId)
+        .flatMap((update) => update.components ?? [])
+        .find((node) => node.action?.event?.name === 'run');
+    await wait(() => !!runButton());
     await wait(() => JSON.stringify(messages).includes('Hello'));
     socket.send(
       JSON.stringify({
-        version: 'v0.9',
+        version: '1.0',
         action: {
           surfaceId,
-          sourceComponentId: 'root',
+          sourceComponentId: runButton().id,
           timestamp: new Date().toISOString(),
           name: 'run',
           context: { input: { temperature } },

@@ -14,14 +14,14 @@ async fn update_through_action(
     sequence: u64,
 ) {
     hub.action(
-        json!({"version":"v0.9","action":{"surfaceId":surface,"name":"click","sequence":sequence}}),
+        json!({"version":"1.0","action":{"sourceComponentId":"root","timestamp":"2026-12-17T01:00:00Z","context":{"sequence":sequence},"surfaceId":surface,"name":"click"}}),
     )
     .await
     .unwrap();
     let action: Value = serde_json::from_str(&sdk.next().await.unwrap().unwrap()).unwrap();
     assert_eq!(action["action"]["surfaceId"], "main");
-    assert_eq!(action["action"]["sequence"], sequence);
-    sdk.send(json!({"version":"v0.9","updateDataModel":{"surfaceId":"main","path":"/","value":{"sequence":sequence}}}).to_string())
+    assert_eq!(action["action"]["context"]["sequence"], sequence);
+    sdk.send(json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/","value":{"sequence":sequence}}}).to_string())
         .await.unwrap();
     // This acknowledged update is the boundary: no intervening replay or delete
     // may appear, and the retained snapshot must contain the same update.
@@ -29,7 +29,7 @@ async fn update_through_action(
     assert_eq!(update["updateDataModel"]["surfaceId"], surface);
     assert_eq!(update["updateDataModel"]["value"]["sequence"], sequence);
     let snapshot = hub.subscribe().await.snapshot;
-    assert_eq!(snapshot.len(), 2);
+    assert_eq!(snapshot.len(), 3);
     assert_eq!(
         snapshot
             .iter()
@@ -59,7 +59,7 @@ async fn unix_and_registered_iroh_share_services_and_fail_over_after_cleanup() {
         let (sdk, _) = listener.accept().await.unwrap();
         let mut sdk = Framed::new(sdk, LinesCodec::new());
         sdk.send(
-            json!({"version":"v0.9","createSurface":{"surfaceId":"main","catalogId":"test"}})
+            json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test","components":[{"id":"root","component":"Button"}]}})
                 .to_string(),
         )
         .await
@@ -112,6 +112,10 @@ async fn unix_and_registered_iroh_share_services_and_fail_over_after_cleanup() {
         let route = format!("{node}~app");
         assert_eq!(
             subscription.events.recv().await.unwrap()["createSurface"]["surfaceId"],
+            surface
+        );
+        assert_eq!(
+            subscription.events.recv().await.unwrap()["updateComponents"]["surfaceId"],
             surface
         );
         let original_epoch = hub.state.lock().await.channels[&route].epoch;
@@ -196,6 +200,10 @@ async fn unix_and_registered_iroh_share_services_and_fail_over_after_cleanup() {
         );
         assert_eq!(
             subscription.events.recv().await.unwrap()["createSurface"]["surfaceId"],
+            surface
+        );
+        assert_eq!(
+            subscription.events.recv().await.unwrap()["updateComponents"]["surfaceId"],
             surface
         );
         assert_eq!(

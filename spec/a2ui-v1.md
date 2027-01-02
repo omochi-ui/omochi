@@ -31,13 +31,51 @@ After substituting a2ui_flutter/a2ui_flutter.dart for genui/genui.dart,
 Port SurfaceController, ChatMessage, Surface and client functions to the new
 Core and Flutter APIs. Include integration tests and custom widgets in the port.
 
-Keep v0.9 as the default until both renderers, the three SDKs and native
-transport pass mixed-version, replay and authorization tests.
+## Breaking change and rollout
+
+TypeScript, Python, Rust, native utilities, Gateway, Hub, Web and Flutter
+support only the wire version `"1.0"`. A v0.9 frame is rejected, including
+when it targets a live 1.0 surface. There is no fallback or negotiation.
+
+The native Panel and plugin paths in [PR #43](https://github.com/omochi-ui/omochi/pull/43)
+speak only v0.9 variants. Upgrade the native host, the plugin and their
+publishers together, including the return path for Actions.
+
+For Web and Flutter, first deploy the dual-version SDKs, Gateway, Hub and
+renderers from #43. Switch each producer to 1.0 once every consumer of
+its surfaces accepts 1.0. Then deploy the 1.0-only release.
+Remove explicit legacy version settings. A rollback to v0.9 requires
+compatible binaries on both sides. Reconnect services to recreate their
+surfaces after changing versions.
+
+SDK declarations keep IR v2. The standard catalog ID and generated common
+type references now use `v1_0`. Regenerate custom catalog bindings and
+check their renderer implementations. For hand-written messages, use
+`https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json` for Basic.
+
+| Consumer | Released support | Omochi adapters and limits |
+| --- | --- | --- |
+| Native Gateway v4, Hub and browser transport | 1.0 | Route by surface version, validate before replay and preserve resource leases |
+| Web Core 0.18.0, React 0.17.1, Markdown-it 0.2.6 | 1.0 | Restore missing-reference checks, inline nulls and local drafts. Basic Buttons omit a null `context.input` and retain other context fields. A missing input resolves to null in the handler. |
+| a2ui_core 0.11.0, a2ui_flutter 0.7.0, material_ui 1.14.0 | 1.0 | Replace GenUI controllers and widgets, preserve keyed templates, adapt validation, actions and resource access |
+
+Web hosts should pass each update once to `renderer.apply()` and remove any
+separate data patch handler and the old delegation option.
+
+Bind submitted fields explicitly in event context. A 1.0 action omits the
+legacy full-model metadata. Text headings and List styles use
+`@metadata.extensions.omochiHeading` and `omochiListStyle`. TextField
+requires a value and regex validation uses `@checks`. These presentation
+extensions may be ignored by other renderers.
+
+Check the shared dashboard with `bun run test:dashboard-sharing`, the CLI
+with `bun run test:native-renderer` and a Python form with
+`bun run test:python-renderer`. Run `flutter test` from `apps/mobile` with
+the native bridge built as described in the [mobile README](../apps/mobile/README.md).
 
 ## Supported profile
 
-A service selects one explicit wire version. Each active surface keeps the
-version of its create message. A new generation may reuse a deleted ID.
+Use `"1.0"` on every message. A new generation may reuse a deleted ID.
 Reject an active duplicate, a mismatched update or action, and unknown
 versions. A 1.0 delete for an absent surface has no effect. Do not translate
 between versions in Gateway v4 or change resources/1. Route client events
@@ -55,8 +93,7 @@ Pong does not acknowledge a UI update. On close code 1012, reconnect and
 render the fresh snapshot for all surfaces on that socket. Discard pending
 actions from the old connection, including clicks waiting for a new render.
 
-Use one default catalog per surface. Translate the standard v0.9 catalog ID
-to the pinned Basic Catalog for 1.0. Keep custom catalog IDs distinct.
+Use one default catalog per surface. Use the pinned Basic Catalog by default. Keep custom catalog IDs distinct.
 Use the existing child ID, child list, template and event structures.
 Do not accept reverse RPC, partial messages or cross-catalog dispatch as
 part of this profile.
@@ -64,8 +101,7 @@ part of this profile.
 ### Rust button migration
 
 The Rust `ButtonProps` struct is an exception to the public API compatibility
-goal in [#13](https://github.com/omochi-ui/omochi/issues/13). This change applies
-to both wire versions during the transition. The child and action are required,
+goal in [#13](https://github.com/omochi-ui/omochi/issues/13). The child and action are required,
 so replace `action: Some(...)` and `..Default::default()` with the constructor.
 Set optional properties on the returned button.
 
@@ -108,6 +144,12 @@ Convert bindings and calls only at expression sites. Escape literal keys
 beginning with @ by adding one @. Do not rewrite template paths, model
 paths or arbitrary model values. Strip returnType only from calls.
 Use the common @accessibility, @metadata and @checks properties.
+Generated catalogs can supply `@checks` and `@accessibility` directly.
+The SDK rejects two spellings of the same common attribute on one node.
+If the catalog declares its own `checks` property, it is independent of
+`@checks` and both may appear together. The same rule applies to a
+catalog-defined `accessibility` and the common `@accessibility`.
+
 A Basic check condition must return a boolean or a validation result.
 Reject a top-level omochiMergeObjects when its operands cannot supply a
 single boolean valid property. A binding may supply that property at
@@ -118,14 +160,23 @@ boolean check (`not` of the inverted result). Append one failing check per
 valid. Reject errors paired with an explicit true result. Use `checks` for
 validation that must change as the user edits a field.
 
+Web and Flutter display plain Text literally. Set
+`@metadata.extensions.omochiMarkdown` to true to render Markdown.
+Markdown image syntax also enables this mode for existing producers unless the extension is explicitly false, as it is for command output and watch diffs.
+Image requests use the same scoped resolver as Image components.
+
 ### State
 
 Require value on 1.0 updates. Preserve inline null fields and interpret a
 non-root null patch as deletion. Use object roots and replace arrays as a
 unit for deletions. Reject invalid indices before allocation. Validate a
 candidate before publishing or notifying. Reset only the changed local
-key and preserve drafts on other keys. Keep the v0.9 distinction between
-an absent value and an explicit null.
+key and preserve drafts on other keys. For an explicit null field or
+empty key, replace its containing object. Reject a diff that would require
+replacing the entire model, all local drafts, or an unchanged input to preserve
+such a field. Literal JSON keys are preserved in values, but Gateway v4
+forbids the path segments `__proto__`, `constructor` and `prototype`.
+SDKs reject these patches before committing their reconciliation state.
 
 Basic template expansion checks row keys and the composed segment depth of
 relative bindings against the candidate model. Paths may contain up to 127
@@ -167,7 +218,8 @@ not confirm values. Never replay Actions on reconnect.
 
 The shared [date and time cases](fixtures/a2ui-v1/datetime-limits.json)
 cover inclusive bounds. Validate the actual calendar date before comparing
-it. A date-only control uses the written calendar day and ignores time-only
+it. When neither flag is enabled, including when both are omitted,
+render and validate a date-only control. A date-only control uses the written calendar day and ignores time-only
 limits. A date-only bound covers the entire day. A time-only bound recurs
 daily. Interpret a bound without an offset on the editor's clock. Convert
 explicit offsets to that clock and preserve the selected offset on edits.
@@ -180,11 +232,25 @@ confirmed and edited parent, retaining list length edits. Drop differences
 that disappear. Deletion removes local-only containers but preserves
 server siblings and explicit nulls. Replacing a root clears all drafts.
 Changing a record's confirmed string or numeric id invalidates edits for
-that record, including a locally edited id. Treat ID removal as a change. Never follow a row to another
-position, even when multiple rows have the same ID. For anonymous rows preserve siblings across leaf patches. If an update
-makes two anonymous records identical, invalidate edits on both. Always
-use the full confirmed row to check a reconnect. A map key identifies its
-row. Keep edits across component-only transitions and reset only explicitly
+that record, including a locally edited id. Treat ID removal as a change. Never
+follow a row to another position, even when multiple rows have the same
+ID. For anonymous rows preserve siblings across leaf patches. If an
+update makes two anonymous records identical, invalidate edits on both.
+Check for collisions in the confirmed model and after recomposing the
+displayed model. This includes drafts that become visible or are withdrawn
+after a write, a template rebind, or a partial reconnect restore. Compare
+the displayed owners before and after each transition. A scalar row belongs
+to its displayed value. Suspending a row's own write preserves that write
+for its original owner. External inputs follow the displayed value, including
+when an edit reappears and fills an array vacancy. On reconnect check for
+new duplicate rows in both the confirmed and displayed models.
+Capture temporary IDs only while visible, and
+cancel unfinished interactions if any enclosing record on the input path
+changes identity. On reconnect also check the full confirmed row. A map key identifies its
+row. A child write that populates a null map value preserves that key's
+owner, including a hidden template registered from the row. A child write
+that fills a vacant array position retires the prior row's external
+drafts and asynchronous callbacks. Keep edits across component-only transitions and reset only explicitly
 updated local keys. A delayed write to the same path is authoritative
 because the protocol has no per-edit acknowledgement.
 
@@ -198,6 +264,26 @@ models, edit is local, server is an update body without surfaceId, display
 is the visible model and input is the expected Save payload for @path "/"
 unless inputPath chooses a narrower reference. A blocked step gives the
 reason that no Action may be emitted. Local edit null deletes a property.
+
+When testing the sparse list confirmation in [data-model.json](fixtures/a2ui-v1/data-model.json),
+replay `initialMessages` and enter `Tea` in SKU (row index 3). Enter
+`Edited` in the Name field of the first gap (row index 1), then replay
+only `messages`. The `edit` entries describe
+local input for SDK simulations. Including them in server replay would
+incorrectly confirm the drafts. Click Save once and check the entire typed
+row array, including the remaining null row.
+
+The [native draft tests](../packages/native-renderer/core/tests/drafts.rs)
+also cover changes of owner, rejected updates and changing constraints
+after closing an editor. From the repository root, with the mobile test
+bridge configured, run the following checks.
+
+```sh
+bun run build:web
+bun tests/browser/a2ui-v1.mjs
+(cd apps/mobile && flutter test --no-pub test/draft_state_test.dart test/native_forms_test.dart test/v1_test.dart)
+cargo test --locked --manifest-path packages/native-renderer/Cargo.toml -p omochi-renderer-core -p omochi-renderer-ffi -p omochi-renderer-egui
+```
 
 ### Ownership across templates
 
@@ -222,7 +308,11 @@ becomes a map.
 Invalidate the edit if any owning row is replaced, removed or made
 ambiguous, even while its editor is hidden. Apply the same checks to
 ancestors of the write target. Reassigning the template to another
-collection invalidates ownership. Hiding the form alone does not.
+collection invalidates ownership. Hiding the form alone does not. A temporary
+ID written by another row can roll back. Drafts owned by the confirmed row
+can be restored on rollback and are excluded from the projection while the
+temporary ID is displayed. Retire an in-progress interaction when the
+displayed identity it started on changes.
 A standalone editor may explicitly replace a draft at the same path
 for the same confirmed record. Never merge conflicting parent and child
 edits across rows, or implicitly transfer an edit to a different row.

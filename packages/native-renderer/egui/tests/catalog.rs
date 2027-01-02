@@ -11,7 +11,7 @@ struct Screen {
 impl Screen {
     fn new() -> Self {
         let fixture: Value = serde_json::from_str(include_str!(
-            "../../../../spec/fixtures/native-renderer-v0.9.1.json"
+            "../../../../spec/fixtures/native-renderer-1.0.json"
         ))
         .unwrap();
         let mut panel = Panel::default();
@@ -50,30 +50,124 @@ impl Screen {
             })
             .collect();
     }
-    fn click(&mut self, label: &str) {
-        let pos = self
-            .labels
+    fn position(&self, label: &str) -> Pos2 {
+        self.labels
             .iter()
             .find(|(text, _)| text == label)
             .unwrap_or_else(|| panic!("missing {label} in {:?}", self.labels))
-            .1;
-        for pressed in [true, false] {
-            self.frame(vec![
-                Event::PointerMoved(pos),
-                Event::PointerButton {
-                    pos,
-                    button: PointerButton::Primary,
-                    pressed,
-                    modifiers: Modifiers::NONE,
-                },
-            ]);
-        }
+            .1
+    }
+    fn pointer(&mut self, pos: Pos2, pressed: bool) {
+        self.frame(vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            },
+        ]);
+    }
+    fn click(&mut self, label: &str) {
+        let pos = self.position(label);
+        self.pointer(pos, true);
+        self.pointer(pos, false);
         self.frame(vec![]);
     }
     fn has(&self, label: &str) -> bool {
         self.labels.iter().any(|(s, _)| s == label)
     }
 }
+#[test]
+fn accesskit_inherits_hidden_and_updates_live_regions() {
+    use egui::accesskit::Live;
+    use serde_json::json;
+    let mut screen = Screen::new();
+    screen.ctx.enable_accesskit();
+    for (hidden, mode, expected) in [
+        (true, "polite", None),
+        (false, "polite", Some(Live::Polite)),
+        (false, "assertive", Some(Live::Assertive)),
+        (false, "off", Some(Live::Off)),
+    ] {
+        screen
+            .panel
+            .apply(&json!({"version":"1.0","updateComponents":{
+                "surfaceId":"main","components":[
+                    {"id":"root","component":"Column","children":["status"],
+                        "@accessibility":{"label":"Group","hidden":hidden,"live":mode}},
+                    {"id":"status","component":"Text","text":"Ready",
+                        "@accessibility":{"label":"Status","hidden":false}}
+                ]
+            }}))
+            .unwrap();
+        let mut output = screen.ctx.run_ui(Default::default(), |ui| {
+            show(ui, &screen.panel, "main");
+        });
+        output.textures_delta.clear();
+        let update = output.platform_output.accesskit_update.unwrap();
+        for name in ["Group", "Status"] {
+            let mut nodes = update
+                .nodes
+                .iter()
+                .map(|(_, node)| node)
+                .filter(|node| node.label() == Some(name))
+                .peekable();
+            assert!(nodes.peek().is_some(), "{name}");
+            for node in nodes {
+                assert_eq!(node.is_hidden(), hidden, "{name}");
+                assert_eq!(node.live(), expected, "{name}");
+            }
+        }
+    }
+}
+
+#[test]
+fn button_keeps_hidden_caption_visible_without_using_it_as_an_accesskit_label() {
+    use serde_json::json;
+    let mut screen = Screen::new();
+    screen.ctx.enable_accesskit();
+    for (hidden, attributes, expected) in [
+        (true, json!({}), None),
+        (true, json!({"label":"Save"}), Some("Save")),
+        (false, json!({}), Some("補足")),
+    ] {
+        screen
+            .panel
+            .apply(&json!({"version":"1.0","updateComponents":{
+                "surfaceId":"main","components":[
+                    {"id":"root","component":"Button","child":"aux","@accessibility":attributes,
+                     "action":{"event":{"name":"send"}}},
+                    {"id":"aux","component":"Text","text":"補足","@accessibility":{"hidden":hidden}}
+                ]
+            }}))
+            .unwrap();
+        let mut output = screen.ctx.run_ui(Default::default(), |ui| {
+            show(ui, &screen.panel, "main");
+        });
+        output.textures_delta.clear();
+        assert!(output.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == "補足")
+        }));
+        let update = output.platform_output.accesskit_update.unwrap();
+        let (_, button) = update
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == egui::Role::Button)
+            .unwrap();
+        assert!(!button.is_hidden());
+        assert_eq!(button.label(), expected);
+        if hidden {
+            assert!(
+                update
+                    .nodes
+                    .iter()
+                    .all(|(_, node)| node.label() != Some("補足") && node.value() != Some("補足"))
+            );
+        }
+    }
+}
+
 #[test]
 fn edit_a_template_row_then_switch_tabs_and_open_modal() {
     let mut s = Screen::new();
@@ -95,22 +189,52 @@ fn edit_a_template_row_then_switch_tabs_and_open_modal() {
     ]);
     s.frame(vec![]);
     assert!(s.has("Name: Miki"));
+    s.panel
+        .apply(&serde_json::json!({"version":"1.0","updateDataModel":{
+            "surfaceId":"main","path":"/other/0","value":"first"
+        }}))
+        .unwrap();
+    s.frame(vec![]);
+    s.frame(vec![Event::Text("!".into())]);
+    s.frame(vec![]);
+    assert!(s.has("Name: Miki!"));
     s.click("Subscribe");
     s.click("Email");
     s.click("Save");
     let action = s.actions.pop().unwrap();
-    assert_eq!(action["action"]["context"]["contact"]["name"], "Miki");
+    assert_eq!(action["action"]["context"]["contact"]["name"], "Miki!");
     assert_eq!(
         action["action"]["context"]["contact"]["channels"][0],
         "mail"
     );
     assert_eq!(action["action"]["context"]["contact"]["subscribed"], true);
+    assert!(action.get("metadata").is_none());
+    s.panel.apply(&serde_json::json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
+        {"id":"choices","component":"ChoicePicker","label":"Channels","variant":"multipleSelection",
+         "displayStyle":"chips","filterable":true,"value":{"@path":"channels"},"options":[{"label":"Phone","value":"phone"}]}
+    ]}})).unwrap();
+    s.frame(vec![]);
+    s.click("Save");
+    assert!(s.actions.is_empty());
+    s.click("Phone");
+    s.click("Save");
     assert_eq!(
-        action["metadata"]["a2uiClientDataModel"]["surfaces"]["main"]["users"][1]["name"],
-        "Ren"
+        s.actions.pop().unwrap()["action"]["context"]["contact"]["channels"],
+        serde_json::json!(["phone"])
     );
     s.click("Media");
-    assert!(!s.has("Name: Miki"));
+    assert!(!s.has("Name: Miki!"));
+    let previous = s.panel.tree("main").unwrap();
+    s.panel
+        .apply(&serde_json::json!({"version":"1.0","updateDataModel":{
+            "surfaceId":"main","path":"/other/0","value":"new"
+        }}))
+        .unwrap();
+    let current = s.panel.tree("main").unwrap();
+    assert_ne!(previous.key, current.key);
+    assert_eq!(previous.view_key(), current.view_key());
+    s.frame(vec![]);
+    assert!(!s.has("Name: Miki!"));
     s.click("Details");
     assert!(s.has("Close"));
     s.click("Close");
@@ -135,7 +259,7 @@ fn theme_identity_appears_before_the_first_component_batch() {
         ),
     ] {
         let mut panel = Panel::default();
-        panel.apply(&serde_json::json!({"version":"v0.9.1","createSurface":{"surfaceId":"main","catalogId":"https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json","theme":theme}})).unwrap();
+        panel.apply(&serde_json::json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json","metadata":{"extensions":{"omochiTheme":theme}}}})).unwrap();
         let ctx = Context::default();
         let start = std::time::Instant::now();
         loop {
@@ -163,7 +287,7 @@ fn theme_identity_appears_before_the_first_component_batch() {
 #[test]
 fn formatted_button_renders_the_visible_markdown_label() {
     let mut s = Screen::new();
-    s.panel.apply(&serde_json::json!({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[
+    s.panel.apply(&serde_json::json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
         {"id":"root","component":"Button","child":"caption","action":{"event":{"name":"confirm"}}},
         {"id":"caption","component":"Text","text":"**日 *月*** and `code`"}
     ]}})).unwrap();
@@ -175,7 +299,7 @@ fn formatted_button_renders_the_visible_markdown_label() {
 #[test]
 fn bold_adds_ink_only_to_emphasized_glyphs_with_the_default_font() {
     let mut s = Screen::new();
-    s.panel.apply(&serde_json::json!({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[
+    s.panel.apply(&serde_json::json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
         {"id":"root","component":"Text","text":"one **two** three"}
     ]}})).unwrap();
     let mut output = s.ctx.run_ui(Default::default(), |ui| {
@@ -201,8 +325,8 @@ fn bold_adds_ink_only_to_emphasized_glyphs_with_the_default_font() {
 #[test]
 fn formatted_primary_button_keeps_contrasting_ink_on_a_light_accent() {
     let mut panel = Panel::default();
-    panel.apply(&serde_json::json!({"version":"v0.9.1","createSurface":{"surfaceId":"main","catalogId":"https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json","theme":{"primaryColor":"#ffffff"}}})).unwrap();
-    panel.apply(&serde_json::json!({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[
+    panel.apply(&serde_json::json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json","metadata":{"extensions":{"omochiTheme":{"primaryColor":"#ffffff"}}}}})).unwrap();
+    panel.apply(&serde_json::json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
         {"id":"root","component":"Button","child":"text","variant":"primary","action":{"event":{"name":"save"}}},
         {"id":"text","component":"Text","text":"**Save** `now`"}
     ]}})).unwrap();
@@ -230,12 +354,87 @@ fn formatted_primary_button_keeps_contrasting_ink_on_a_light_accent() {
 }
 
 #[test]
+fn calendar_edits_keep_lowercase_utc_and_fractional_seconds() {
+    let mut s = Screen::new();
+    s.panel.apply(&serde_json::json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
+        {"id":"root","component":"DateTimeInput","enableDate":true,"enableTime":true,
+        "value":{"@path":"/clock"},"max":"15:30:00Z"}
+    ]}})).unwrap();
+    s.panel
+        .apply(&serde_json::json!({"version":"1.0","updateDataModel":{
+            "surfaceId":"main","path":"/clock","value":"2026-12-21t14:20:35.1234z"
+        }}))
+        .unwrap();
+    s.frame(vec![]);
+    s.click("21");
+    s.frame(vec![Event::Text("22".into())]);
+    assert_eq!(
+        s.panel.tree("main").unwrap().props["value"],
+        "2026-12-22T14:20:35.1234z"
+    );
+}
+
+#[test]
 fn set_empty_time_clamps_to_minute_precision_minimum() {
     let mut s = Screen::new();
-    s.panel.apply(&serde_json::json!({"version":"v0.9","updateComponents":{"surfaceId":"main","components":[
-        {"id":"root","component":"DateTimeInput","label":"Time","value":{"path":"/time"},"enableTime":true,"min":"09:30"}
+    // The data model may supply a local time without a zone or seconds.
+    s.panel
+        .apply(&serde_json::json!({"version":"1.0","updateDataModel":{
+            "surfaceId":"main","path":"/start","value":"09:30"
+        }}))
+        .unwrap();
+    s.panel.apply(&serde_json::json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
+        {"id":"root","component":"DateTimeInput","label":"Time","value":{"@path":"/time"},"enableTime":true,"min":{"@path":"/start"}}
     ]}})).unwrap();
     s.frame(vec![]);
     s.click("Set");
     assert_eq!(s.panel.tree("main").unwrap().props["value"], "09:30");
+}
+
+#[test]
+fn a_press_cannot_activate_a_replacement_button() {
+    use serde_json::json;
+    let button = |name: &str| {
+        json!({"version":"1.0","updateComponents":{
+            "surfaceId":"main","components":[
+                {"id":"root","component":"Column","children":["identity","save"]},
+                {"id":"identity","component":"TextField","label":"ID","value":{"@path":"/items/0/id"}},
+                {"id":"save","component":"Button","child":"caption","action":{"event":{"name":name,"context":{"input":{"@path":"/items/0"}}}}},
+                {"id":"caption","component":"Text","text":name}
+            ]
+        }})
+    };
+    for (replace_action, temporary_id) in [(true, false), (false, false), (false, true)] {
+        let mut s = Screen::new();
+        let update = |path: &str, value: serde_json::Value| json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":path,"value":value}});
+        s.panel
+            .apply(&update("/items", json!([{"id":"A"}])))
+            .unwrap();
+        s.panel.apply(&button("Save")).unwrap();
+        if temporary_id {
+            s.panel.edit("main", "identity", json!("B")).unwrap();
+        }
+        s.frame(vec![]);
+        s.frame(vec![]);
+        let pos = s.position("Save");
+        s.pointer(pos, true);
+        let (change, label) = if replace_action {
+            (button("Archive"), "Archive")
+        } else {
+            (
+                update("/items/0/id", json!(if temporary_id { "A" } else { "B" })),
+                "Save",
+            )
+        };
+        s.panel.apply(&change).unwrap();
+        s.frame(vec![]);
+        if !replace_action {
+            assert_eq!(s.position("Save"), pos);
+        }
+        s.pointer(pos, false);
+        assert!(s.actions.is_empty());
+        s.click(label);
+        assert_eq!(s.actions.len(), 1);
+        assert_eq!(s.actions[0]["action"]["name"], label);
+    }
 }

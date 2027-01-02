@@ -1,6 +1,6 @@
 // Preserve Unicode literals and ranges. Restrict only the shorthand
 // escapes to their Web Core definitions, including inside a class.
-fn web_pattern(token: &str, expand_classes: bool) -> std::borrow::Cow<'_, str> {
+pub fn web_pattern(token: &str, expand_classes: bool) -> std::borrow::Cow<'_, str> {
     use regex::Regex;
     use std::sync::LazyLock;
     static ESCAPE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\.|\[|\]|~").unwrap());

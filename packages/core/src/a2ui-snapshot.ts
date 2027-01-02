@@ -17,11 +17,6 @@ import {
   REPLAY_BODY_DEPTH,
   PROHIBITED_KEYS,
 } from './data-path.js';
-import {
-  A2uiMessageSchema,
-  type A2uiMessage,
-  type CreateSurfaceMessage,
-} from '@a2ui/web_core/v0_9';
 
 type Component = Record<string, unknown> & { id: string };
 type Body = { surfaceId: string };
@@ -38,7 +33,7 @@ export type V1Message = { version: '1.0' } & (
   | { updateDataModel: Body & { path?: string; value: unknown } }
   | { deleteSurface: Body }
 );
-type Message = A2uiMessage | V1Message;
+type Message = V1Message;
 
 declare const parsedSurfaceMessage: unique symbol;
 export type ParsedSurfaceMessage = Message & {
@@ -1773,16 +1768,8 @@ const fields = new Map([
 ]);
 
 export function parseSurfaceMessage(value: unknown): ParsedSurfaceMessage {
-  if (!record(value) || value.version !== '1.0') {
-    const parsed = A2uiMessageSchema.safeParse(value);
-    if (!parsed.success || parsed.data.version !== 'v0.9')
-      throw new Error(
-        parsed.success
-          ? 'unsupported version'
-          : (parsed.error.issues[0]?.message ?? 'invalid A2UI v0.9 message'),
-      );
-    return value as ParsedSurfaceMessage;
-  }
+  if (!record(value) || value.version !== '1.0')
+    throw new Error('unsupported version');
   const keys = Object.keys(value).filter((key) => key !== 'version');
   const kind = keys[0]!;
   const allowed = fields.get(kind);
@@ -1838,7 +1825,7 @@ export function parseSurfaceMessage(value: unknown): ParsedSurfaceMessage {
 }
 
 interface SurfaceSnapshot {
-  create: CreateSurfaceMessage | { version: '1.0'; createSurface: Create };
+  create: { version: '1.0'; createSurface: Create };
   components: Map<string, Record<string, unknown>>;
   data: unknown;
   hasData: boolean;
@@ -1884,7 +1871,7 @@ export class A2uiSnapshot {
   apply(value: unknown): Message {
     const message = parseSurfaceMessage(value);
     assertMessageSurfaceId(message);
-    const modern = message.version === '1.0';
+
     const body =
       'createSurface' in message
         ? message.createSurface
@@ -1931,11 +1918,11 @@ export class A2uiSnapshot {
       const updates = components.map((component) => {
         if (typeof component.id !== 'string')
           throw new Error('component must contain a string id');
-        if (modern)
-          validateCatalog(component, surface.create.createSurface.catalogId);
+
+        validateCatalog(component, surface.create.createSurface.catalogId);
         return [component.id, clone(component)] as const;
       });
-      if (modern && surface.create.createSurface.catalogId === basicCatalog) {
+      if (surface.create.createSurface.catalogId === basicCatalog) {
         const candidate = new Map(surface.components);
         for (const [id, component] of updates) candidate.set(id, component);
         validateBasicTree(candidate);
@@ -1954,15 +1941,13 @@ export class A2uiSnapshot {
       const candidate = updateAtPointer(
         surface.data,
         update.path ?? '/',
-        modern ? update.value !== null : 'value' in update,
-        modern ? modelCopy(update.value) : update.value,
-        modern,
+        update.value !== null,
+        modelCopy(update.value),
+        true,
       );
-      if (modern) {
-        validateReplayDepth(candidate);
-        if (surface.create.createSurface.catalogId === basicCatalog)
-          validateTemplatePaths(surface.components, candidate);
-      }
+      validateReplayDepth(candidate);
+      if (surface.create.createSurface.catalogId === basicCatalog)
+        validateTemplatePaths(surface.components, candidate);
       surface.data = candidate;
       surface.hasData = true;
     } else {

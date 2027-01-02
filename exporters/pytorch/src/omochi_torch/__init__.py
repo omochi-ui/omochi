@@ -62,7 +62,7 @@ class _StdioRun:
         self.closed = True
         if self.published:
             self._write(
-                {"version": "v0.9", "deleteSurface": {"surfaceId": surface}}
+                {"version": "1.0", "deleteSurface": {"surfaceId": surface}}
                 for surface in self.published
             )
 

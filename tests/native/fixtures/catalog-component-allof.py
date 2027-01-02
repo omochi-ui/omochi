@@ -10,7 +10,7 @@ optional: NestedProps = {
     **nested,
     "note": "note",
     "accessibility": {"label": "accessible"},
-    "checks": [],
+    "@checks": [],
     "validationErrors": ["error"],
 }
 assert get_type_hints(SiblingProps) == {"label": str, "count": float, "note": str}
@@ -24,7 +24,7 @@ for props_type, required, optional_keys in [
     (
         NestedProps,
         nested.keys(),
-        {"note", "accessibility", "checks", "validationErrors"},
+        {"note", "accessibility", "@checks", "validationErrors"},
     ),
     (EmptyProps, empty.keys(), set()),
 ]:

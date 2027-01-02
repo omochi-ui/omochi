@@ -1,14 +1,13 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:a2ui_core/a2ui_core.dart';
 import 'package:omochi_mobile/src/action_input.dart';
-import 'package:omochi_mobile/src/context_codec.dart';
 
 void main() {
   test(
     'nested arrays, bindings and empty structures round-trip without mutation',
     () async {
       final original = {
-        'version': 'v0.9',
+        'version': '1.0',
         'updateComponents': {
           'surfaceId': 's',
           'components': [
@@ -21,7 +20,7 @@ void main() {
                   'context': {
                     'input': {
                       'rows': [
-                        {'path': 'relative/name'},
+                        {'@path': 'relative/name'},
                         7,
                       ],
                       'empty': <String, dynamic>{},
@@ -33,7 +32,7 @@ void main() {
           ],
         },
       };
-      final incoming = prepareMessage(original);
+      final dynamic incoming = original;
       final event =
           incoming['updateComponents']['components'][0]['action']['event'];
       final model = DataModel({
@@ -48,7 +47,7 @@ void main() {
       final restored = await ActionInputFunction(
         DataContext(model, failCall, '/'),
         failCall,
-      ).resolve(eventContext(event, legacy: true));
+      ).resolve(event['context']);
       expect(restored, {
         'input': {
           'rows': ['resolved', 7],
@@ -58,12 +57,6 @@ void main() {
       expect(
         original['updateComponents'].toString(),
         contains('relative/name'),
-      );
-      expect(
-        eventContext({
-          'context': {'native': 1},
-        }, legacy: true),
-        {'native': 1},
       );
     },
   );

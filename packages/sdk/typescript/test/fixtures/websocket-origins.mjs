@@ -14,11 +14,18 @@ const resource = resources
   .at(-1);
 transport.resources = resources;
 const snapshot = {
-  version: 'v0.9',
+  version: '1.0',
   createSurface: { surfaceId: 'main', catalogId: 'test' },
 };
+const definitions = {
+  version: '1.0',
+  updateComponents: {
+    surfaceId: 'main',
+    components: [{ id: 'button', component: 'Button' }],
+  },
+};
 const action = (name) => ({
-  version: 'v0.9',
+  version: '1.0',
   action: {
     name,
     surfaceId: 'main',
@@ -54,6 +61,7 @@ function httpResource(url, headers) {
 try {
   await transport.ready;
   await transport.send(snapshot);
+  await transport.send(definitions);
   const httpUrl = transport.url
     .replace('ws:', 'http:')
     .replace('/ws', `/resources/_/${resource}`);
@@ -133,6 +141,7 @@ try {
     await once(client, 'open');
     assert.deepEqual(await next(), { omochi: 'resources/1', kind: 'hello' });
     assert.deepEqual(await next(), snapshot);
+    assert.deepEqual(await next(), definitions);
     client.send(JSON.stringify(resourceRequest));
     assert.deepEqual(await next(), {
       omochi: 'resources/1',

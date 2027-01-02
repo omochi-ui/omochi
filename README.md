@@ -6,6 +6,20 @@ Attach interactive browser UIs to Python, TypeScript, and Rust programs.
 Define state, actions, and views in your application's language.
 Arrange views from multiple apps in one dashboard.
 
+## Migrating to A2UI 1.0
+
+This release cannot communicate with v0.9. Upgrade services, Gateway, Hub and renderers together.
+
+Native panels and plugins in [#43](https://github.com/omochi-ui/omochi/pull/43) only support v0.9. Upgrade those hosts, plugins and their producers to the 1.0 release together.
+
+For Web and Flutter clients connected through Gateway and Hub, you can upgrade in stages.
+
+1. Install the dual-version build from #43 on the SDK, Gateway, Hub and renderer first.
+2. Switch all producers to 1.0. Regenerate custom catalog bindings and explicitly bind submitted fields in the button event’s `context.input`. Actions no longer include the entire data model.
+3. Deploy the 1.0-only release at both ends, remove legacy version settings and reconnect services to recreate their surfaces.
+
+[Supported features and migration details](spec/a2ui-v1.md)
+
 ## How it fits together
 
 ```mermaid
@@ -18,7 +32,7 @@ flowchart LR
 
   subgraph NativeApp["Mobile / desktop app"]
     EmbeddedHub["Embedded Hub"]
-    Flutter["Flutter / GenUI"]
+    Flutter["Flutter / a2ui_flutter"]
   end
 
   App <--> Gateway

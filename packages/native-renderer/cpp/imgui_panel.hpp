@@ -111,6 +111,9 @@ class ImGuiTree {
   static bool field_label(const Node &n) {
     return n["kind"] != "CheckBox" && !str(n["props"], "label").empty();
   }
+  bool rejected(const Node &n) const {
+    return !mount.rejected_key.empty() && mount.rejected_key == str(n, "key");
+  }
   ImVec2 measure(const Node &n, float w) {
     w = std::max(1.f, w);
     auto key = std::make_pair(&n, w);
@@ -119,7 +122,8 @@ class ImGuiTree {
     auto s = intrinsic(n, w);
     if (field_label(n))
       s.y += line;
-    s.y += n["errors"].size() * (line + gap);
+    s.y +=
+        (n["errors"].size() + n["notices"].size() + rejected(n)) * (line + gap);
     return measured.emplace(key, s).first->second;
   }
   ImVec2 intrinsic(const Node &n, float w) {
@@ -198,7 +202,10 @@ class ImGuiTree {
     return {w, line};
   }
   void edit(const Node &n, const Json::Value &value) {
-    panel.edit_instance(surface, str(n, "key"), json_wire(value));
+    if (!panel.edit_instance(surface, str(n, "key"), json_wire(value))) {
+      mount.rejected_key = str(n, "key");
+      mount.edit_error = panel.edit_error();
+    }
   }
   void layout(const Node &n, ImVec2 pos, ImVec2 size, bool scroll = false) {
     auto &c = n["children"], &p = n["props"];
@@ -266,14 +273,15 @@ class ImGuiTree {
       offset += main + between;
     }
   }
-  void visual(const Node &n, ImVec2 pos, ImVec2 size) {
+  void visual(const Node &n, ImVec2 pos, ImVec2 size, bool poster = false) {
     auto &p = n["props"];
     bool icon = n["kind"] == "Icon";
     auto rgba =
         ImGui::ColorConvertFloat4ToU32(ImGui::GetStyleColorVec4(ImGuiCol_Text));
-    auto input = icon ? json_wire(p["name"]) : str(p, "url");
+    auto input =
+        icon ? json_wire(p["name"]) : str(p, poster ? "posterUrl" : "url");
     auto &asset = mount.asset(
-        str(n, "key"),
+        view_key(n) + (poster ? "#poster" : ""),
         (icon ? "icon:" + std::to_string(rgba) + ":" : "image:") + input,
         textures);
     if (!asset.decode_task && !input.empty()) {
@@ -293,8 +301,9 @@ class ImGuiTree {
         asset.update(*pixels);
     asset.paint(
         pos, size,
-        icon ? "contain"
-             : str(p, "fit", p["variant"] == "header" ? "cover" : "fill"),
+        icon || poster
+            ? "contain"
+            : str(p, "fit", p["variant"] == "header" ? "cover" : "fill"),
         p["variant"] == "avatar");
     ImGui::Dummy(size);
   }
@@ -302,8 +311,8 @@ class ImGuiTree {
     const auto &p = n["props"];
     bool video = n["kind"] == "Video";
     auto url = str(p, "url");
-    auto &asset = mount.asset(str(n, "key"),
-                              (video ? "video:" : "audio:") + url, textures);
+    auto &asset =
+        mount.asset(view_key(n), (video ? "video:" : "audio:") + url, textures);
     if (asset.seen < 0 && !url.empty())
       asset.player.reset(omochi_player_new({url.data(), url.size()}, video));
     asset.seen = frame;
@@ -316,15 +325,21 @@ class ImGuiTree {
       ImVec2 screen = {size.x, std::max(1.f, size.y - line - gap)};
       float scale = std::min({1.f, 1280.f / screen.x, 720.f / screen.y});
       uint32_t w = 0, h = 0;
-      if (omochi_player_dimensions(player, &w, &h) && w && h) {
+      bool poster = !str(p, "posterUrl").empty();
+      bool show_video = !poster || omochi_player_started(player);
+      if (show_video && omochi_player_dimensions(player, &w, &h) && w && h) {
         scale = std::min({scale * screen.x / w, scale * screen.y / h, 1.f});
         if (auto next = own(
                 omochi_player_frame(player, std::max(1u, uint32_t(w * scale)),
                                     std::max(1u, uint32_t(h * scale)))))
           asset.update(*next);
       }
-      asset.paint(pos, screen, "contain");
-      ImGui::Dummy(screen);
+      if (poster && (!show_video || !asset.texture)) {
+        visual(n, pos, screen, true);
+      } else {
+        asset.paint(pos, screen, "contain");
+        ImGui::Dummy(screen);
+      }
     }
     if (!player) {
       if (!url.empty())
@@ -409,7 +424,7 @@ class ImGuiTree {
   }
   void choices(const Node &n, ImVec2 pos, float width) {
     const auto &p = n["props"];
-    auto &local = mount.state[str(n, "key")];
+    auto &local = mount.state[view_key(n)];
     local.seen = frame;
     if (flag(p, "filterable")) {
       ImGui::SetNextItemWidth(width);
@@ -453,7 +468,7 @@ class ImGuiTree {
         clicked = clicked || ImGui::IsItemClicked();
       }
       if (clicked)
-        edit(n, choose(p["value"], value, multiple));
+        edit(n, choose(p, value, multiple));
       ImGui::PopID();
       first = false;
     }
@@ -463,7 +478,8 @@ class ImGuiTree {
     bool t = flag(p, "enableTime"), d = flag(p, "enableDate");
     if (!d && !t)
       return;
-    auto wire = str(p, "value");
+    const auto &clock = n["clock"];
+    auto wire = str(clock, clock["value"].isNull() ? "start" : "value");
     int y = 2000, m = 1, day = 1, h = 0, min = 0, s = 0;
     if (d) {
       std::sscanf(wire.c_str(), "%d-%d-%d", &y, &m, &day);
@@ -515,12 +531,12 @@ class ImGuiTree {
           v += "T";
         v += time;
       }
-      auto lo = str(p, "min"), hi = str(p, "max");
-      if (!lo.empty() && v < lo)
-        v = lo;
-      if (!hi.empty() && v > hi)
-        v = hi;
-      edit(n, v);
+      if (t)
+        v += str(clock, "suffix");
+      // A single drag can cross a bound in another field. Use the complete
+      // candidate and original limits so Core can project offsets and
+      // fractions.
+      edit(n, panel.bounded_datetime(v, str(p, "min"), str(p, "max")));
     }
   }
   void paint(const Node &n, ImVec2 pos, ImVec2 size) {
@@ -530,7 +546,7 @@ class ImGuiTree {
     size.y = std::max(1.f, size.y);
     auto k = str(n, "kind");
     const auto &p = n["props"], &c = n["children"];
-    push_panel_id(str(n, "key"));
+    push_panel_id(view_key(n));
     ImGui::SetCursorScreenPos(pos);
     if (field_label(n)) {
       text(str(p, "label"));
@@ -538,7 +554,9 @@ class ImGuiTree {
       size.y = std::max(1.f, size.y - line);
       ImGui::SetCursorScreenPos(pos);
     }
-    size.y = std::max(1.f, size.y - n["errors"].size() * (line + gap));
+    size.y = std::max(
+        1.f, size.y - (n["errors"].size() + n["notices"].size() + rejected(n)) *
+                          (line + gap));
     if (k == "Row" || k == "Column") {
       layout(n, pos, size);
     } else if (k == "List") {
@@ -558,7 +576,7 @@ class ImGuiTree {
     } else if (k == "Button" || k == "Modal") {
       button(n, pos, size, k == "Modal");
     } else if (k == "Tabs") {
-      auto &local = mount.state[str(n, "key")];
+      auto &local = mount.state[view_key(n)];
       local.seen = frame;
       local.tab = std::clamp(local.tab, 0, std::max(0, int(c.size()) - 1));
       for (Json::ArrayIndex i = 0; i < c.size(); i++) {
@@ -600,15 +618,25 @@ class ImGuiTree {
     } else if (k == "TextField") {
       auto v = str(p, "value");
       ImGui::SetNextItemWidth(size.x);
+      auto hint = str(p, "placeholder");
       bool changed =
           p["variant"] == "longText"
               ? ImGui::InputTextMultiline("##value", &v, size)
-              : ImGui::InputText("##value", &v,
-                                 p["variant"] == "obscured"
-                                     ? ImGuiInputTextFlags_Password
-                                 : p["variant"] == "number"
-                                     ? ImGuiInputTextFlags_CharsScientific
-                                     : 0);
+              : ImGui::InputTextWithHint(
+                    "##value", hint.c_str(), &v,
+                    p["variant"] == "obscured" ? ImGuiInputTextFlags_Password
+                    : p["variant"] == "number"
+                        ? ImGuiInputTextFlags_CharsScientific
+                        : 0);
+      // ImGui has no multiline InputTextWithHint overload.
+      if (p["variant"] == "longText" && v.empty() && !hint.empty()) {
+        const auto padding = ImGui::GetStyle().FramePadding;
+        auto *draw = ImGui::GetWindowDrawList();
+        draw->PushClipRect(pos, shifted(pos, size.x, size.y), true);
+        draw->AddText(shifted(pos, padding.x, padding.y),
+                      ImGui::GetColorU32(ImGuiCol_TextDisabled), hint.c_str());
+        draw->PopClipRect();
+      }
       if (changed)
         edit(n, v);
     } else if (k == "CheckBox") {
@@ -623,10 +651,27 @@ class ImGuiTree {
       double v = number(p, "value"), lo = number(p, "min"),
              hi = number(p, "max", 1);
       ImGui::SetNextItemWidth(size.x);
+      const bool stepped = p.isMember("steps");
+      const double previous = v;
+      ImGuiSliderFlags flags = ImGuiSliderFlags_AlwaysClamp;
+      if (stepped)
+        flags |= ImGuiSliderFlags_NoRoundToFormat;
       if (hi >= lo &&
           ImGui::SliderScalar("##value", ImGuiDataType_Double, &v, &lo, &hi,
-                              "%.3f", ImGuiSliderFlags_AlwaysClamp))
+                              stepped ? "%.12g" : "%.3f", flags)) {
+        // ImGui normally nudges a floating-point slider by 1% of its
+        // range. The shared grid would round that back to the same tick.
+        if (stepped && !ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
+            !ImGui::GetIO().WantTextInput) {
+          const int direction = int(ImGui::IsKeyDown(ImGuiKey_RightArrow)) -
+                                int(ImGui::IsKeyDown(ImGuiKey_LeftArrow));
+          if (direction)
+            v = std::clamp(previous +
+                               direction * ((hi - lo) / number(p, "steps")),
+                           lo, hi);
+        }
         edit(n, v);
+      }
     } else if (k == "ChoicePicker") {
       choices(n, pos, size.x);
     } else if (k == "DateTimeInput") {
@@ -642,10 +687,14 @@ class ImGuiTree {
     if (!name.empty() &&
         ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
       ImGui::SetTooltip("%s", name.c_str());
+    if (rejected(n))
+      text(mount.edit_error);
     for (auto &error : n["errors"]) {
       if (error.isString())
         text(error.asString());
     }
+    for (const auto &notice : n["notices"])
+      text(str(notice, "message"));
     ImGui::PopID();
   }
 
@@ -716,6 +765,7 @@ inline std::optional<std::string> draw(Panel &panel, const std::string &surface,
   auto &mount = views[ImGui::GetID("##mount")];
   mount.seen = frame;
   if (mount.revision != panel.revision()) {
+    mount.rejected_key.clear();
     mount.tree = parse_json(panel.tree_json(surface));
     mount.theme = parse_json(panel.theme_json(surface));
     mount.header = theme_header(mount.theme);

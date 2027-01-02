@@ -54,19 +54,13 @@ function blockedApp() {
 
 function actionMessage(payload = ''): JsonObject {
   return {
-    version: 'v0.9',
+    version: '1.0',
     action: {
       name: 'block',
       surfaceId: 'main',
-      sourceComponentId: 'block',
+      sourceComponentId: 'x626c6f636b',
       timestamp: '2026-08-12T00:00:00.000Z',
-      context: {},
-    },
-    metadata: {
-      a2uiClientDataModel: {
-        version: 'v0.9',
-        surfaces: { main: { inputs: { payload } } },
-      },
+      context: { payload },
     },
   };
 }

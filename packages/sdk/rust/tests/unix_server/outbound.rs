@@ -36,11 +36,11 @@ async fn wait_closed(sender: &ClientSender) {
 }
 
 fn create(id: &str) -> Value {
-    json!({"version":"v0.9", "createSurface":{"surfaceId":id, "catalogId":"test"}})
+    json!({"version":"1.0", "createSurface":{"surfaceId":id, "catalogId":"test"}})
 }
 
 fn update(id: &str, value: Value) -> Value {
-    json!({"version":"v0.9", "updateDataModel":{"surfaceId":id, "path":"/", "value":value}})
+    json!({"version":"1.0", "updateDataModel":{"surfaceId":id, "path":"/", "value":{"payload":value}}})
 }
 
 #[tokio::test]
@@ -158,6 +158,9 @@ async fn large_bootstrap_streams_before_live_updates_and_resource_responses() {
         for index in 0..9 {
             let id = format!("surface-{index}");
             transport.send(&create(&id)).await.unwrap();
+            if index == 0 {
+                transport.send(&json!({"version":"1.0","updateComponents":{"surfaceId":id,"components":[{"id":"root","component":"Button"}]}})).await.unwrap();
+            }
             transport.send(&update(&id, json!(payload))).await.unwrap();
         }
         let mut client = BufReader::new(UnixStream::connect(transport.socket_path()).await.unwrap());
@@ -171,13 +174,16 @@ async fn large_bootstrap_streams_before_live_updates_and_resource_responses() {
         let marker = update("surface-0", json!("live"));
         transport.send(&marker).await.unwrap();
         let request = json!({"omochi":"resources/1", "kind":"request", "id":"stat", "op":"stat", "resource":uri.rsplit('/').next().unwrap()});
-        let ready = json!({"version":"v0.9", "action":{"name":"ready", "surfaceId":"surface-0", "sourceComponentId":"root", "timestamp":"now", "context":{}}});
+        let ready = json!({"version":"1.0", "action":{"name":"ready", "surfaceId":"surface-0", "sourceComponentId":"root", "timestamp":"2026-12-17T00:00:00Z", "context":{}}});
         client.get_mut().write_all(format!("{request}\n{ready}\n").as_bytes()).await.unwrap();
         assert_eq!(transport.receive().await.unwrap().unwrap(), ready);
 
         for index in 0..9 {
             let id = format!("surface-{index}");
             assert_eq!(read_message(&mut client).await, create(&id));
+            if index == 0 {
+                assert_eq!(read_message(&mut client).await["updateComponents"]["components"][0]["id"], "root");
+            }
             assert_eq!(read_message(&mut client).await, update(&id, json!(payload)));
         }
         assert_eq!(read_message(&mut client).await, marker);

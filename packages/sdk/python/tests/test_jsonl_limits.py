@@ -14,7 +14,7 @@ MAX_FRAME_BYTES = 4 * 1024 * 1024
 
 def action(value: str) -> dict:
     return {
-        "version": "v0.9",
+        "version": "1.0",
         "action": {
             "name": "submit",
             "surfaceId": "main",
@@ -123,6 +123,16 @@ class JsonlLimitTests(unittest.IsolatedAsyncioTestCase):
             transport = LocalServerTransport("demo", runtime_dir=root)
             try:
                 await transport.start()
+                await transport.send(
+                    {
+                        "version": "1.0",
+                        "createSurface": {
+                            "surfaceId": "main",
+                            "catalogId": "test",
+                            "components": [{"id": "submit", "component": "Button"}],
+                        },
+                    }
+                )
                 for name, message, ending in accepted_frames():
                     with self.subTest(name=name):
                         _reader, writer = await asyncio.open_unix_connection(
@@ -164,8 +174,22 @@ class JsonlLimitTests(unittest.IsolatedAsyncioTestCase):
                 transport._accept = observe_accept
                 try:
                     await transport.start()
+                    await transport.send(
+                        {
+                            "version": "1.0",
+                            "createSurface": {
+                                "surfaceId": "main",
+                                "catalogId": "test",
+                                "components": [{"id": "submit", "component": "Button"}],
+                            },
+                        }
+                    )
                     reader, writer = await asyncio.open_unix_connection(
                         str(transport.endpoint["path"])
+                    )
+                    self.assertIn("createSurface", json.loads(await reader.readline()))
+                    self.assertIn(
+                        "updateComponents", json.loads(await reader.readline())
                     )
                     try:
                         writer.write(frame)

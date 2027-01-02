@@ -95,7 +95,7 @@ export function opened(socket: WebSocket): Promise<void> {
 
 export function createSurface(surfaceId: string, catalogId = 'test'): unknown {
   return {
-    version: 'v0.9',
+    version: '1.0',
     createSurface: { surfaceId, catalogId, sendDataModel: true },
   };
 }
@@ -105,15 +105,14 @@ export function actionMessage(
   surfaces: Record<string, unknown>,
 ): unknown {
   return {
-    version: 'v0.9',
+    version: '1.0',
     action: {
       name: 'run',
       surfaceId,
       sourceComponentId: 'root',
       timestamp: '2026-08-12T00:00:00.000Z',
-      context: {},
+      context: { surfaces },
     },
-    metadata: { a2uiClientDataModel: { version: 'v0.9', surfaces } },
   };
 }
 

@@ -109,7 +109,7 @@ test('the exact roster limit counts native generation integers, excluding bridge
 
 test('direct messages use bounded nonblank Surface IDs and the installed basic catalog', () => {
   const create = (surfaceId: string, catalogId = BASIC_CATALOG_ID) => ({
-    version: 'v0.9',
+    version: '1.0',
     createSurface: { surfaceId, catalogId },
   });
   validateServerMessage(create('nested/main'));
@@ -128,16 +128,16 @@ test('direct messages use bounded nonblank Surface IDs and the installed basic c
   assert.throws(
     () =>
       validateServerMessage({
-        version: 'v0.9',
+        version: '1.0',
         updateDataModel: { surfaceId: 'main', value: undefined },
       }),
     { code: 'ProtocolError' },
   );
 });
 
-test('raw form metadata is retained by validation and JSON-like missing drafts are allowed', () => {
+test('rejects client data model metadata', () => {
   const raw = {
-    version: 'v0.9',
+    version: '1.0',
     action: {
       surfaceId: 'main',
       name: 'save',
@@ -147,12 +147,12 @@ test('raw form metadata is retained by validation and JSON-like missing drafts a
     },
     metadata: {
       a2uiClientDataModel: {
-        version: 'v0.9',
+        version: '1.0',
         surfaces: { main: { draft: [1, undefined], omitted: undefined } },
       },
     },
   };
-  assert.equal(validateClientMessage(raw), raw);
+  assert.throws(() => validateClientMessage(raw));
   assert.throws(
     () =>
       validateClientMessage({

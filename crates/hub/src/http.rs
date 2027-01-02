@@ -270,9 +270,7 @@ pub(crate) async fn browser_action(
         if handle.action(value).await.is_err() && !handle.is_cancelled() {
             return Err(1002);
         }
-    } else if !omochi_ui::A2uiSnapshot::is_legacy_client_message(&value)
-        && !omochi_ui::A2uiSnapshot::new().is_expired_client(&value)
-    {
+    } else if !omochi_ui::A2uiSnapshot::new().is_expired_client(&value) {
         return Err(1002);
     }
     Ok(())

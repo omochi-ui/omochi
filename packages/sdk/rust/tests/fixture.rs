@@ -109,7 +109,7 @@ async fn client_reports_do_not_mask_handler_failures() {
     assert_eq!(runtime.read(|state| *state).await, 1);
 }
 fn runtime() -> Result<omochi_ui::Runtime<State>> {
-    runtime_for(omochi_ui::WireVersion::V0_9)
+    runtime_for(omochi_ui::WireVersion::V1)
 }
 fn runtime_for(version: omochi_ui::WireVersion) -> Result<omochi_ui::Runtime<State>> {
     let mut app = App::new(State {
@@ -270,7 +270,7 @@ async fn local_state_resets_only_when_reset_key_changes() {
     assert_eq!(
         messages,
         vec![
-            json!({ "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/$local/form", "value": { "temperature": 75 } } })
+            json!({ "version": "1.0", "updateDataModel": { "surfaceId": "main", "path": "/$local/form", "value": { "temperature": 75 } } })
         ]
     );
 }

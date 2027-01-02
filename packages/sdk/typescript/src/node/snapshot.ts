@@ -47,21 +47,17 @@ export class A2uiSnapshot {
     if (typeof id !== 'string') throw new Error('missing surface ID');
     const generation = this.generations.get(id);
     const version = this.snapshot.version(id);
-    if (version && version !== frame.version)
+    if (
+      (!id && !('error' in frame)) ||
+      !isV1Client(value, undefined, this.snapshot.catalog(id))
+    )
       throw new Error('invalid client frame');
-    if (frame.version === '1.0') {
-      if (
-        (!id && !('error' in frame)) ||
-        !isV1Client(value, undefined, this.snapshot.catalog(id))
-      )
-        throw new Error('invalid client frame');
-      if (!version) return false;
-      if (
-        'action' in value &&
-        !this.snapshot.hasComponent(id, value.action.sourceComponentId)
-      )
-        throw new Error('unknown action source');
-    }
+    if (!version) return false;
+    if (
+      'action' in value &&
+      !this.snapshot.hasComponent(id, value.action.sourceComponentId)
+    )
+      throw new Error('unknown action source');
     this.pending.set(value, generation);
     return true;
   }

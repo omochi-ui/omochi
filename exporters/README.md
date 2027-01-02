@@ -23,7 +23,7 @@ integration entrypoints. They do not require changes to the native CLI or utils.
 ## Compatibility checks
 
 [The shared fixture](../spec/fixtures/exporters.json) contains the same A2UI
-v0.9 Basic Catalog messages for the standalone renderer and Dashboard. The
+1.0 Basic Catalog messages for the standalone renderer and Dashboard. The
 Python tests check the fixture against each exporter's SDK output. The web
 test renders both streams, clicks a receipt and checks the Action against
 the SDK fixture. The GPU values in the fixture are deterministic samples.

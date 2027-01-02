@@ -482,10 +482,10 @@ pub(crate) mod tests {
         let mut snapshot = A2uiSnapshot::new();
         snapshot
             .apply(
-                &json!({"version":"v0.9","createSurface":{"surfaceId":surface,"catalogId":"test"}}),
+                &json!({"version":"1.0","createSurface":{"surfaceId":surface,"catalogId":"test","components":[{"id":"root","component":"Button"}]}}),
             )
             .unwrap();
-        snapshot.apply(&json!({"version":"v0.9","updateDataModel":{"surfaceId":surface,"path":"/","value":{"value":1}}})).unwrap();
+        snapshot.apply(&json!({"version":"1.0","updateDataModel":{"surfaceId":surface,"path":"/","value":{"value":1}}})).unwrap();
         let lifetime = hub.stop.child_token();
         let instance = hub.epoch.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let scope = Scope {
@@ -597,7 +597,7 @@ pub(crate) mod tests {
     async fn queued_browser_action_expires_before_writer_resumes() {
         let hub = Hub::new();
         let (surface, mut rx) = install(&hub, PathBuf::new()).await;
-        let click = json!({"version":"v0.9","action":{"name":"click","surfaceId":surface}});
+        let click = json!({"version":"1.0","action":{"name":"click","surfaceId":surface,"timestamp":"2026-12-17T01:00:00Z","sourceComponentId":"root","context":{}}});
         hub.action(click.clone()).await.unwrap();
         {
             let mut state = hub.state.lock().await;
@@ -621,7 +621,7 @@ pub(crate) mod tests {
         let hub = Hub::new();
         let (surface, _) = install(&hub, PathBuf::new()).await;
         let mut sub = hub.subscribe_scoped().await.unwrap();
-        let update = json!({"version":"v0.9","updateDataModel":{"surfaceId":surface,"path":"/value","value":2}});
+        let update = json!({"version":"1.0","updateDataModel":{"surfaceId":surface,"path":"/value","value":2}});
         {
             let mut state = hub.state.lock().await;
             let channel = state.channels.values_mut().next().unwrap();
@@ -635,6 +635,16 @@ pub(crate) mod tests {
         assert!(sub.next_batch().await.is_err());
         assert!(sub.acknowledge(create.sequence + 1).is_err());
         sub.acknowledge(create.sequence).unwrap();
+        let components = sub.next_batch().await.unwrap();
+        assert!(
+            components
+                .message
+                .as_ref()
+                .unwrap()
+                .get("updateComponents")
+                .is_some()
+        );
+        sub.acknowledge(components.sequence).unwrap();
         let data = sub.next_batch().await.unwrap();
         assert_eq!(
             data.message.as_ref().unwrap()["updateDataModel"]["value"]["value"],
@@ -658,18 +668,19 @@ pub(crate) mod tests {
         let batch = sub.next_batch().await.unwrap();
         let handle = batch.handle.clone().unwrap();
         let other = format!("{}~other/main", "b".repeat(64));
-        handle.action(json!({"version":"v0.9","action":{"surfaceId":other,"name":"click"},"metadata":{"a2uiClientDataModel":{"surfaces":{surface:{"mine":1},other:{"secret":2}}}}})).await.unwrap();
+        let mut message = json!({"version":"1.0","action":{"sourceComponentId":"root","timestamp":"2026-12-17T01:00:00Z","context":{"mine":1},"surfaceId":other,"name":"click"},"metadata":{"a2uiClientDataModel":{"surfaces":{surface:{"mine":1},other:{"secret":2}}}}});
+        assert!(handle.action(message.clone()).await.is_err());
+        message.as_object_mut().unwrap().remove("metadata");
+        handle.action(message).await.unwrap();
         let (sent, _charge) = actions.recv().await.unwrap().into_parts();
         assert_eq!(sent.message["action"]["surfaceId"], "main");
-        assert_eq!(
-            sent.message["metadata"]["a2uiClientDataModel"]["surfaces"],
-            json!({"main":{"mine":1}})
-        );
+        assert!(sent.message.get("metadata").is_none());
+        assert_eq!(sent.message["action"]["context"], json!({"mine":1}));
         let mut new = hub.subscribe_scoped().await.unwrap();
         assert!(handle.is_cancelled());
         assert!(
             handle
-                .action(json!({"version":"v0.9","action":{"name":"click"}}))
+                .action(json!({"version":"1.0","action":{"sourceComponentId":"root","timestamp":"2026-12-17T01:00:00Z","context":{},"name":"click"}}))
                 .await
                 .is_err()
         );
@@ -678,7 +689,7 @@ pub(crate) mod tests {
         assert!(fresh.is_cancelled());
         assert!(
             fresh
-                .action(json!({"version":"v0.9","action":{"name":"click"}}))
+                .action(json!({"version":"1.0","action":{"sourceComponentId":"root","timestamp":"2026-12-17T01:00:00Z","context":{},"name":"click"}}))
                 .await
                 .is_err()
         );
@@ -699,7 +710,7 @@ pub(crate) mod tests {
             .await
             .unwrap();
         sdk.send(
-            json!({"version":"v0.9","createSurface":{"surfaceId":"main","catalogId":"test"}})
+            json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test","components":[{"id":"root","component":"Button"}]}})
                 .to_string(),
         )
         .await
@@ -745,7 +756,7 @@ pub(crate) mod tests {
         }
         assert!(
             stale
-                .action(json!({"version":"v0.9","action":{"name":"stale"}}))
+                .action(json!({"version":"1.0","action":{"sourceComponentId":"root","timestamp":"2026-12-17T01:00:00Z","context":{},"name":"stale"}}))
                 .await
                 .is_err()
         );
@@ -765,12 +776,22 @@ pub(crate) mod tests {
             Err(crate::images::ImageError::Unavailable)
         ));
 
-        let update = json!({"version":"v0.9","updateDataModel":{"surfaceId":"main","path":"/value","value":2}});
+        let update = json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/value","value":2}});
         sdk.send(update.to_string()).await.unwrap();
         events.recv().await.unwrap();
         let batch = replacement.next_batch().await.unwrap();
         let fresh = batch.handle.clone().unwrap();
         replacement.acknowledge(batch.sequence).unwrap();
+        let components = replacement.next_batch().await.unwrap();
+        assert!(
+            components
+                .message
+                .as_ref()
+                .unwrap()
+                .get("updateComponents")
+                .is_some()
+        );
+        replacement.acknowledge(components.sequence).unwrap();
         let end = replacement.next_batch().await.unwrap();
         assert!(end.snapshot_end);
         replacement.acknowledge(end.sequence).unwrap();
@@ -779,7 +800,7 @@ pub(crate) mod tests {
         assert_eq!(delta.message.as_deref().unwrap(), &update);
         replacement.acknowledge(delta.sequence).unwrap();
         fresh
-            .action(json!({"version":"v0.9","action":{"name":"fresh"}}))
+            .action(json!({"version":"1.0","action":{"sourceComponentId":"root","timestamp":"2026-12-17T01:00:00Z","context":{},"name":"fresh"}}))
             .await
             .unwrap();
         let action: Value = serde_json::from_str(
@@ -790,7 +811,8 @@ pub(crate) mod tests {
                 .unwrap(),
         )
         .unwrap();
-        assert_eq!(action["action"], json!({"surfaceId":"main","name":"fresh"}));
+        assert_eq!(action["action"]["surfaceId"], "main");
+        assert_eq!(action["action"]["name"], "fresh");
 
         let mut png = std::io::Cursor::new(Vec::new());
         image::DynamicImage::new_rgba8(2, 3)
@@ -844,7 +866,7 @@ pub(crate) mod tests {
         {
             let state = hub.state.lock().await;
             for value in 0..33 {
-                state.emit(json!({"version":"v0.9","updateDataModel":{"surfaceId":surface,"path":"/value","value":value}}), None);
+                state.emit(json!({"version":"1.0","updateDataModel":{"surfaceId":surface,"path":"/value","value":value}}), None);
             }
         }
         // Expiry happens while the renderer is stalled, before it can ACK or
@@ -852,7 +874,7 @@ pub(crate) mod tests {
         assert!(handle.is_cancelled());
         assert!(
             handle
-                .action(json!({"version":"v0.9","action":{"name":"click"}}))
+                .action(json!({"version":"1.0","action":{"sourceComponentId":"root","timestamp":"2026-12-17T01:00:00Z","context":{},"name":"click"}}))
                 .await
                 .is_err()
         );

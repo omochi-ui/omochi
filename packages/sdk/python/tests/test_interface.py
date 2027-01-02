@@ -88,12 +88,20 @@ class InterfaceTests(unittest.IsolatedAsyncioTestCase):
 
         runtime, state = make(False)
         explicit, _ = make(True)
-        self.assertEqual(runtime.render(), explicit.render())
+        messages = runtime.render()
+        self.assertEqual(messages, explicit.render())
+        button = next(
+            node
+            for node in messages[1]["updateComponents"]["components"]
+            if node["component"] == "Button"
+        )
         await runtime.handle(
             {
-                "version": "v0.9",
+                "version": "1.0",
                 "action": {
                     "surfaceId": "main",
+                    "sourceComponentId": button["id"],
+                    "timestamp": "2026-12-17T00:00:00Z",
                     "name": "run",
                     "context": {"input": {"temperature": 75}},
                 },

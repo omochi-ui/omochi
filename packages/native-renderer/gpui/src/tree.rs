@@ -49,7 +49,7 @@ fn render_node(
     w: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    w.with_id(SharedString::from(n.key.clone()), |w| {
+    w.with_id(SharedString::from(n.view_id()), |w| {
         let p = &n.props;
         let variant = string(p, "variant");
         let content = match n.kind.as_str() {
@@ -66,7 +66,7 @@ fn render_node(
                 div()
                     .text_size(px(size))
                     .when(bold, |d| d.font_weight(FontWeight::BOLD))
-                    .child(super::text::formatted(string(p, "text")))
+                    .child(super::text::formatted(p))
                     .into_any_element()
             }
             "Row" | "Column" | "List" => {
@@ -99,7 +99,7 @@ fn render_node(
                         layout.max_h(relative(1.)).overflow_y_scroll()
                     };
                 }
-                for child in &n.children {
+                for (index, child) in n.children.iter().enumerate() {
                     let mut slot = div().flex().flex_col().min_w_0().min_h_0();
                     if n.kind == "List" {
                         slot = slot.flex_shrink_0();
@@ -109,6 +109,9 @@ fn render_node(
                         slot.style().flex_grow = Some(weight as f32);
                     } else if string(p, "justify") == "stretch" {
                         slot = slot.flex_1();
+                    }
+                    if let Some(marker) = n.list_marker(index) {
+                        slot = slot.flex_row().gap_2().child(marker);
                     }
                     layout = layout.child(slot.child(render_node(child, s, color, w, cx)));
                 }
@@ -169,17 +172,14 @@ fn render_node(
                     }
                 }
                 let surf = s.clone();
-                let key = n.key.clone();
+                let key = n.view_id();
                 button
                     .on_click(move |_, w, cx| {
                         let surf = surf.clone();
                         let key = key.clone();
                         w.open_dialog(cx, move |dialog, w, cx| {
                             let root = surf.panel.tree(&surf.id);
-                            let content = root
-                                .as_ref()
-                                .and_then(|v| find_node(v, &key))
-                                .and_then(|v| v.children.get(1));
+                            let content = root.as_ref().and_then(|v| modal_content(v, &key));
                             dialog.children(content.map(|v| render_node(v, &surf, color, w, cx)))
                         });
                     })
@@ -217,7 +217,7 @@ fn render_node(
             _ => div().into_any_element(),
         };
         let mut result = div()
-            .id(SharedString::from(n.key.clone()))
+            .id(SharedString::from(n.view_id()))
             .flex()
             .flex_col()
             .min_w_0()
@@ -234,6 +234,9 @@ fn render_node(
             .join("\n");
         if !hint.is_empty() {
             result = result.tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx));
+        }
+        for notice in &n.notices {
+            result = result.child(div().text_sm().child(notice.message.clone()));
         }
         for error in &n.errors {
             result = result.child(
@@ -277,10 +280,10 @@ fn primary(button: Button, color: Option<u32>, cx: &App) -> Button {
     }
 }
 
-fn find_node<'a>(n: &'a Node, key: &str) -> Option<&'a Node> {
-    if n.key == key {
-        Some(n)
+pub(super) fn modal_content<'a>(n: &'a Node, key: &str) -> Option<&'a Node> {
+    if n.kind == "Modal" && n.view_id() == key {
+        n.children.get(1)
     } else {
-        n.children.iter().find_map(|v| find_node(v, key))
+        n.children.iter().find_map(|v| modal_content(v, key))
     }
 }

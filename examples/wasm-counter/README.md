@@ -1,6 +1,6 @@
 # Package a Rust SDK counter as a native GUI app
 
-Build the application component once. Each OS supplies a native host that loads the same component with Wasmtime and WASI Preview 2. It renders A2UI v0.9 through the shared [egui Renderer](../../packages/native-renderer/egui) and sends button Actions back into the running instance. Hub and Gateway are optional for this standalone application.
+Build the application component once. Each OS supplies a native host that loads the same component with Wasmtime and WASI Preview 2. It renders A2UI 1.0 through the shared [egui Renderer](../../packages/native-renderer/egui) and sends button Actions back into the running instance. Hub and Gateway are optional for this standalone application.
 
 ## Build the component once
 

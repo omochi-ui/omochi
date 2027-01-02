@@ -34,7 +34,7 @@ export function planDataPatch(
   path: string,
   present: boolean,
   value?: unknown,
-  modern = false,
+  modern = true,
   keys: JsonKeyPolicy = 'restricted',
   resolved = false,
 ): DataPatchPlan {

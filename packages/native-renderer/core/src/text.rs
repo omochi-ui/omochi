@@ -1,6 +1,32 @@
 //! Inline styles shared by native adapters. Only text is passed to the host.
 use markdown::{ParseOptions, mdast::Node};
 use serde::Serialize;
+use serde_json::Value;
+use std::borrow::Cow;
+
+/// A2UI DynamicString coercion belongs at the consuming property, not in
+/// expression evaluation: the same binding may also supply typed event data.
+pub(super) fn dynamic_string(value: &Value) -> Option<Cow<'_, str>> {
+    match value {
+        Value::Null => None,
+        Value::String(text) => Some(Cow::Borrowed(text)),
+        Value::Number(number) => {
+            let n = number.as_f64()?;
+            // ECMAScript uses decimal notation from 1e-6 up to (but not
+            // including) 1e21, and prints either sign of zero as "0".
+            Some(Cow::Owned(if n == 0. {
+                "0".into()
+            } else if n.abs() >= 1e21 {
+                format!("{n:e}").replace('e', "e+")
+            } else if n.abs() < 1e-6 {
+                format!("{n:e}")
+            } else {
+                n.to_string()
+            }))
+        }
+        _ => Some(Cow::Owned(value.to_string())),
+    }
+}
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Serialize)]
 pub struct TextStyle {
@@ -119,6 +145,18 @@ fn visit_children(node: &Node, style: TextStyle, list_depth: usize, runs: &mut V
             );
         }
     }
+}
+
+/// Respect the producer's plain-text override for logs and command output.
+pub fn component_text_runs(props: &Value) -> Vec<TextRun> {
+    let text = dynamic_string(&props["text"]).unwrap_or_default();
+    if props["omochiMarkdown"] == false {
+        return vec![TextRun {
+            text: text.into(),
+            style: TextStyle::default(),
+        }];
+    }
+    text_runs(&text)
 }
 
 pub fn text_runs(source: &str) -> Vec<TextRun> {

@@ -52,7 +52,7 @@ class ReconcileTests(unittest.TestCase):
         )
         for case in fixture["localResetCases"]:
             with self.subTest(case=case["name"]):
-                reconciler = Reconciler()
+                reconciler = Reconciler(version="1.0")
                 before = declaration("unchanged")
                 before.locals = {"form": case["before"]}
                 after = declaration("unchanged")
@@ -62,7 +62,7 @@ class ReconcileTests(unittest.TestCase):
                 self.assertEqual(reconciler.render(after), [])
 
                 state = {"local": case["before"]}
-                app = App(state)
+                app = App(state, version="1.0")
 
                 @app.surface("main")
                 def main(ui, current):
@@ -87,7 +87,7 @@ class ReconcileTests(unittest.TestCase):
         )
         for case in fixture["cases"]:
             with self.subTest(case=case["name"]):
-                reconciler = Reconciler()
+                reconciler = Reconciler(version="1.0")
                 reconciler.render(declaration(case["before"]))
                 messages = reconciler.render(declaration(case["after"]))
                 # JSON text makes the assertion distinguish false/0 and true/1 too.
@@ -104,7 +104,7 @@ class ReconcileTests(unittest.TestCase):
             ({"nested": [1, 0.0]}, {"nested": [1.0, 0]}),
         ]:
             with self.subTest(before=before, after=after):
-                reconciler = Reconciler()
+                reconciler = Reconciler(version="1.0")
                 reconciler.render(declaration(before))
                 self.assertEqual(reconciler.render(declaration(after)), [])
 

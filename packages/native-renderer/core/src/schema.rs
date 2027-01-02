@@ -31,11 +31,72 @@ fn bundled(source: &str, name: &str) -> Value {
     value
 }
 
+// Basic bounds allow a space in addition to T/t, with a full zoned clock.
+fn basic_datetime(value: &str) -> bool {
+    static SHAPE: LazyLock<fancy_regex::Regex> = LazyLock::new(|| {
+        fancy_regex::Regex::new(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:[Zz]|[+-][0-9]{2}:[0-9]{2})\z").unwrap()
+    });
+    !value.starts_with("0000")
+        && SHAPE.is_match(value).unwrap_or(false)
+        && crate::input_clock(value).is_some()
+}
+
+#[test]
+fn validate_basic_datetime_bounds() {
+    for (min, valid) in [
+        ("2020-01-03 12:12:00Z", true),
+        ("2020-01-03t12:12:00+01:00", true),
+        ("2020-02-30 12:12:00Z", false),
+        ("2020-01-03 12:12:00", false),
+    ] {
+        let field = json!({"id":"root","component":"DateTimeInput","enableDate":true,"enableTime":true,"value":"2026-02-04T12:12:00Z","min":min});
+        assert_eq!(validate(&field).is_ok(), valid, "{min}");
+    }
+}
+
 static VALIDATORS: LazyLock<HashMap<String, jsonschema::Validator>> = LazyLock::new(|| {
     let mut basic = bundled(include_str!("../schema/catalog.json"), "basic");
-    basic["functions"]["openUrl"]["properties"]["args"]["properties"]["url"]["format"] =
-        json!("uri-reference");
+    basic["functions"]["openUrl"]["properties"]["args"]["properties"]["url"] = json!({
+        "oneOf": [
+            {"type":"string","format":"uri"},
+            {"$ref":"#/$defs/common/$defs/DataBinding"},
+            {"$ref":"#/$defs/common/$defs/FunctionCall"}
+        ]
+    });
     let mut common = bundled(include_str!("../schema/common_types.json"), "common");
+    // These 1.0 properties survive conversion to the normalized names used
+    // by the offline validators. Display-only extensions are added later.
+    let string = json!({"$ref":"#/$defs/common/$defs/DynamicString"});
+    basic["components"]["Text"]["allOf"][2]["properties"]["variant"]["enum"] =
+        json!(["caption", "body"]);
+    basic["components"]["Icon"]["allOf"][2]["properties"]["name"]["oneOf"][1]["properties"]["svgPath"] =
+        string.clone();
+    let text_field = &mut basic["components"]["TextField"]["allOf"][3];
+    text_field["properties"]
+        .as_object_mut()
+        .unwrap()
+        .remove("validationRegexp");
+    text_field["required"] = json!(["component", "label", "value"]);
+    text_field["properties"]["placeholder"] = string.clone();
+    basic["components"]["Slider"]["allOf"][3]["properties"]["steps"] =
+        json!({"type":"integer","minimum":1});
+    basic["components"]["Video"]["allOf"][2]["properties"]["posterUrl"] = string.clone();
+    common["$defs"]["Action"]["oneOf"][0]["properties"]["event"]["properties"]["userMessage"] =
+        string.clone();
+    basic["functions"]["length"]["properties"]["args"]["properties"]["value"] = json!({"anyOf":[string,{"type":"array","items":{"$ref":"#/$defs/common/$defs/DynamicValue"}}]});
+    basic["$defs"]["anyFunction"]["oneOf"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "type":"object","required":["call"],"additionalProperties":false,
+            "properties":{
+                "call":{"const":"@index"},
+                "args":{"type":"object","additionalProperties":false,
+                        "properties":{"offset":{"$ref":"#/$defs/common/$defs/DynamicNumber"}}}
+            }
+        }));
+    // In 1.0 a rule can use a message from the evaluated ValidationResult.
+    common["$defs"]["CheckRule"]["required"] = json!(["condition"]);
     // Preserve the SDK's nested JSON action inputs and object construction helpers.
     let choices = common["$defs"]["DynamicValue"]["oneOf"]
         .as_array_mut()
@@ -95,10 +156,9 @@ static VALIDATORS: LazyLock<HashMap<String, jsonschema::Validator>> = LazyLock::
             schema["$ref"] = json!(format!("#/$defs/basic/components/{name}"));
             let validator = jsonschema::options()
                 .should_validate_formats(true)
+                .with_format("date-time", basic_datetime)
                 .with_format("time", |s| {
-                    chrono::NaiveTime::parse_from_str(s, "%H:%M").is_ok()
-                        || s.parse::<chrono::NaiveTime>().is_ok()
-                        || crate::parse_zoned_datetime(&format!("1970-01-01T{s}")).is_some()
+                    crate::split_input_datetime(s).0.is_empty() && crate::input_clock(s).is_some()
                 })
                 .build(&schema)
                 .expect("bundled Basic Catalog schema");
@@ -136,13 +196,16 @@ fn validate_paths(component: &Value) -> Result<(), String> {
                     paths(expr)?;
                 }
             }
+            if let Some(message) = value.pointer("/event/userMessage") {
+                paths(message)?;
+            }
             if let Some(call) = value.get("functionCall") {
                 paths(call)?;
             }
         } else if field != "accessibility" {
             paths(value)?;
         } else {
-            for field in ["label", "description"] {
+            for field in ["label", "description", "hidden"] {
                 if let Some(expr) = value.get(field) {
                     paths(expr)?;
                 }
@@ -153,6 +216,11 @@ fn validate_paths(component: &Value) -> Result<(), String> {
 }
 
 pub(super) fn validate(component: &Value) -> Result<(), (String, String)> {
+    if component["component"] == "TextField" && component.get("value").is_none() {
+        return Err(("/value".into(), "TextField requires value".into()));
+    }
+    let normalized = normalized_props(component.clone());
+    let component = &normalized.fields;
     let kind = component["component"].as_str().unwrap_or("");
     let validator = VALIDATORS.get(kind).ok_or_else(|| {
         (
@@ -164,4 +232,107 @@ pub(super) fn validate(component: &Value) -> Result<(), (String, String)> {
         .validate(component)
         .map_err(|e| (e.instance_path().to_string(), e.to_string()))?;
     validate_paths(component).map_err(|message| (String::new(), message))
+}
+
+pub(super) struct ViewProps {
+    pub fields: Value,
+    pub uses_index: bool,
+}
+
+/// Translate wire expressions to the native view model. The snapshot retains
+/// the original 1.0 keys for replay and validation.
+fn normalized_props(mut node: Value) -> ViewProps {
+    fn expression(value: &mut Value, uses_index: &mut bool) {
+        match value {
+            Value::Array(items) => items.iter_mut().for_each(|v| expression(v, uses_index)),
+            Value::Object(fields) => {
+                *uses_index |= fields.get("@call").and_then(Value::as_str) == Some("@index");
+                // The offline function schemas have no catalogId field. Only
+                // elide an explicit reference to the active Basic catalog.
+                if fields.get("@call").is_some_and(Value::is_string)
+                    && fields
+                        .get("catalogId")
+                        .is_some_and(|id| id == crate::BASIC_CATALOG)
+                {
+                    fields.remove("catalogId");
+                }
+                // Protect literal path/call keys from the legacy view evaluator.
+                // Decode these and doubled @ keys only when producing the result.
+                for (key, mut child) in std::mem::take(fields) {
+                    expression(&mut child, uses_index);
+                    let name = match key.as_str() {
+                        "@path" | "@call" => key[1..].to_owned(),
+                        "path" | "call" => format!("@{key}"),
+                        _ => key,
+                    };
+                    fields.insert(name, child);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut uses_index = false;
+    if let Some(props) = node.as_object_mut() {
+        props.remove("@catalogId");
+        props.remove("@metadata");
+        for name in ["accessibility", "checks"] {
+            if let Some(v) = props.remove(&format!("@{name}")) {
+                props.insert(name.into(), v);
+            }
+        }
+        for (name, value) in props {
+            // children.path belongs to the template, not an expression.
+            if name == "children" {
+                continue;
+            }
+            // The event context is a field map. Only its values are expressions.
+            if name == "action"
+                && let Some(event) = value.get_mut("event")
+            {
+                if let Some(fields) = event.get_mut("context").and_then(Value::as_object_mut) {
+                    fields
+                        .values_mut()
+                        .for_each(|v| expression(v, &mut uses_index));
+                }
+                if let Some(message) = event.get_mut("userMessage") {
+                    expression(message, &mut uses_index);
+                }
+            } else {
+                expression(value, &mut uses_index);
+            }
+        }
+    }
+    ViewProps {
+        fields: node,
+        uses_index,
+    }
+}
+
+/// Apply Omochi presentation hints only after validating the wire fields.
+pub(super) fn view_props(mut node: Value) -> ViewProps {
+    let metadata = node["@metadata"].take();
+    let mut normalized = normalized_props(node);
+    let view = &mut normalized.fields;
+    let extensions = &metadata["extensions"];
+    match view["component"].as_str() {
+        Some("List") => {
+            if let Some(style @ ("ordered" | "unordered" | "none")) =
+                extensions["omochiListStyle"].as_str()
+            {
+                view["listStyle"] = json!(style);
+            }
+        }
+        Some("Text") => {
+            if let Some(heading @ ("h1" | "h2" | "h3" | "h4" | "h5")) =
+                extensions["omochiHeading"].as_str()
+            {
+                view["variant"] = json!(heading);
+            }
+            if let Some(markdown) = extensions["omochiMarkdown"].as_bool() {
+                view["omochiMarkdown"] = json!(markdown);
+            }
+        }
+        _ => {}
+    }
+    normalized
 }

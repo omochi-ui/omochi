@@ -1,27 +1,33 @@
-//! Transport-independent A2UI v0.9 and v0.9.1 Basic Catalog client.
+//! Transport-independent A2UI 1.0 Basic Catalog client.
+mod datetime;
+mod drafts;
 mod expressions;
 mod inputs;
-pub use inputs::{parse_input_datetime, parse_zoned_datetime};
+pub use datetime::{
+    bounded_datetime, calendar_bound_day, datetime_editor, exceeded_datetime_limit, input_clock,
+    parse_input_datetime, parse_zoned_datetime, split_input_datetime,
+};
+pub use inputs::{current_choices, number_input_text, slider_position, slider_value};
 mod intl;
 mod schema;
 mod text;
 mod tree;
-pub use text::{TextRun, TextStyle, text_runs};
+pub use text::{TextRun, TextStyle, component_text_runs, text_runs};
 
 use chrono::{SecondsFormat, Utc};
 use indexmap::IndexMap;
 use omochi_ui::data_path;
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeSet, HashMap},
     ops::Deref,
     sync::{Arc, RwLock},
 };
-pub use tree::Node;
 use tree::{Interaction, Surface};
+pub use tree::{Node, Notice};
 use url::Url;
 
-pub const BASIC_CATALOG: &str = "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json";
+pub const BASIC_CATALOG: &str = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
 const BASIC: &str = BASIC_CATALOG;
 pub const MIME_TYPE: &str = "application/a2ui+json";
 
@@ -114,13 +120,21 @@ impl Panel {
         self.apply_message(message, &mut String::new())
     }
     fn apply_message(&mut self, message: &Value, error_path: &mut String) -> Result<(), String> {
-        if !matches!(message["version"].as_str(), Some("v0.9" | "v0.9.1")) {
-            return Err("expected A2UI v0.9 or v0.9.1".into());
+        if message["version"] != "1.0" {
+            *error_path = "/version".into();
+            return Err("expected A2UI 1.0".into());
         }
         let kinds: [(&str, &[&str]); 4] = [
             (
                 "createSurface",
-                &["surfaceId", "catalogId", "theme", "sendDataModel"],
+                &[
+                    "surfaceId",
+                    "catalogId",
+                    "metadata",
+                    "sendDataModel",
+                    "components",
+                    "dataModel",
+                ],
             ),
             ("updateComponents", &["surfaceId", "components"]),
             ("updateDataModel", &["surfaceId", "path", "value"]),
@@ -153,9 +167,9 @@ impl Panel {
         }
         if kind == "createSurface" {
             if body["catalogId"] != BASIC {
-                return Err("expected v0.9 Basic Catalog".into());
+                return Err("expected 1.0 Basic Catalog".into());
             }
-            if let Some(theme) = object.get("theme") {
+            if let Some(theme) = body.pointer("/metadata/extensions/omochiTheme") {
                 validate_theme(theme)?;
             }
             if object.get("sendDataModel").is_some_and(|v| !v.is_boolean()) {
@@ -186,23 +200,130 @@ impl Panel {
                 })
                 .map_err(|e| e.to_string())?
         } else {
-            let mut snapshot = existing.map(|s| s.snapshot.clone()).unwrap_or_default();
+            if let Some(batch) = body["components"].as_array() {
+                for (i, component) in batch.iter().enumerate() {
+                    schema::validate(component).map_err(|(field, message)| {
+                        *error_path = format!("/components/{i}{field}");
+                        message
+                    })?;
+                }
+            }
+            let mut snapshot = existing
+                .map(|s| s.snapshot.as_ref().clone())
+                .unwrap_or_default();
             snapshot.apply(message).map_err(|e| e.to_string())?;
             snapshot
         };
         let mut local = existing.map(|s| s.local.clone()).unwrap_or_default();
         if let Some(batch) = body["components"].as_array() {
-            local.retain(|_, (component, _)| {
+            local.retain(|_, edit| {
                 !batch
                     .iter()
-                    .any(|wire| wire["id"].as_str() == Some(component))
+                    .any(|wire| wire["id"].as_str() == Some(&edit.component))
             });
         }
+        let (mut drafts, invalidation, mut changed_identity) = match existing {
+            Some(s) if kind == "updateDataModel" => {
+                let empty = json!({});
+                let confirmed = s.snapshot.data_model(id).unwrap_or(&empty);
+                let (candidate, reset) = s.drafts.server(
+                    confirmed,
+                    snapshot.data_model(id).unwrap_or(&empty),
+                    body,
+                    &s.displayed_owners(),
+                    s.local_ownerships(),
+                )?;
+                let changed = reset.revokes_identity;
+                (candidate, reset, changed)
+            }
+            Some(s) => (s.drafts.clone(), drafts::Invalidation::default(), false),
+            None => Default::default(),
+        };
+        let mut reset = invalidation.paths;
+        let mut view_records = invalidation.view_records;
+        let rebound = body["components"]
+            .as_array()
+            .is_some_and(|batch| drafts.discard_rebound_templates(batch, &mut reset));
+        if let Some(old) = existing
+            && rebound
+        {
+            view_records.extend(drafts.settle_owners(
+                snapshot.data_model(id).unwrap_or(&Value::Null),
+                old.snapshot.data_model(id).unwrap_or(&Value::Null),
+                &old.drafts,
+                None,
+                &mut reset,
+                &old.displayed_owners(),
+            )?);
+        }
+        let removed = invalidation.removed_map_key.as_deref();
+        let is_removed = |path: &str| removed.is_some_and(|row| drafts::covers(row, path));
+        let mut callback_reset: BTreeSet<_> = reset
+            .iter()
+            .chain(&invalidation.local_rows)
+            .filter(|path| !is_removed(path))
+            .cloned()
+            .collect();
+        if let Some(old) = existing {
+            let unrelated = |key: &String| !old.input_scopes(key).any(is_removed);
+            let previous = local.keys().filter(|key| unrelated(key)).count();
+            let mut local_reset = invalidation.local_rows;
+            local_reset.extend(reset.iter().cloned());
+            old.retain_local(
+                &mut local,
+                &drafts,
+                snapshot.data_model(id).unwrap_or(&json!({})),
+                &local_reset,
+                invalidation.record.as_ref(),
+            );
+            changed_identity |= previous != local.keys().filter(|key| unrelated(key)).count();
+            callback_reset.extend(view_records.iter().cloned());
+            reset.extend(view_records);
+        }
+        // The callback table gives deleted map owners their own revision.
+        // Other ownership changes still invalidate the surface generation.
         let generation = existing
-            .map(|s| s.generation)
-            .unwrap_or(state.next_generation);
-        let surface = Surface::compile(snapshot, generation, local, &state.settings)?;
-        if kind == "createSurface" {
+            .filter(|s| !rebound && !changed_identity && !s.revokes_callbacks(&callback_reset))
+            .map_or(state.next_generation, |s| s.generation);
+        if existing.is_none_or(|before| before.generation != generation) {
+            drafts.forget_retired_map_rows();
+        }
+        // A retired map key can revoke just its dependent widgets without
+        // changing the generation of unrelated callbacks. Seed a fresh view
+        // generation before restoring the unaffected branches below.
+        let view_generation = if removed.is_some() {
+            state.next_generation
+        } else {
+            generation
+        };
+        let mut surface = Surface::compile(
+            Arc::new(snapshot),
+            drafts,
+            generation,
+            view_generation,
+            local,
+            &state.settings,
+        )?;
+        if let Some(old) = existing {
+            let remount = kind == "updateComponents" && !surface.preserves_mounts(old);
+            // A late data update may mount the first editor in a replacement
+            // list. Reconcile it before publishing its tree and callbacks.
+            let changed = (remount
+                || (!surface.drafts.is_empty() && !old.preserves_mounts(&surface)))
+                && surface.discard_replaced_scopes(old, id, &mut reset)?;
+            if remount || changed {
+                surface = Surface::compile(
+                    surface.snapshot,
+                    surface.drafts,
+                    state.next_generation,
+                    state.next_generation,
+                    surface.local,
+                    &state.settings,
+                )?;
+            }
+            surface.inherit_views(old, &reset);
+        }
+        if surface.generation == state.next_generation || view_generation == state.next_generation {
             state.next_generation += 1;
         }
         let mut items = Vec::new();
@@ -228,19 +349,25 @@ impl Panel {
             .find(|k| message.get(k).is_some());
             let body = kind.and_then(|k| message.get(k));
             let surface = body.and_then(|b| b["surfaceId"].as_str()).unwrap_or("");
-            let mut feedback = self.client_error(surface, "VALIDATION_FAILED", &path, &error);
-            if let Some(version @ ("v0.9" | "v0.9.1")) = message["version"].as_str() {
-                feedback["version"] = json!(version);
-                if let Some(meta) = feedback.pointer_mut("/metadata/a2uiClientDataModel/version") {
-                    *meta = json!(version);
-                }
-            }
-            feedback
+            self.client_error(surface, "VALIDATION_FAILED", &path, &error)
         })
     }
     pub fn handle(&self) -> PanelHandle {
         self.handle.clone()
     }
+    /// Refresh the borrowed compatibility rows after an edit through a shared
+    /// handle. Tree consumers can read the current hierarchy directly.
+    pub fn refresh_items(&mut self, surface: &str) -> &[Item] {
+        let mut items = Vec::new();
+        if let Some(s) = self.handle.0.read().unwrap().surfaces.get(surface) {
+            if let Some(root) = &s.root {
+                root.items(&mut items);
+            }
+            self.items.insert(surface.into(), items);
+        }
+        self.items(surface)
+    }
+
     pub fn items(&self, surface: &str) -> &[Item] {
         self.items
             .get(surface)
@@ -248,7 +375,7 @@ impl Panel {
             .unwrap_or_default()
     }
     pub fn capabilities() -> Value {
-        json!({"v0.9":{"supportedCatalogIds":[BASIC]},"v0.9.1":{"supportedCatalogIds":[BASIC]}})
+        json!({"1.0":{"supportedCatalogIds":[BASIC]}})
     }
     /// Configure whether resolved media and theme resources may use the network.
     pub fn set_network_media(&mut self, allowed: bool) -> Result<(), String> {
@@ -280,10 +407,16 @@ impl Panel {
             .surfaces
             .iter()
             .map(|(id, s)| {
-                Ok((
-                    id.clone(),
-                    Surface::compile(s.snapshot.clone(), s.generation, s.local.clone(), &settings)?,
-                ))
+                let mut next = Surface::compile(
+                    s.snapshot.clone(),
+                    s.drafts.clone(),
+                    s.generation,
+                    s.generation,
+                    s.local.clone(),
+                    &settings,
+                )?;
+                next.inherit_views(s, &BTreeSet::new());
+                Ok((id.clone(), next))
             })
             .collect::<Result<IndexMap<_, _>, String>>()?;
         self.items = rebuilt
@@ -299,20 +432,6 @@ impl Panel {
         state.surfaces = rebuilt;
         state.settings = settings;
         Ok(())
-    }
-}
-impl State {
-    fn attach_models(&self, message: &mut Value, version: &str) {
-        let models: BTreeMap<_, _> = self
-            .surfaces
-            .iter()
-            .filter(|(_, s)| s.send_model)
-            .map(|(id, s)| (id, s.model.clone().unwrap_or_else(|| json!({}))))
-            .collect();
-        if !models.is_empty() {
-            message["metadata"] =
-                json!({"a2uiClientDataModel":{"version":version,"surfaces":models}});
-        }
     }
 }
 impl PanelHandle {
@@ -332,10 +451,20 @@ impl PanelHandle {
         self.0.read().unwrap().surfaces.keys().cloned().collect()
     }
     pub fn edit(&self, surface: &str, key: &str, value: Value) -> Result<(), String> {
-        self.edit_target(surface, key, value, false)
+        self.edit_target(surface, key, value, false).map(|_| ())
     }
     /// Edit the mounted occurrence identified by Node::key. A stale key cannot resolve as a producer ID.
     pub fn edit_instance(&self, surface: &str, key: &str, value: Value) -> Result<(), String> {
+        self.edit_target(surface, key, value, true).map(|_| ())
+    }
+    /// After a successful edit, return the current key only if the same
+    /// editor remains mounted. Hosts can receive more input before redraw.
+    pub fn edit_and_rebind(
+        &self,
+        surface: &str,
+        key: &str,
+        value: Value,
+    ) -> Result<Option<String>, String> {
         self.edit_target(surface, key, value, true)
     }
     fn edit_target(
@@ -344,7 +473,7 @@ impl PanelHandle {
         key: &str,
         value: Value,
         instance_only: bool,
-    ) -> Result<(), String> {
+    ) -> Result<Option<String>, String> {
         let mut state = self.0.write().unwrap();
         let s = state.surfaces.get(surface).ok_or("unknown surface")?;
         let (key, binding) = s
@@ -352,6 +481,7 @@ impl PanelHandle {
             .ok_or("unknown or ambiguous component instance")?;
         let Interaction::Input {
             kind,
+            scope,
             path,
             id,
             props,
@@ -359,19 +489,86 @@ impl PanelHandle {
         else {
             return Err("component is not editable".into());
         };
-        inputs::validate(kind, props, &value)?;
-        let mut snapshot = s.snapshot.clone();
+        let value = inputs::normalize(kind, props, value)?;
         let mut local = s.local.clone();
+        let mut reset = BTreeSet::new();
+        let mut generation = s.generation;
+        let mut drafts = s.drafts.clone();
+        let empty = json!({});
+        let confirmed = s.snapshot.data_model(surface).unwrap_or(&empty);
         if let Some(path) = path {
-            let message = json!({"version":s.version,"updateDataModel":{"surfaceId":surface,"path":path,"value":value}});
-            data_path::validate(&message).map_err(|e| e.to_string())?;
-            snapshot.apply(&message).map_err(|e| e.to_string())?;
+            data_path::validate_resolved(path).map_err(|e| e.to_string())?;
+            let revoke = s.revokes_row_callbacks(path, scope)
+                || s.changes_identity(confirmed, path, &value)
+                || (!value.is_null()
+                    && drafts.recreates_named_row(path, |row| {
+                        !s.mounted_rows().any(|mounted| mounted == row)
+                    }));
+            // Editing the current scalar row replaces its other drafts
+            // and callbacks only when the value actually changes.
+            let replaces_rows = revoke || path == scope;
+            if replaces_rows {
+                reset = drafts.discard_replaced_rows(confirmed, path, &value)?;
+                if revoke || !reset.is_empty() {
+                    generation = state.next_generation;
+                }
+            }
+            let (edited, invalidation) =
+                drafts.edit(confirmed, path, scope, s.input_templates(key), &value)?;
+            drafts = edited;
+            if !invalidation.paths.is_empty() {
+                generation = state.next_generation;
+                reset.extend(invalidation.paths);
+            }
+            let record = invalidation.record.as_ref();
+            if replaces_rows || !reset.is_empty() || invalidation.recheck_projection {
+                let views = drafts.settle_owners(
+                    confirmed,
+                    confirmed,
+                    &s.drafts,
+                    Some(path),
+                    &mut reset,
+                    &s.displayed_owners(),
+                )?;
+
+                if !views.is_empty() || s.revokes_callbacks(&reset) {
+                    generation = state.next_generation;
+                }
+                s.retain_local(&mut local, &drafts, confirmed, &reset, record);
+                reset.extend(views);
+            }
         } else {
-            local.insert(key.to_owned(), (id.clone(), value));
+            local.insert(
+                key.to_owned(),
+                tree::LocalEdit {
+                    component: id.clone(),
+                    value,
+                    ownership: drafts.ownership(
+                        confirmed,
+                        &drafts.compose(confirmed.clone())?,
+                        s.input_scopes(key),
+                    ),
+                },
+            );
         }
-        let updated = Surface::compile(snapshot, s.generation, local, &state.settings)?;
+        if generation != s.generation {
+            drafts.forget_retired_map_rows();
+        }
+        let mut updated = Surface::compile(
+            s.snapshot.clone(),
+            drafts,
+            generation,
+            generation,
+            local,
+            &state.settings,
+        )?;
+        updated.inherit_views(s, &reset);
+        let callback = updated.retain_editor(s, key);
+        if generation != s.generation {
+            state.next_generation += 1;
+        }
         state.surfaces.insert(surface.into(), updated);
-        Ok(())
+        Ok(callback)
     }
     pub fn can_activate(&self, surface: &str, key: &str) -> bool {
         let state = self.0.read().unwrap();
@@ -402,10 +599,18 @@ impl PanelHandle {
             .find(key, instance_only)
             .ok_or("button unavailable or instance ambiguous")?;
         match interaction {
-            Interaction::Event { id, name, context } => {
+            Interaction::Event {
+                id,
+                name,
+                context,
+                user_message,
+            } => {
                 let mut message = json!({"version":s.version,"action":{"surfaceId":surface,"sourceComponentId":id,"name":name,"context":context,
                     "timestamp":Utc::now().to_rfc3339_opts(SecondsFormat::Millis,true)}});
-                state.attach_models(&mut message, &s.version);
+
+                if let Some(text) = user_message {
+                    message["action"]["userMessage"] = json!(text);
+                }
                 Ok(Some(message))
             }
             Interaction::Local { url, .. } => {
@@ -424,19 +629,25 @@ impl PanelHandle {
         let version = state
             .surfaces
             .get(surface)
-            .map_or("v0.9.1", |s| s.version.as_str());
+            .map_or("1.0", |s| s.version.as_str());
         let mut e = Self::error(surface, code, message);
         e["version"] = json!(version);
-        if code == "VALIDATION_FAILED" {
+        if matches!(
+            code,
+            "VALIDATION_FAILED" | "UNALLOWED_PARENT" | "UNALLOWED_CHILD"
+        ) {
             e["error"]["path"] = json!(path);
         }
-        state.attach_models(&mut e, version);
+
         e
     }
     pub fn error(surface: &str, code: &str, message: &str) -> Value {
         let mut error =
-            json!({"version":"v0.9.1","error":{"code":code,"surfaceId":surface,"message":message}});
-        if code == "VALIDATION_FAILED" {
+            json!({"version":"1.0","error":{"code":code,"surfaceId":surface,"message":message}});
+        if matches!(
+            code,
+            "VALIDATION_FAILED" | "UNALLOWED_PARENT" | "UNALLOWED_CHILD"
+        ) {
             error["error"]["path"] = json!("");
         }
         error

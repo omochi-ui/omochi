@@ -120,13 +120,17 @@ async function sample(mode) {
     socket.on('error', () => {});
     socket.write(
       JSON.stringify({
-        version: 'v0.9',
-        createSurface: { surfaceId: 'main', catalogId: 'urn:test:benchmark' },
+        version: '1.0',
+        createSurface: {
+          surfaceId: 'main',
+          catalogId: 'urn:test:benchmark',
+          components: [{ id: 'root', component: 'Button' }],
+        },
       }) + '\n',
     );
     socket.write(
       JSON.stringify({
-        version: 'v0.9',
+        version: '1.0',
         updateDataModel: { surfaceId: 'main', value: { sequence: 0 } },
       }) + '\n',
     );
@@ -141,7 +145,7 @@ async function sample(mode) {
         if (message.action)
           socket.write(
             JSON.stringify({
-              version: 'v0.9',
+              version: '1.0',
               updateDataModel: {
                 surfaceId: 'main',
                 value: message.action.context,
@@ -236,7 +240,7 @@ async function sample(mode) {
         const sent = performance.now();
         ws.send(
           JSON.stringify({
-            version: 'v0.9',
+            version: '1.0',
             action: {
               surfaceId: surface,
               name: 'echo',

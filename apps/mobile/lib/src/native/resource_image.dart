@@ -13,7 +13,6 @@ import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
 import 'package:a2ui_flutter/basic_catalog.dart' as current;
-import 'package:a2ui_flutter/v0_9/basic_catalog.dart' as legacy;
 
 import '../messages.dart';
 import 'button.dart';
@@ -44,7 +43,7 @@ List<CatalogImplementation> nativeCatalogs(
   final clipNumbers = Expando<int>();
   var nextClip = 1;
 
-  CatalogImplementation adapt(CatalogImplementation base, bool v1) {
+  CatalogImplementation adapt(CatalogImplementation base) {
     final overrides = <String, ComponentWidgetBuilder>{
       'Button': nativeButton(base, canRead),
       'Column': nativeColumn,
@@ -109,7 +108,6 @@ List<CatalogImplementation> nativeCatalogs(
         final markdown =
             node.context!.componentModel.extensions?['omochiMarkdown'];
         final renderMarkdown =
-            !v1 ||
             markdown == true ||
             (markdown != false &&
                 RegExp(r'!\[[^\]]*\]\([^)]+\)').hasMatch(text));
@@ -229,17 +227,15 @@ List<CatalogImplementation> nativeCatalogs(
             builder: (context, node, props, buildChild) {
               // Convert display properties only. Preserve writable bindings
               // and the original JSON values consumed by Actions.
-              if (v1) {
-                for (final key in const [
-                  'text',
-                  'label',
-                  'description',
-                  'placeholder',
-                ]) {
-                  final value = props.value(key);
-                  if (value is List || value is Map) {
-                    props = ComponentProps({...props, key: jsonEncode(value)});
-                  }
+              for (final key in const [
+                'text',
+                'label',
+                'description',
+                'placeholder',
+              ]) {
+                final value = props.value(key);
+                if (value is List || value is Map) {
+                  props = ComponentProps({...props, key: jsonEncode(value)});
                 }
               }
               Widget? poster;
@@ -300,13 +296,11 @@ List<CatalogImplementation> nativeCatalogs(
                 }
               }
               props = guardFormBinding(node, props, onEdit);
-              final input = !v1
-                  ? null
-                  : switch (component.name) {
-                      'DateTimeInput' => WallTimeInput(props, node),
-                      'Slider' => nativeSlider(context, props, node),
-                      _ => null,
-                    };
+              final input = switch (component.name) {
+                'DateTimeInput' => WallTimeInput(props, node),
+                'Slider' => nativeSlider(context, props, node),
+                _ => null,
+              };
               final custom = overrides[component.name];
               final body = custom != null
                   ? custom(context, node, props, buildChild)
@@ -364,10 +358,7 @@ List<CatalogImplementation> nativeCatalogs(
           f,
     ],
   );
-  return [
-    adapt(legacy.basicCatalog(locale: language.value), false),
-    adapt(localized, true),
-  ];
+  return [adapt(localized)];
 }
 
 class _ResourceImage extends StatefulWidget {

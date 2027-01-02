@@ -22,6 +22,7 @@ void omochi_image_free(Pixels *);
 MediaPlayer *omochi_player_new(Bytes url, bool video);
 void omochi_player_free(MediaPlayer *);
 bool omochi_player_failed(const MediaPlayer *);
+bool omochi_player_started(const MediaPlayer *);
 bool omochi_player_paused(const MediaPlayer *);
 void omochi_player_pause(MediaPlayer *, bool pause);
 double omochi_player_position(const MediaPlayer *);

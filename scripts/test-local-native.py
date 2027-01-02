@@ -42,8 +42,12 @@ async def main():
         await owner.start()
         await owner.send(
             {
-                "version": "v0.9",
-                "createSurface": {"surfaceId": "main", "catalogId": "test"},
+                "version": "1.0",
+                "createSurface": {
+                    "surfaceId": "main",
+                    "catalogId": "test",
+                    "components": [{"id": "button", "component": "Button"}],
+                },
             }
         )
         with socket.socket() as address:
@@ -93,15 +97,15 @@ async def main():
                 async def surface():
                     async for text in websocket:
                         message = json.loads(text)
-                        if "createSurface" in message:
-                            return message["createSurface"]["surfaceId"]
+                        if "updateComponents" in message:
+                            return message["updateComponents"]["surfaceId"]
 
                 route = await asyncio.wait_for(surface(), 5)
                 assert route.endswith("~demo/main"), route
                 await websocket.send(
                     json.dumps(
                         {
-                            "version": "v0.9",
+                            "version": "1.0",
                             "action": {
                                 "name": "probe",
                                 "surfaceId": route,

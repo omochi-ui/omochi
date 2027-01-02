@@ -11,8 +11,7 @@ export {
   type ServerMessage,
   isA2uiMessage,
   messageSurfaceId,
-  prepareRendererMessage,
 } from './messages.js';
 export { assertResolvedInput } from './expressions.js';
 export type { BrowserImage, BrowserImageScope } from './images.js';
-export { preserveDataRoot } from './data-model.js';
+export { applyDirectCreate, applyDirectDataPatch } from './data-patch.js';

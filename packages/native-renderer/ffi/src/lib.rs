@@ -1,5 +1,5 @@
 //! See cpp/panel.hpp for the ownership and lifetime of the C ABI.
-use omochi_renderer_core::{Item, Panel};
+use omochi_renderer_core::{Item, Node, Panel};
 use std::{slice, str};
 
 #[repr(C)]
@@ -169,19 +169,29 @@ impl Handle {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn omochi_panel_tree(handle: &mut Handle, surface: Bytes) -> bool {
     let value = unsafe { surface.text() }.and_then(|surface| {
-        let mut tree =
-            serde_json::to_value(handle.panel.tree(surface)).map_err(|e| e.to_string())?;
-        fn format_text(node: &mut serde_json::Value) {
-            if node["kind"] == "Text" {
-                let runs =
-                    omochi_renderer_core::text_runs(node["props"]["text"].as_str().unwrap_or(""));
+        let Some(root) = handle.panel.tree(surface) else {
+            return Ok("null".into());
+        };
+        let mut tree = serde_json::to_value(&root).map_err(|e| e.to_string())?;
+        fn decorate(node: &mut serde_json::Value, source: &Node) {
+            node["viewKey"] = source.view_id().into();
+            if source.kind == "DateTimeInput" {
+                node["clock"] = omochi_renderer_core::datetime_editor(&source.props);
+            }
+            if source.kind == "Text" {
+                let runs = omochi_renderer_core::component_text_runs(&source.props);
                 node["textRuns"] = serde_json::json!(runs);
             }
-            if let Some(children) = node.get_mut("children").and_then(|v| v.as_array_mut()) {
-                children.iter_mut().for_each(format_text);
+            for (child, source) in node["children"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .zip(&source.children)
+            {
+                decorate(child, source);
             }
         }
-        format_text(&mut tree);
+        decorate(&mut tree, &root);
         Ok(tree.to_string())
     });
     handle.save(value)
@@ -193,6 +203,22 @@ pub unsafe extern "C" fn omochi_panel_tree(handle: &mut Handle, surface: Bytes) 
 pub unsafe extern "C" fn omochi_panel_theme(handle: &mut Handle, surface: Bytes) -> bool {
     let value = unsafe { surface.text() }.map(|surface| handle.panel.theme(surface).to_string());
     handle.save(value)
+}
+
+/// # Safety
+/// All byte slices and the handle are borrowed for this call only.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn omochi_panel_bounded_datetime(
+    handle: &mut Handle,
+    value: Bytes,
+    min: Bytes,
+    max: Bytes,
+) -> bool {
+    let bounded = (|| {
+        let (value, min, max) = unsafe { (value.text()?, min.text()?, max.text()?) };
+        Ok(omochi_renderer_core::bounded_datetime(value, min, max))
+    })();
+    handle.save(bounded)
 }
 
 /// # Safety
@@ -229,12 +255,14 @@ unsafe fn edit_target(
     let value = (|| {
         let (surface, key, json) = unsafe { (surface.text()?, key.text()?, json.text()?) };
         let value = serde_json::from_str(json).map_err(|e| e.to_string())?;
-        if instance_only {
-            handle.panel.edit_instance(surface, key, value)
+        let callback = if instance_only {
+            handle.panel.edit_and_rebind(surface, key, value)?
         } else {
-            handle.panel.edit(surface, key, value)
-        }?;
-        Ok(String::new())
+            handle.panel.edit(surface, key, value)?;
+            None
+        };
+        handle.panel.refresh_items(surface);
+        Ok(callback.unwrap_or_default())
     })();
     handle.save(value)
 }
@@ -302,4 +330,42 @@ pub extern "C" fn omochi_panel_capabilities(handle: &mut Handle) -> bool {
 pub unsafe extern "C" fn omochi_panel_locale(handle: &mut Handle, locale: Bytes) -> bool {
     let result = unsafe { locale.text() }.and_then(|locale| handle.panel.set_locale(locale));
     handle.save(result.map(|_| String::new()))
+}
+
+#[cfg(test)]
+mod draft_tests {
+    use super::*;
+
+    #[test]
+    fn compatibility_rows_reflect_bound_edits_immediately() {
+        let mut handle = Handle::default();
+        handle.panel.apply_json(r#"{"version":"1.0","createSurface":{
+            "surfaceId":"main","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+            "dataModel":{"name":"before"},"components":[
+                {"id":"root","component":"Column","children":["name","copy"]},
+                {"id":"name","component":"TextField","label":"Name","value":{"@path":"/name"}},
+                {"id":"copy","component":"Text","text":{"@path":"/name"}}
+            ]}}"#).unwrap();
+        let mut row = Row {
+            id: Bytes::borrow(""),
+            label: Bytes::borrow(""),
+            button: false,
+        };
+        // The inputs are static, and the row is read before any further mutation.
+        unsafe {
+            assert!(omochi_panel_edit(
+                &mut handle,
+                Bytes::borrow("main"),
+                Bytes::borrow("name"),
+                Bytes::borrow(r#""after""#)
+            ));
+            assert!(omochi_panel_row(
+                &handle,
+                Bytes::borrow("main"),
+                0,
+                &mut row
+            ));
+            assert_eq!(row.label.text().unwrap(), "after");
+        }
+    }
 }

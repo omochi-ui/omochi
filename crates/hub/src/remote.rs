@@ -353,7 +353,7 @@ mod tests {
                         write_frame(&mut tx, &ServiceFrame::SnapshotStart)
                             .await
                             .unwrap();
-                        write_frame(&mut tx, &ServiceFrame::Message { message: json!({"version":"v0.9","createSurface":{"surfaceId":"main","catalogId":"test"}}) }).await.unwrap();
+                        write_frame(&mut tx, &ServiceFrame::Message { message: json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test"}}) }).await.unwrap();
                         write_frame(&mut tx, &ServiceFrame::SnapshotEnd)
                             .await
                             .unwrap();

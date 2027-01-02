@@ -22,7 +22,8 @@ mod tests {
     fn create(index: usize) -> RenderFrame {
         RenderFrame::Message {
             sequence: (index + 1).to_string(),
-            message: json!({"version":"v0.9", "createSurface": {
+            message: json!({"version":"1.0", "createSurface": {
+                "catalogId": "test",
                 "surfaceId": format!("node{}~app{index}/main", index % 3)
             }}),
             lease: Some(format!("lease{index}")),
@@ -83,7 +84,7 @@ mod tests {
             let sequence = (index + 2).to_string();
             let frame = RenderFrame::Message {
                 sequence: sequence.clone(),
-                message: json!({"version":"v0.9", "updateDataModel": {
+                message: json!({"version":"1.0", "updateDataModel": {
                     "surfaceId": "node0~app0/main", "path": format!("/key{index}"), "value": data
                 }}),
                 lease: Some("lease0".into()),

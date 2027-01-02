@@ -4,10 +4,10 @@
   "title": "SymbolicSiblings",
   "$defs": {
     "dynamic": {
-      "$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/DynamicString"
+      "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
     },
     "restricted": {
-      "$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/DynamicString",
+      "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString",
       "type": "string",
       "enum": [
         "allowed"
@@ -19,22 +19,22 @@
       "type": "object",
       "properties": {
         "label": {
-          "$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/DynamicString",
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString",
           "type": "string",
           "enum": [
             "allowed"
           ]
         },
         "plain": {
-          "$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/DynamicString",
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString",
           "description": "An unconstrained dynamic string"
         },
         "typed": {
-          "$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/DynamicString",
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString",
           "type": "string"
         },
         "binding": {
-          "$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/DataBinding",
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding",
           "type": "object",
           "properties": {
             "path": {
@@ -51,7 +51,7 @@
         "items": {
           "type": "array",
           "items": {
-            "$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/DynamicString",
+            "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString",
             "type": "string",
             "enum": [
               "allowed"
@@ -75,7 +75,7 @@
           }
         },
         "list": {
-          "$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/DynamicStringList",
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicStringList",
           "type": "array",
           "items": {
             "type": "string",

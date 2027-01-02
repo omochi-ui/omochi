@@ -136,6 +136,8 @@ for (const message of [
     version: '1.0',
     updateComponents: { surfaceId: 'main', components: expected },
   })),
+  ...JSON.parse(readFileSync('spec/fixtures/native-renderer-1.0.json', 'utf8'))
+    .initial,
   ...basic.initialMessages,
   ...basic.afterActionMessages,
   ...snapshot.messages,
@@ -261,7 +263,7 @@ for (const [min, valid] of [
   assert.equal(dateInput({ ...input, min }), valid, min);
 // Bounds come from the model. The renderers check the validity of the edit.
 for (const { mode, valid, ...model } of fixture('datetime-limits')) {
-  assert(['date', 'time', 'datetime'].includes(mode));
+  assert(['date', 'time', 'datetime', 'omitted', 'disabled'].includes(mode));
   assert.equal(typeof valid, 'boolean');
   assert.equal(typeof model.value, 'string');
   validateDraftUpdate({ path: '/', value: model });

@@ -12,7 +12,8 @@ use std::{
 
 #[derive(Args)]
 pub struct Options {
-    /// Local catalog JSON; component names must be supported ASCII identifiers.
+    /// Local catalog JSON. Use ASCII component identifiers. A2UI 1.0 reserves Surface.
+    /// Set protocolVersion to 1.0 if present. Migrate v0.9 common types references first.
     /// Relative references use the enclosing local schema resource URI, including nested $id values.
     /// Component-level anyOf and oneOf are unsupported.
     /// Use uniform items or named properties for child IDs and expressions.
@@ -66,20 +67,14 @@ fn validate_component_name(name: &str, lang: Language) -> Result<()> {
         Language::Py => "Python",
         Language::Rs => "Rust",
     };
-    let identifier_start =
-        |c: char| c.is_ascii_alphabetic() || c == '_' || (lang == Language::Ts && c == '$');
-    if !name.starts_with(identifier_start)
-        || !name
-            .chars()
-            .all(|c| identifier_start(c) || c.is_ascii_digit())
+    if name == "Surface" {
+        bail!("component {name:?} is reserved by A2UI 1.0");
+    }
+    if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
     {
         bail!(
-            "component {name:?}: unsupported {language} component name; use an ASCII letter or underscore followed by ASCII letters, digits or underscores{}",
-            if lang == Language::Ts {
-                " (TypeScript also allows $)"
-            } else {
-                ""
-            }
+            "component {name:?}: unsupported {language} component name. Use an ASCII letter or underscore followed by ASCII letters, digits or underscores"
         );
     }
     // Props is appended to every declaration, so keyword component names are
@@ -186,7 +181,7 @@ const COMMON_09: &str = "https://a2ui.org/specification/v0_9/common_types.json";
 
 fn common_name(reference: &str) -> Option<&str> {
     let (id, name) = reference.split_once("#/$defs/")?;
-    (matches!(id, COMMON_1 | COMMON_09)
+    (id == COMMON_1
         && (common_type(name).is_some() || matches!(name, "ComponentCommon" | "Checkable")))
     .then_some(name)
 }
@@ -407,6 +402,7 @@ impl<'a> Document<'a> {
             } else {
                 base.nested(file)?.id
             };
+            check_resource(&id)?;
             let (doc, id) = if let Some(owner) = self.owner(&id) {
                 (owner, id)
             } else if common_name(reference).is_some() {
@@ -430,6 +426,7 @@ impl<'a> Document<'a> {
                 (&source, source.root_id.to_owned())
             };
             let (resolved, id, identity) = doc.target(id, fragment)?;
+            check_resource(&id)?;
             let mut target_stack = stack.clone();
             if !target_stack.insert((doc.path.to_path_buf(), identity.clone())) {
                 bail!("circular schema reference: {reference}");
@@ -488,9 +485,28 @@ impl<'a> Document<'a> {
     }
 }
 
+fn check_resource(id: &str) -> Result<()> {
+    if id == COMMON_09 {
+        bail!("migrate legacy common types reference {id} to {COMMON_1}");
+    }
+    Ok(())
+}
+
+fn check_version(document: &Value) -> Result<()> {
+    if let Some(version) = document.get("protocolVersion")
+        && version != "1.0"
+    {
+        bail!("migrate catalog protocolVersion {version} to 1.0");
+    }
+    Ok(())
+}
+
 fn resolve(document: &Value, path: &Path) -> Result<Value> {
+    check_version(document)?;
     let doc = Document::new(path, document)?;
-    doc.resolve(document, &doc.root_id, &BTreeSet::new(), 0)
+    let catalog = doc.resolve(document, &doc.root_id, &BTreeSet::new(), 0)?;
+    check_version(&catalog)?;
+    Ok(catalog)
 }
 
 fn annotation_keyword(key: &str) -> bool {
@@ -691,12 +707,8 @@ fn common_type(name: &str) -> Option<[&'static str; 3]> {
         "DynamicNumber" => ["DynamicNumber", "DynamicNumber", "Value"],
         "DynamicBoolean" => ["DynamicBoolean", "DynamicBoolean", "Value"],
         "DynamicStringList" => ["DynamicStringList", "DynamicStringList", "Value"],
-        "AccessibilityAttributes" => [
-            "ExpressionFields<Accessibility>",
-            "dict[str, DynamicString]",
-            "Value",
-        ],
-        "CheckRule" => ["ExpressionFields<CheckRule>", "dict[str, Any]", "Value"],
+        "AccessibilityAttributes" => ["ExpressionFields<Accessibility>", "Accessibility", "Value"],
+        "CheckRule" => ["ExpressionFields<CheckRule>", "CheckRule", "Value"],
         "Action" => ["ExpressionFields<WireAction>", "dict[str, Any]", "Value"],
         _ => return None,
     })
@@ -894,23 +906,13 @@ fn collect_properties(
                 } else {
                     "accessibility"
                 },
-                json!({"$ref":"https://a2ui.org/specification/v0_9/common_types.json#/$defs/AccessibilityAttributes"}),
+                json!({"$ref":"https://a2ui.org/specification/v1_0/common_types.json#/$defs/AccessibilityAttributes"}),
             );
         } else if common_name(reference) == Some("Checkable") {
             add_component_property(
                 properties,
-                if declares_property(root, "checks") || declares_property(root, "@checks") {
-                    "@checks"
-                } else {
-                    "checks"
-                },
-                json!({"type":"array","items":{"$ref":"https://a2ui.org/specification/v0_9/common_types.json#/$defs/CheckRule"}}),
-            );
-            add_component_property(properties, "isValid", json!({"type":"boolean"}));
-            add_component_property(
-                properties,
-                "validationErrors",
-                json!({"type":"array","items":{"type":"string"}}),
+                "@checks",
+                json!({"type":"array","items":{"$ref":"https://a2ui.org/specification/v1_0/common_types.json#/$defs/CheckRule"}}),
             );
         } else {
             bail!("unsupported component mixin: {reference}");
@@ -1743,7 +1745,7 @@ type ExpressionChoice<E, L = never> =
             // Mixed case and a Base suffix keep the SDK alias distinct from
             // uppercase catalog constants and generated Props/UI classes.
             format!(
-                "{header}from typing import Any, Literal, Never, Required, TypedDict, Unpack, overload\nfrom omochi_ui import Catalog, UI as _UIBase\nfrom omochi_ui.catalog import DataBinding, DynamicBoolean, DynamicNumber, DynamicString, DynamicStringList, FunctionCall{check_rule}\n\n{body}\n\nclass {name}UI(_UIBase):\n{override_comment}{component}\n\n{constant} = Catalog(id={id}, name={}, ui_type={name}UI{sites})\n",
+                "{header}from typing import Any, Literal, Never, Required, TypedDict, Unpack, overload\nfrom omochi_ui import Catalog, UI as _UIBase\nfrom omochi_ui.catalog import Accessibility, CheckRule, DataBinding, DynamicBoolean, DynamicNumber, DynamicString, DynamicStringList, FunctionCall{check_rule}\n\n{body}\n\nclass {name}UI(_UIBase):\n{override_comment}{component}\n\n{constant} = Catalog(id={id}, name={}, ui_type={name}UI{sites})\n",
                 quote(name)
             )
         }
@@ -1808,6 +1810,38 @@ mod resource_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reject_legacy_catalog_before_generation() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("catalog.json");
+        std::fs::write(
+            temp.path().join("old.json"),
+            r#"{"protocolVersion":"v0.9","catalogId":"urn:old","components":{}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            temp.path().join("common_types.json"),
+            json!({"$id": COMMON_09, "$defs":{"ComponentId":{"type":"string"}}}).to_string(),
+        )
+        .unwrap();
+        for (schema, expected) in [
+            (json!({"$ref":"old.json"}), "protocolVersion"),
+            (
+                json!({"components":{"Badge":{"properties":{"child":{"$ref":"common_types.json#/$defs/ComponentId"}}}}}),
+                COMMON_09,
+            ),
+            (json!({"protocolVersion":"v0.9"}), "protocolVersion"),
+            (
+                json!({"components":{"Badge":{"allOf":[{"$ref":format!("{COMMON_09}#/$defs/Checkable")}]}}}),
+                COMMON_09,
+            ),
+        ] {
+            std::fs::write(&path, schema.to_string()).unwrap();
+            let error = resolve(&schema, &path).unwrap_err().to_string();
+            assert!(error.contains(expected), "{error}");
+        }
+    }
 
     #[test]
     fn pointer_and_uri_references_use_the_target_resource_scope() {
@@ -3040,10 +3074,11 @@ mod tests {
             "__Private",
             "Component",
             "$Card",
+            "Surface",
         ] {
             std::fs::write(
                 &input,
-                json!({"components": {name: {"properties": {"label": {"type": "string"}}}}})
+                json!({"protocolVersion":"1.0","components": {name: {"properties": {"label": {"type": "string"}}}}})
                     .to_string(),
             )
             .unwrap();
@@ -3079,11 +3114,13 @@ mod tests {
             ("Card2", [true, true, true]),
             ("__Private", [true, false, true]),
             ("Component", [true, true, false]),
-            ("$Card", [true, false, false]),
+            ("$Card", [false, false, false]),
+            ("Card$", [false, false, false]),
+            ("Surface", [false, false, false]),
             ("custom-card", [false, false, false]),
         ] {
             let model = model(
-                json!({"components": {name: {"properties": {"label": {"type": "string"}}}}}),
+                json!({"protocolVersion":"1.0","components": {name: {"properties": {"label": {"type": "string"}}}}}),
                 None,
                 "".into(),
             )
@@ -3568,7 +3605,7 @@ mod tests {
             assert_eq!(prop.kind.render(Language::Py), "Any");
             assert_eq!(prop.kind.render(Language::Rs), "Value");
         }
-        let common = json!({"$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/Checkable"});
+        let common = json!({"$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/Checkable"});
         let narrow = json!({"properties": {"isValid": {"enum": [true]}}});
         for layers in [json!([common, narrow]), json!([narrow, common])] {
             let mut properties = Map::new();
@@ -3578,9 +3615,9 @@ mod tests {
                 &mut BTreeSet::new(),
             )
             .unwrap();
-            let constraints = properties["isValid"]["allOf"].as_array().unwrap();
-            assert!(constraints.contains(&json!({"type": "boolean"})));
-            assert!(constraints.contains(&json!({"enum": [true]})));
+            assert_eq!(properties["isValid"], json!({"enum": [true]}));
+            assert!(properties.contains_key("@checks"));
+            assert!(!properties.contains_key("validationErrors"));
         }
         let mut properties = Map::new();
         for _ in 0..3 {
@@ -3639,7 +3676,7 @@ mod tests {
     }
     #[test]
     fn typescript_imports_use_rendered_symbols_instead_of_literal_text() {
-        let reference = |name: &str| json!({"$ref": format!("https://a2ui.org/specification/v0_9/common_types.json#/$defs/{name}")});
+        let reference = |name: &str| json!({"$ref": format!("https://a2ui.org/specification/v1_0/common_types.json#/$defs/{name}")});
         for (schema, expected) in [
             (
                 reference("DynamicStringList"),

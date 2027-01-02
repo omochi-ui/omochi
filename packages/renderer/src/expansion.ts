@@ -7,7 +7,6 @@ import {
   extractRefFields,
   MAX_GLOBAL_DEPTH,
   V10_CHILD_REF_OPTIONS,
-  V09_CHILD_REF_OPTIONS,
   type ComponentApi,
   type RefFields,
   type SurfaceModel,
@@ -125,8 +124,6 @@ export function validateExpansion<T extends ComponentApi>(
     owners: readonly DraftOwner[],
   ) => ReadonlySet<number | boolean> | undefined,
 ): number {
-  const legacy = surface.protocolVersion === 'v0.9';
-  const options = legacy ? V09_CHILD_REF_OPTIONS : V10_CHILD_REF_OPTIONS;
   const changes = new Map<string, Definition>();
   const ancestors = new Set<string>();
   let instances = 0;
@@ -142,11 +139,7 @@ export function validateExpansion<T extends ComponentApi>(
     const current = surface.componentsModel.get(id);
     const type = change?.component ?? current?.type;
     if (typeof type !== 'string') return;
-    const catalog =
-      legacy && typeof change?.catalogId === 'string'
-        ? surface.availableCatalogs.get(change.catalogId)
-        : (current?.catalog ?? surface.defaultCatalog);
-    const api = catalog?.components.get(type);
+    const api = surface.defaultCatalog?.components.get(type);
     const props = change ?? current?.properties;
     if (!api || !props) return;
 
@@ -160,16 +153,16 @@ export function validateExpansion<T extends ComponentApi>(
           return;
         }
         model ??= candidate();
-        const modern = surface.protocolVersion === '1.0';
-        const resolved = new DataContext(model, path).resolvePath(value.path);
-        const base = modern ? pointer(resolved) : resolved;
-        onTemplate?.(base === '/' ? '' : base);
-        onTemplateInstance?.(id, owners, base === '/' ? '' : base);
+        const base = pointer(
+          new DataContext(model, path).resolvePath(value.path),
+        );
+        onTemplate?.(base);
+        onTemplateInstance?.(id, owners, base);
         const rows = model.get<unknown>(base || '/');
-        for (const row of templateRows(base, rows, modern))
+        for (const row of templateRows(base, rows))
           visit(
             value.componentId,
-            modern ? pointer(row) : row,
+            pointer(row),
             onTemplateInstance
               ? [...owners, { template: id, binding: base || '/', row }]
               : owners,
@@ -196,7 +189,11 @@ export function validateExpansion<T extends ComponentApi>(
     ) {
       selected = { ...props, content: undefined };
     }
-    forEachChild(selected, extractRefFields(api.schema, options), child);
+    forEachChild(
+      selected,
+      extractRefFields(api.schema, V10_CHILD_REF_OPTIONS),
+      child,
+    );
     ancestors.delete(id);
     finalOrder?.add(id);
   }
@@ -209,18 +206,16 @@ export function validateExpansion<T extends ComponentApi>(
     const old = surface.componentsModel.get(update.id);
     const fields =
       old &&
-      extractRefFields(old.catalog.components.get(old.type)?.schema, options);
-    // Legacy batches can replace an ID twice. In that case the original
-    // definition no longer describes the currently staged edges.
+      extractRefFields(
+        old.catalog.components.get(old.type)?.schema,
+        V10_CHILD_REF_OPTIONS,
+      );
     const repeated = changes.has(update.id);
     if (
       !repeated &&
       old &&
       fields &&
       (update.component ?? old.type) === old.type &&
-      (!legacy ||
-        typeof update.catalogId !== 'string' ||
-        update.catalogId === old.catalog.id) &&
       sameChildren(fields, old.properties, update)
     )
       continue;
@@ -244,23 +239,18 @@ export function guardTemplateData<T extends ComponentApi>(
   const model = surface.dataModel;
   if (guarded.has(model)) return;
   guarded.add(model);
-  if (surface.protocolVersion === '1.0') {
-    // Consume the private marker before Web Core notifies any listener,
-    // including processors installed directly by a host.
-    const dispatch = surface.dispatchAction.bind(surface);
-    surface.dispatchAction = (payload, id, metadata) => {
-      const context = payload?.event?.context ?? payload?.context;
-      const button =
-        surface.componentsModel.get(id)?.properties.action?.event?.context?.[0]
-          ?.args;
-      if (
-        !draftsFor(model).ready ||
-        (context && !currentAction(context, button))
-      )
-        return Promise.resolve();
-      return dispatch(payload, id, metadata);
-    };
-  }
+  // Consume the private marker before Web Core notifies any listener,
+  // including processors installed directly by a host.
+  const dispatch = surface.dispatchAction.bind(surface);
+  surface.dispatchAction = (payload, id, metadata) => {
+    const context = payload?.event?.context ?? payload?.context;
+    const button =
+      surface.componentsModel.get(id)?.properties.action?.event?.context?.[0]
+        ?.args;
+    if (!draftsFor(model).ready || (context && !currentAction(context, button)))
+      return Promise.resolve();
+    return dispatch(payload, id, metadata);
+  };
   const set = model.set.bind(model);
   model.set = (path, value, preserveNull) => {
     const apply = (
@@ -296,8 +286,6 @@ export function guardTemplateData<T extends ComponentApi>(
       if (remount) renewButtons(surface.componentsModel.values);
       return updated;
     };
-    return surface.protocolVersion === '1.0'
-      ? draftsFor(model).write(path, value, preserveNull, apply)
-      : apply();
+    return draftsFor(model).write(path, value, preserveNull, apply);
   };
 }

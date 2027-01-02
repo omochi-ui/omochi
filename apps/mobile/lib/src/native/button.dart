@@ -5,7 +5,6 @@ import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:flutter/material.dart';
 
 import '../action_input.dart';
-import '../context_codec.dart';
 import '../draft_state.dart';
 import '../messages.dart';
 import 'map_template.dart';
@@ -39,22 +38,17 @@ ComponentWidgetBuilder nativeButton(
           return catalog.invoke(name, args, context);
         },
         functions: catalog.functions.keys.toSet(),
-        checkRead: owner.dataContext.atLeastV10
-            ? (path) {
-                if (!canRead(node, path)) throw _BlockedInput();
-              }
-            : null,
+        checkRead: (path) {
+          if (!canRead(node, path)) throw _BlockedInput();
+        },
       );
       if (event is! Map) {
-        if (owner.dataContext.atLeastV10 && action?['functionCall'] is Map) {
-          await resolver.resolve(action!['functionCall']);
-        } else {
-          props.action('action')?.call();
-        }
+        await resolver.resolve(action!['functionCall']);
         return;
       }
-      final fields = eventContext(event, legacy: !owner.dataContext.atLeastV10);
-      final input = await resolver.resolveFields(fields);
+      final input = await resolver.resolveFields(
+        event['context'] as Map? ?? {},
+      );
       final summary = await resolver.resolveMessage(event['userMessage']);
       if (!current()) return;
       await owner.surface.dispatchAction({
@@ -70,7 +64,9 @@ ComponentWidgetBuilder nativeButton(
     } on _BlockedInput {
       return;
     } catch (error) {
-      if (!context.mounted || node.disposed || owner.surface.isDisposed) return;
+      if (!context.mounted || node.disposed || owner.surface.isDisposed) {
+        return;
+      }
       await owner.surface.dispatchError(
         core.A2uiRendererError(
           code: 'INVALID_ACTION',

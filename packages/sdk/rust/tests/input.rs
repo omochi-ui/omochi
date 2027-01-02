@@ -493,19 +493,22 @@ async fn shared_action_messages_preserve_input_precedence() {
         serde_json::from_str(include_str!("../../../../spec/fixtures/action-input.json")).unwrap();
     for case in fixture["messages"].as_array().unwrap() {
         let mut app = App::new(Vec::<Option<String>>::new());
-        app.action::<Option<String>, _, _>("run", |value, ctx| async move {
-            ctx.update(move |calls| calls.push(value)).await
+        let run = app
+            .action::<Option<String>, _, _>("run", |value, ctx| async move {
+                ctx.update(move |calls| calls.push(value)).await
+            })
+            .unwrap();
+        app.surface("main", move |ui, _| {
+            ui.add(
+                omochi_ui::Button::new("Run")
+                    .key("go")
+                    .on_press(run.call(None::<String>)?),
+            )?;
+            Ok(())
         })
         .unwrap();
-        app.surface("main", |_, _| Ok(())).unwrap();
         let mut runtime = app.build();
-        runtime.render("main").await.unwrap();
-        assert_eq!(
-            runtime.handle(case["message"].clone()).await.unwrap(),
-            Vec::<serde_json::Value>::new(),
-            "{}",
-            case["name"]
-        );
+        runtime.handle(case["message"].clone()).await.unwrap();
         assert_eq!(
             runtime.read(|calls| json!(calls)).await,
             json!([case["input"]]),

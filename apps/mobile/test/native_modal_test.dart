@@ -62,7 +62,7 @@ void main() {
       await tester.tap(find.text('Submit'));
       await tester.pumpAndSettle();
       expect(scope.actions.single['action']['name'], 'After');
-      update(client, definition('Replacement', 'new-body'));
+      update(client, definition('Replacement', 'new_body'));
       await tester.pumpAndSettle();
       expect(find.text('Replacement'), findsOneWidget);
       expect(find.text('After'), findsNothing);
@@ -99,7 +99,7 @@ void main() {
       switch (operation) {
         case 'delete':
           client.onMessage({
-            'version': 'v0.9',
+            'version': '1.0',
             'deleteSurface': {'surfaceId': counterId},
           });
         case 'replace':
@@ -205,7 +205,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     client.onMessage({
-      'version': 'v0.9',
+      'version': '1.0',
       'deleteSurface': {'surfaceId': counterId},
     });
     await tester.pumpAndSettle();
@@ -251,7 +251,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(BottomSheet, skipOffstage: false), findsNWidgets(2));
       hub.receive({
-        'version': 'v0.9',
+        'version': '1.0',
         'deleteSurface': {'surfaceId': 'a'},
       });
       openA();

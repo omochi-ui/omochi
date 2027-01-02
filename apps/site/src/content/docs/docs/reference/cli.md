@@ -150,6 +150,8 @@ omochi-ui trust forget workstation
 
 ## カタログ生成
 
+カタログで `protocolVersion` を指定する場合は `"1.0"` にします。`v0_9/common_types.json` への参照は、生成前に 1.0 の対応する定義に移行してください。
+
 ```sh
 omochi-ui generate catalog --catalog ./catalog.json --name ProductCatalog \
   --typescript ./src/product.ts --python ./src/product.py --rust ./src/product.rs

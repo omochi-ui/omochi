@@ -1,8 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:a2ui_core/a2ui_core.dart';
-import 'package:a2ui_flutter/v0_9/basic_catalog.dart';
+import 'package:a2ui_flutter/basic_catalog.dart';
 import 'package:omochi_mobile/src/action_input.dart';
-import 'package:omochi_mobile/src/context_codec.dart';
 
 final _catalog = basicCatalog();
 Object? _invoke(String name, Map<String, dynamic> args, DataContext context) =>
@@ -22,27 +21,10 @@ void main() {
       final context = DataContext(model, _invoke, '/rows/0');
 
       Future<Object?> resolve(Object? expression) async {
-        final incoming = prepareMessage({
-          'updateComponents': {
-            'surfaceId': 's',
-            'components': [
-              {
-                'id': 'button',
-                'action': {
-                  'event': {
-                    'context': {'input': expression},
-                  },
-                },
-              },
-            ],
-          },
-        });
-        final event =
-            incoming['updateComponents']['components'][0]['action']['event'];
         final resolved = await ActionInputFunction(
           context,
           _invoke,
-        ).resolve(eventContext(event, legacy: true)) as Map;
+        ).resolve({'input': expression}) as Map;
         return resolved['input'];
       }
 
@@ -55,14 +37,14 @@ void main() {
         '/rows/-1',
         '/rows/not-an-index',
       ]) {
-        final binding = {'path': reference};
+        final binding = {'@path': reference};
         for (final expression in [
           binding,
           {
             'nested': [binding],
           },
           {
-            'call': 'echo',
+            '@call': 'echo',
             'args': {
               'value': {
                 'nested': [binding],
@@ -83,17 +65,17 @@ void main() {
         }
       }
       // Existing null is data, both through a reference and a function result.
-      expect(await resolve({'path': 'nullable'}), isNull);
+      expect(await resolve({'@path': 'nullable'}), isNull);
       expect(
         await resolve({
-          'call': 'echo',
+          '@call': 'echo',
           'args': {
-            'value': {'path': 'nullable'},
+            'value': {'@path': 'nullable'},
           },
         }),
         isNull,
       );
-      expect(await resolve({'path': 'scalar'}), true);
+      expect(await resolve({'@path': 'scalar'}), true);
     },
   );
 
@@ -102,7 +84,7 @@ void main() {
     () async {
       final model = DataModel();
       addTearDown(model.dispose);
-      final payload = {'path': '/missing', 'call': 'unknown'};
+      final payload = {'@path': '/missing', '@call': 'unknown'};
       model.set('/', {
         'rows': {
           'item/key': {
@@ -112,7 +94,7 @@ void main() {
       });
       final context = DataContext(model, _invoke, '/rows/item~1key');
       Future<Object?> resolve(String path) =>
-          ActionInputFunction(context, _invoke).resolve({'path': path});
+          ActionInputFunction(context, _invoke).resolve({'@path': path});
       expect(await resolve('~0value/0'), isNull);
       expect(await resolve('~0value/1'), payload);
       expect(await resolve(''), {
@@ -127,7 +109,10 @@ void main() {
     () async {
       final model = DataModel();
       addTearDown(model.dispose);
-      final payload = {'path': '/not-an-expression', 'call': 'not-a-function'};
+      final payload = {
+        '@path': '/not-an-expression',
+        '@call': 'not-a-function',
+      };
       model.set('/', {
         'rows': [
           {'enabled': false, 'payload': payload},
@@ -135,25 +120,25 @@ void main() {
       });
       final context = DataContext(model, _invoke, '/rows/0');
       final expression = {
-        'call': 'echo',
+        '@call': 'echo',
         'args': {
           'value': {
             'array': [
-              {'path': 'enabled'},
+              {'@path': 'enabled'},
               {
-                'call': 'not',
+                '@call': 'not',
                 'args': {
-                  'value': {'path': 'enabled'},
+                  'value': {'@path': 'enabled'},
                 },
               },
             ],
             'object': {
-              'child': {'path': 'payload'},
+              'child': {'@path': 'payload'},
             },
             'result': {
-              'call': 'echo',
+              '@call': 'echo',
               'args': {
-                'value': {'path': 'payload'},
+                'value': {'@path': 'payload'},
               },
             },
             'empty': <String, Object?>{},
@@ -177,7 +162,7 @@ void main() {
       });
       expect(expression['args'], containsPair('value', isA<Map>()));
       expect((expression['args'] as Map)['value']['array'][0], {
-        'path': 'enabled',
+        '@path': 'enabled',
       });
     },
   );
@@ -192,7 +177,7 @@ void main() {
     }
     await expectLater(
       ActionInputFunction(context, _invoke).resolve({
-        'call': 'echo',
+        '@call': 'echo',
         'args': {'value': value},
       }),
       throwsStateError,

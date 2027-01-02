@@ -3,6 +3,7 @@ import {
   canonicalRow,
   replacedRowValue,
   isArrayIndex,
+  REPLAY_BODY_DEPTH,
   isAmbiguousRowGroup,
   planDataPatch,
   updateOwnedV1Model,
@@ -27,7 +28,7 @@ import {
   rowId,
 } from './row-order.js';
 import { BASIC_V1, type IndexScope } from './v1.js';
-import { BASIC_CATALOG, type WireSites } from './catalog.js';
+import type { WireSites } from './catalog.js';
 import { flatten, SurfaceWire } from './wire.js';
 import type {
   A2UIMessage,
@@ -1567,10 +1568,9 @@ function planChanges(
   before: JsonObject,
   after: JsonObject,
   protection: ReturnType<typeof protectInputs>,
-  modern: boolean,
 ) {
   const { collections, retiring, removed } = protection;
-  if (!retiring.size) return dataDiff(before, after, protection, modern);
+  if (!retiring.size) return dataDiff(before, after, protection);
   const active = {
     ...protection,
     collections: new Set([...collections, ...retiring]),
@@ -1579,14 +1579,14 @@ function planChanges(
   const released = releaseStage(before, after, removed);
   try {
     return [
-      ...dataDiff(before, released, active, modern),
-      ...dataDiff(released, after, protection, modern),
+      ...dataDiff(before, released, active),
+      ...dataDiff(released, after, protection),
     ];
   } catch (error) {
     if (!(error instanceof DeclarationError)) throw error;
   }
   try {
-    return dataDiff(before, after, active, modern);
+    return dataDiff(before, after, active);
   } catch (error) {
     if (
       !(error instanceof DeclarationError) ||
@@ -1596,10 +1596,10 @@ function planChanges(
     // Find a safe prefix ending at the last release. Verify both
     // halves under the collection roles in effect for each.
     const prerequisites = new Set(removed);
-    dataDiff(before, after, { ...active, prerequisites }, modern);
+    dataDiff(before, after, { ...active, prerequisites });
     const stage = releaseStage(before, after, prerequisites);
-    const prefix = dataDiff(before, stage, active, modern);
-    return [...prefix, ...dataDiff(stage, after, protection, modern)];
+    const prefix = dataDiff(before, stage, active);
+    return [...prefix, ...dataDiff(stage, after, protection)];
   }
 }
 
@@ -1609,7 +1609,6 @@ function dataDiff(
   protection: ReturnType<typeof protectInputs> & {
     prerequisites?: Set<string>;
   },
-  modern: boolean,
   path = '',
   namedRow = false,
 ): DataChange[] {
@@ -1645,7 +1644,7 @@ function dataDiff(
           return [];
         }
         const rowPath = `${path}/${index}`;
-        return dataDiff(item, next, protection, modern, rowPath);
+        return dataDiff(item, next, protection, rowPath);
       }),
     );
   }
@@ -1656,16 +1655,11 @@ function dataDiff(
   if (object(after) && (creating || object(before))) {
     const left = before ?? {};
     const right = after;
-    if (
-      modern &&
-      path &&
-      requiresReplacement(left, right) &&
-      !protectedParents.has(path)
-    )
+    if (path && requiresReplacement(left, right) && !protectedParents.has(path))
       return [{ path, value: clone(right) }];
     const keys = [
       ...new Set([...Object.keys(left), ...Object.keys(right)]),
-    ].sort(modern ? compareKeys : undefined);
+    ].sort(compareKeys);
     if (creating) {
       // Give a named vacancy its ID in the first patch so later settings
       // cannot turn the fill into an ordinary record ID change.
@@ -1684,9 +1678,8 @@ function dataDiff(
         Object.hasOwn(left, key) ? left[key] : undefined,
         right[key]!,
         protection,
-        modern,
         childPath,
-        modern && protection.collections.has(path),
+        protection.collections.has(path),
       );
     });
   }
@@ -1927,10 +1920,9 @@ export class Reconciler {
 
   constructor(
     capabilities: Iterable<string> = [],
-    readonly version: WireVersion = 'v0.9',
+    readonly version: WireVersion = '1.0',
   ) {
-    if (version !== 'v0.9' && version !== '1.0')
-      throw new Error('unsupported A2UI version');
+    if (version !== '1.0') throw new Error('unsupported A2UI version');
     this.capabilities = new Set(capabilities);
   }
 
@@ -1940,14 +1932,12 @@ export class Reconciler {
     const wire = new SurfaceWire(surfaceId, this.version);
     // Check before cloning or comparing. An object such as a Date can compare
     // equal to an empty record and otherwise advance the delivery history.
-    if (this.version === '1.0') {
-      try {
-        validateReplayDepth(declaration.data);
-        for (const local of Object.values(declaration.locals))
-          validateReplayDepth(local.initial, 5);
-      } catch (cause) {
-        throw new DeclarationError(String(cause));
-      }
+    try {
+      validateReplayDepth(declaration.data);
+      for (const local of Object.values(declaration.locals))
+        validateReplayDepth(local.initial, REPLAY_BODY_DEPTH + 2);
+    } catch (cause) {
+      throw new DeclarationError(String(cause));
     }
     const initialData: JsonObject = clone(declaration.data);
     initialData.$local = Object.fromEntries(
@@ -1957,7 +1947,6 @@ export class Reconciler {
       ]),
     );
     const { components, scopes } = flatten(
-      this.version,
       declaration.root,
       declaration.catalogId,
       sites,
@@ -1990,10 +1979,7 @@ export class Reconciler {
         wire.data('/', initialData),
       );
     } else {
-      if (
-        this.version === '1.0' &&
-        !equal(previous.data[''], declaration.data[''])
-      )
+      if (!equal(previous.data[''], declaration.data['']))
         throw new DeclarationError('cannot patch the empty root key');
       const changed = [...components]
         .filter(([key, value]) => !equal(previous!.components.get(key), value))
@@ -2005,7 +1991,7 @@ export class Reconciler {
           ...Object.keys(previous.locals),
           ...Object.keys(declaration.locals),
         ]),
-      ].sort(this.version === '1.0' ? compareKeys : undefined);
+      ].sort(compareKeys);
       const resets = new Set<string>();
       for (const key of localKeys) {
         const before = Object.hasOwn(previous.locals, key)
@@ -2025,79 +2011,60 @@ export class Reconciler {
         );
         resets.add(path);
       }
-      const protection =
-        this.version === '1.0'
-          ? protectInputs(
-              previous,
-              components,
-              scopes,
-              declaration.data,
-              resets,
-              locals,
-            )
-          : {
-              parents: new Set<string>(),
-              inputs,
-              collections: inputs.collections,
-              removed: new Set<string>(),
-              retiring: new Set<string>(),
-              registered: [] as MapBinding[][],
-              liveMaps: new Set<string>(),
-            };
+      const protection = protectInputs(
+        previous,
+        components,
+        scopes,
+        declaration.data,
+        resets,
+        locals,
+      );
       inputs = protection.inputs;
       liveMaps = protection.liveMaps;
       const protectedParents = protection.parents;
-      const changes = planChanges(
-        previous.data,
-        declaration.data,
-        protection,
-        this.version === '1.0',
-      );
+      const changes = planChanges(previous.data, declaration.data, protection);
       for (const change of changes) {
         if (protectedParents.has(change.path))
           throw new DeclarationError('replacement would reset an input');
         messages.push(wire.data(change.path, change.value));
       }
-      if (this.version === '1.0') {
-        const checkpoints = inputs.mapBindings.length
-          ? ownerReplayIndices(
-              protection.registered,
-              changes,
-              previous.data,
-              declaration.data,
-            )
-          : [];
-        if (checkpoints.length) {
-          const selected = new Set(checkpoints);
-          // A collision in a patch still uses the maps active before it.
-          // A later release cannot restore a template lost earlier in the batch.
-          const replay = {
-            ...emptyInputs(),
-            mapBindings: protection.registered,
-          };
-          replayTemplateOwners(
-            replay,
-            previous.data,
+      const checkpoints = inputs.mapBindings.length
+        ? ownerReplayIndices(
+            protection.registered,
             changes,
-            selected,
-            checkpoints.at(-1)!,
-          );
-          const retained = new Set(
-            replay.mapBindings.map((chain) => JSON.stringify(chain)),
-          );
-          inputs.mapBindings = inputs.mapBindings.filter((chain) =>
-            retained.has(JSON.stringify(chain)),
-          );
-        }
-        finishInputs(inputs, changes, previous.data, declaration.data);
+            previous.data,
+            declaration.data,
+          )
+        : [];
+      if (checkpoints.length) {
+        const selected = new Set(checkpoints);
+        // A collision in a patch still uses the maps active before it.
+        // A later release cannot restore a template lost earlier in the batch.
+        const replay = {
+          ...emptyInputs(),
+          mapBindings: protection.registered,
+        };
+        replayTemplateOwners(
+          replay,
+          previous.data,
+          changes,
+          selected,
+          checkpoints.at(-1)!,
+        );
+        const retained = new Set(
+          replay.mapBindings.map((chain) => JSON.stringify(chain)),
+        );
+        inputs.mapBindings = inputs.mapBindings.filter((chain) =>
+          retained.has(JSON.stringify(chain)),
+        );
       }
+      finishInputs(inputs, changes, previous.data, declaration.data);
       messages.push(...localUpdates);
     }
 
     const delivered = new Map(previous?.deliveredComponents);
     for (const [id, component] of components) delivered.set(id, component);
     if (
-      this.version === '1.0' &&
       hasUnsafeRowId(
         declaration.data,
         locals,
@@ -2114,11 +2081,7 @@ export class Reconciler {
         'use a string for an integer row ID outside the safe range',
       );
 
-    if (
-      this.version === '1.0' &&
-      (declaration.catalogId === BASIC_V1 ||
-        declaration.catalogId === BASIC_CATALOG.id)
-    ) {
+    if (declaration.catalogId === BASIC_V1) {
       orderTemplateUpdates(messages, delivered, previous, inputs);
     }
     this.surfaces.set(surfaceId, {
@@ -2146,7 +2109,7 @@ export class Reconciler {
     if (!surface) return undefined;
     const node = surface.components.get(source);
     if (!node) return false;
-    if (![BASIC_CATALOG.id, BASIC_V1].includes(surface.catalogId)) return true;
+    if (surface.catalogId !== BASIC_V1) return true;
     if (node.component !== 'Button') return false;
     const action = node.action as { event?: { name: string } } | undefined;
     return action?.event?.name === eventName;
@@ -2155,31 +2118,29 @@ export class Reconciler {
   syncData(surfaceId: string, data: JsonObject): void {
     const surface = this.surfaces.get(surfaceId);
     if (surface) {
-      if (this.version === '1.0') {
-        try {
-          const retained = {
-            ...emptyInputs(),
-            rows: surface.inputs.rows,
-            collections: surface.inputs.collections,
-            mapBindings: surface.inputs.mapBindings,
-          };
-          retainTemplates(retained, surface.data, data);
-          if (
-            hasUnsafeRowId(
-              data,
-              surface.locals,
-              surface.components,
-              surface.scopes,
-              () =>
-                new Set(retained.mapBindings.map((chain) => chain.at(-1)![2])),
-              retainedRows(retained, surface.data, data),
-            )
+      try {
+        const retained = {
+          ...emptyInputs(),
+          rows: surface.inputs.rows,
+          collections: surface.inputs.collections,
+          mapBindings: surface.inputs.mapBindings,
+        };
+        retainTemplates(retained, surface.data, data);
+        if (
+          hasUnsafeRowId(
+            data,
+            surface.locals,
+            surface.components,
+            surface.scopes,
+            () =>
+              new Set(retained.mapBindings.map((chain) => chain.at(-1)![2])),
+            retainedRows(retained, surface.data, data),
           )
-            return;
-        } catch (cause) {
-          if (!(cause instanceof DeclarationError)) throw cause;
+        )
           return;
-        }
+      } catch (cause) {
+        if (!(cause instanceof DeclarationError)) throw cause;
+        return;
       }
       if (!equal(surface.data, data)) {
         // A sync confirms only changed values. Other hidden inputs

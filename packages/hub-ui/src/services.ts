@@ -1,6 +1,6 @@
 /**
  * The hub namespaces every surface as `<channelId>/<surfaceId>` and publishes the
- * service list on a separate HTTP channel, so the WebSocket stream stays raw A2UI v0.9.
+ * service list on a separate HTTP channel, so the WebSocket stream stays raw A2UI 1.0.
  *
  * A channel id is `<nodeId>~<serviceId>` when a hub is aggregating gateways, and a bare
  * service id otherwise. The renderer never has to tell them apart: it treats the whole

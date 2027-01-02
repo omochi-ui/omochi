@@ -9,7 +9,8 @@ inline void load_catalog(omochi::Panel &panel, const char *path,
   if (!stream || !(stream >> fixture))
     throw std::runtime_error("Cannot read catalog fixture");
   if (identity) {
-    auto &theme = fixture["initial"][0u]["createSurface"]["theme"];
+    auto &theme = fixture["initial"][0u]["createSurface"]["metadata"]
+                         ["extensions"]["omochiTheme"];
     theme["agentDisplayName"] = "Contacts agent";
     theme["iconUrl"] =
         "data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/"

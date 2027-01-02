@@ -11,7 +11,10 @@
 #include <QPainterPath>
 #include <QPushButton>
 #include <QSlider>
+#include <QStackedLayout>
 #include <QVBoxLayout>
+#include <QVideoFrame>
+#include <QVideoSink>
 #include <QVideoWidget>
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -118,6 +121,9 @@ class QtPlayer : public QWidget {
   QAudioOutput *audio;
   QBuffer *data;
   QString source;
+  QStackedLayout *display{};
+  QtImage *poster{};
+  bool started = false;
 
 public:
   QtPlayer(bool video, QWidget *parent)
@@ -129,8 +135,20 @@ public:
     if (video) {
       auto *screen = new QVideoWidget(this);
       screen->setMinimumSize(96, 64);
-      layout->addWidget(screen);
+      display = new QStackedLayout;
+      poster = new QtImage(this);
+      display->addWidget(screen);
+      display->addWidget(poster);
+      layout->addLayout(display);
       player->setVideoOutput(screen);
+      connect(screen->videoSink(), &QVideoSink::videoFrameChanged, this,
+              [this](const QVideoFrame &frame) {
+                if (frame.isValid() &&
+                    (player->isPlaying() || player->position() > 0)) {
+                  started = true;
+                  display->setCurrentIndex(0);
+                }
+              });
     }
     auto *controls = new QHBoxLayout;
     auto *play = new QPushButton(tr("Play"), this);
@@ -171,7 +189,18 @@ public:
     connect(player, &QMediaPlayer::sourceChanged, error,
             [error] { error->hide(); });
   }
-  void configure(QString url) {
+  void configure(const Json::Value &props) {
+    const auto url = QString::fromStdString(str(props, "url"));
+    if (source != url)
+      started = false;
+    if (poster) {
+      const auto input = started ? std::string() : str(props, "posterUrl");
+      Json::Value image;
+      image["url"] = input;
+      image["fit"] = "contain";
+      poster->configure(image, false);
+      display->setCurrentIndex(input.empty() ? 0 : 1);
+    }
     if (source == url)
       return;
     source = url;

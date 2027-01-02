@@ -5,7 +5,7 @@ Native hubs, gateways, and bridges are implemented in the Rust workspace.
 
 Nothing here knows about service discovery or about where a backend lives. The package
 carries the JSONL reader, the child-process session and fan-out,
-the A2UI v0.9 client-frame validator and replayable snapshot, the `/services` and
+the A2UI 1.0 client-frame validator and replayable snapshot, the `/services` and
 `/events` HTTP endpoints, and the surface-id prefixing that namespaces one backend's
 surfaces inside a merged stream.
 

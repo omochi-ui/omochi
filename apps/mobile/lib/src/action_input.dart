@@ -23,7 +23,7 @@ class ActionInputFunction {
   }
 
   Future<Object?> resolveMessage(Object? value) async {
-    if (value case {'@path': final String binding} when context.atLeastV10) {
+    if (value case {'@path': final String binding}) {
       return _read(binding, optional: true);
     }
     return resolve(value);
@@ -37,13 +37,12 @@ class ActionInputFunction {
       return [for (final child in value) await resolve(child, depth + 1)];
     }
     if (value is! Map) return value;
-    final v1 = context.atLeastV10;
-    final binding = value[v1 ? '@path' : 'path'];
+    final binding = value['@path'];
     if (binding is String) return _read(binding);
-    final name = value[v1 ? '@call' : 'call'];
+    final name = value['@call'];
     if (name is String) {
       final args = value['args'] as Map? ?? const {};
-      if (v1 && name == '@index') {
+      if (name == '@index') {
         if (context.index == null) {
           throw StateError('@index requires a template instance');
         }
@@ -63,7 +62,7 @@ class ActionInputFunction {
       final fields = await _fields(args, depth);
       // A nested formatter can expand another template fetched from data.
       // Guard the catalog's actual reads, including those made by signals.
-      final reads = name == 'formatString' && v1
+      final reads = name == 'formatString'
           ? _TemplateReads(context.dataModel, checkRead)
           : null;
       final callContext = reads != null
@@ -95,8 +94,7 @@ class ActionInputFunction {
     for (final entry in values.entries)
       _key(entry.key as String): await resolve(entry.value, depth + 1),
   };
-  String _key(String key) =>
-      context.atLeastV10 && key.startsWith('@@') ? key.substring(1) : key;
+  String _key(String key) => key.startsWith('@@') ? key.substring(1) : key;
 }
 
 class _TemplateReads extends DataModel {

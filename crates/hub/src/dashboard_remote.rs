@@ -664,7 +664,7 @@ mod tests {
             assert_eq!(welcome["board"]["id"],board.id);assert_eq!(welcome["permissions"]["interact"],false);
             let frames=snapshot(&mut tx,&mut rx).await;let lease=frames.iter().find_map(|f|f["lease"].as_str()).unwrap();
             assert!(frames.iter().filter(|f|f["kind"]=="message").all(|f|crate::scoped::surface_id(&f["message"])==Some(surface.as_str())));
-            assert_eq!(req(&connection,json!({"op":"action","lease":lease,"message":{"version":"v0.9","action":{"surfaceId":surface,"name":"click"}}})).await["code"],"NotAuthorized");
+            assert_eq!(req(&connection,json!({"op":"action","lease":lease,"message":{"version":"1.0","action":{"sourceComponentId":"root","timestamp":"2026-12-17T01:00:00Z","context":{},"surfaceId":surface,"name":"click"}}})).await["code"],"NotAuthorized");
             assert!(actions.try_recv().is_err());
             assert_eq!(req(&connection,json!({"op":"layout","value":{"revision":1,"name":"Injected","panels":[]}})).await["code"],"NotAuthorized");
             assert_eq!(req(&connection,json!({"op":"image","lease":lease,"uri":"omochi://resources/00000000000000000000000000000000"})).await["code"],"NotAuthorized");
@@ -684,7 +684,7 @@ mod tests {
             connection.close(0u32.into(),b"test complete");
             let (registered,mut t,mut r,_)=connect(&client,address.clone(),&private,Some(&invite)).await;
             let frames=snapshot(&mut t,&mut r).await;let lease=frames.iter().find_map(|f|f["lease"].as_str()).unwrap();
-            assert_eq!(req(&registered,json!({"op":"action","lease":lease,"message":{"version":"v0.9","action":{"surfaceId":"forged/target","name":"click"}}})).await["kind"],"ok");
+            assert_eq!(req(&registered,json!({"op":"action","lease":lease,"message":{"version":"1.0","action":{"sourceComponentId":"root","timestamp":"2026-12-17T01:00:00Z","context":{},"surfaceId":"forged/target","name":"click"}}})).await["kind"],"ok");
             assert_eq!(actions.recv().await.unwrap().into_parts().0.message["action"]["surfaceId"],"main");
             let edited=req(&registered,json!({"op":"layout","value":{"revision":1,"name":"Edited","panels":board.input.panels}})).await;
             assert_eq!(edited["board"]["revision"],2);
@@ -696,7 +696,7 @@ mod tests {
             assert!(tokio::time::timeout(Duration::from_secs(1),live.closed()).await.is_ok());
             let (queued,mut t,mut r,_)=connect(&client,target,&private,Some(&invite)).await;
             let frames=snapshot(&mut t,&mut r).await;let lease=frames.iter().find_map(|f|f["lease"].as_str()).unwrap();
-            assert_eq!(req(&queued,json!({"op":"action","lease":lease,"message":{"version":"v0.9","action":{"surfaceId":surface,"name":"queued"}}})).await["kind"],"ok");
+            assert_eq!(req(&queued,json!({"op":"action","lease":lease,"message":{"version":"1.0","action":{"sourceComponentId":"root","timestamp":"2026-12-17T01:00:00Z","context":{},"surfaceId":surface,"name":"queued"}}})).await["kind"],"ok");
             let (pending,_charge)=actions.recv().await.unwrap().into_parts();
             let scope=pending.scope.unwrap();
             shares.revoke_live(&private.id).await.unwrap();

@@ -43,4 +43,4 @@ In another terminal, run `bun run exporters/agent-approval/demo.ts` and try **Ap
 
 ## Connect Webhook or PyTorch over stdio
 
-Use `omochi-webhook --stdio` for Webhook inbox or set `OMOCHI_TORCH_STDIO=1` in the training process's environment. Both stream A2UI v0.9 Basic Catalog messages as JSONL. Webhook inbox reads Actions from stdin when a receipt is selected. PyTorch only sends updates. Use the [development preview](../../reference/cli/#dev) or pass these messages to your [own renderer](../renderers/).
+Use `omochi-webhook --stdio` for Webhook inbox or set `OMOCHI_TORCH_STDIO=1` in the training process's environment. Both stream A2UI 1.0 Basic Catalog messages as JSONL. Webhook inbox reads Actions from stdin when a receipt is selected. PyTorch only sends updates. Use the [development preview](../../reference/cli/#dev) or pass these messages to your [own renderer](../renderers/).

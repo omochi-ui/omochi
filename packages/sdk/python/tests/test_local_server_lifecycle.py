@@ -15,7 +15,7 @@ from omochi_ui.v1 import BASIC_V1
 
 def action_frame() -> bytes:
     message = {
-        "version": "v0.9",
+        "version": "1.0",
         "action": {
             "name": "click",
             "surfaceId": "main",
@@ -98,6 +98,16 @@ class LocalServerLifecycleTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory(prefix="om-") as root:
             transport = LocalServerTransport("closing", runtime_dir=root)
             await transport.start()
+            await transport.send(
+                {
+                    "version": "1.0",
+                    "createSurface": {
+                        "surfaceId": "main",
+                        "catalogId": "test",
+                        "components": [{"id": "button", "component": "Button"}],
+                    },
+                }
+            )
             directory = transport.directory
             reader = asyncio.StreamReader()
             frame = action_frame()

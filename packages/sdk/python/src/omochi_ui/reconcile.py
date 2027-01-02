@@ -1393,10 +1393,10 @@ def _release_stage(before: Any, after: Any, removed: set[str], path: str = "") -
 
 
 def _plan_changes(
-    before: Any, after: Any, protection: _InputProtection, modern: bool
+    before: Any, after: Any, protection: _InputProtection
 ) -> list[tuple[str, bool, Any]]:
     if not protection.retiring:
-        return _data_diff(before, after, protection, modern)
+        return _data_diff(before, after, protection)
     active = _InputProtection(
         protection.parents,
         protection.inputs,
@@ -1405,30 +1405,29 @@ def _plan_changes(
     # Publish releases before changes interpreted under the new map roles.
     released = _release_stage(before, after, protection.removed)
     try:
-        return _data_diff(before, released, active, modern) + _data_diff(
-            released, after, protection, modern
+        return _data_diff(before, released, active) + _data_diff(
+            released, after, protection
         )
     except DeclarationError:
         pass
     try:
-        return _data_diff(before, after, active, modern)
+        return _data_diff(before, after, active)
     except DeclarationError as error:
         if str(error) != AMBIGUOUS_ROWS:
             raise
     # Find a safe prefix ending at the last release. Verify both
     # halves again under the collection roles in effect for each.
     expanded = protection.removed.copy()
-    _data_diff(before, after, replace(active, prerequisites=expanded), modern)
+    _data_diff(before, after, replace(active, prerequisites=expanded))
     stage = _release_stage(before, after, expanded)
-    prefix = _data_diff(before, stage, active, modern)
-    return prefix + _data_diff(stage, after, protection, modern)
+    prefix = _data_diff(before, stage, active)
+    return prefix + _data_diff(stage, after, protection)
 
 
 def _data_diff(
     before: Any,
     after: Any,
     protection: _InputProtection,
-    modern: bool,
     path: str = "",
     *,
     named_row: bool = False,
@@ -1457,7 +1456,7 @@ def _data_diff(
                     raise DeclarationError("array index limit exceeded")
                 continue
             row_path = f"{path}/{index}"
-            patches.extend(_data_diff(left, right, protection, modern, row_path))
+            patches.extend(_data_diff(left, right, protection, row_path))
         return order_rows(before, after, path, protection, patches)
     fills_named_id = (
         named_row
@@ -1471,12 +1470,7 @@ def _data_diff(
     if creating:
         before = {}
     if isinstance(before, dict) and isinstance(after, dict):
-        if (
-            modern
-            and path
-            and _requires_replacement(before, after)
-            and path not in protected
-        ):
+        if path and _requires_replacement(before, after) and path not in protected:
             return [(path, True, deepcopy(after))]
         changes: list[tuple[str, bool, Any]] = []
         keys = sorted(before.keys() | after.keys())
@@ -1503,9 +1497,8 @@ def _data_diff(
                         before.get(key, ...),
                         after[key],
                         protection,
-                        modern,
                         child_path,
-                        named_row=modern and path in protection.collections,
+                        named_row=path in protection.collections,
                     )
                 )
         return changes
@@ -1744,9 +1737,9 @@ def _order_template_updates(
 
 class Reconciler:
     def __init__(
-        self, capabilities: set[str] | None = None, *, version: WireVersion = "v0.9"
+        self, capabilities: set[str] | None = None, *, version: WireVersion = "1.0"
     ):
-        if version not in ("v0.9", "1.0"):
+        if version != "1.0":
             raise ValueError("unsupported A2UI version")
         self._version: WireVersion = version
         self.capabilities = capabilities or set()
@@ -1760,20 +1753,13 @@ class Reconciler:
         locals_ = deepcopy(declaration.locals)
         # Validate before equality comparisons: Decimal("1") == 1 in Python.
         try:
-            data = (
-                _clone(declaration.data, 3, finite=True)
-                if self._version == "1.0"
-                else deepcopy(declaration.data)
-            )
-            if self._version == "1.0":
-                for local in locals_.values():
-                    local["initial"] = _clone(local["initial"], 5, finite=True)
+            data = _clone(declaration.data, 3, finite=True)
+            for local in locals_.values():
+                local["initial"] = _clone(local["initial"], 5, finite=True)
         except ValueError as exc:
             raise DeclarationError(str(exc)) from exc
         wire = SurfaceWire(surface_id, self._version)
-        components, scopes = flatten(
-            self._version, declaration.root, declaration.catalog_id, sites
-        )
+        components, scopes = flatten(declaration.root, declaration.catalog_id, sites)
         missing = declaration.required_capabilities - self.capabilities
         if MERGE_OBJECTS_CAPABILITY not in self.capabilities and any(
             scope.needs_merge for scope in scopes.values()
@@ -1805,9 +1791,7 @@ class Reconciler:
                 ]
             )
         else:
-            if self._version == "1.0" and not _json_equal(
-                previous.data.get("", ...), data.get("", ...)
-            ):
+            if not _json_equal(previous.data.get("", ...), data.get("", ...)):
                 raise DeclarationError("cannot patch the empty root key")
             changed = [
                 value
@@ -1837,36 +1821,29 @@ class Reconciler:
                     locals_[key] = previous.locals[key]
                     continue
                 resets.add(path)
-            if self._version == "1.0":
-                protection = _protect_inputs(
-                    previous, components, scopes, data, resets, locals_
-                )
-            protected = protection.parents
-            changes = _plan_changes(
-                previous.data, data, protection, self._version == "1.0"
+            protection = _protect_inputs(
+                previous, components, scopes, data, resets, locals_
             )
+            changes = _plan_changes(previous.data, data, protection)
             for path, has_value, value in changes:
-                if path in protected:
+                if path in protection.parents:
                     raise DeclarationError("replacement would reset an input")
                 messages.append(wire.data(path, has_value, value))
-            if self._version == "1.0":
-                checkpoints = (
-                    _owner_replay_indices(
-                        protection.registered, changes, previous.data, data
-                    )
-                    if protection.inputs.map_bindings
-                    else []
+            checkpoints = (
+                _owner_replay_indices(
+                    protection.registered, changes, previous.data, data
                 )
-                if checkpoints:
-                    replay = _InputHistory(map_bindings=protection.registered)
-                    _replay_template_owners(replay, previous.data, changes, checkpoints)
-                    protection.inputs.map_bindings.intersection_update(
-                        replay.map_bindings
-                    )
-                _finish_inputs(protection.inputs, changes, previous.data, data)
+                if protection.inputs.map_bindings
+                else []
+            )
+            if checkpoints:
+                replay = _InputHistory(map_bindings=protection.registered)
+                _replay_template_owners(replay, previous.data, changes, checkpoints)
+                protection.inputs.map_bindings.intersection_update(replay.map_bindings)
+            _finish_inputs(protection.inputs, changes, previous.data, data)
             messages.extend(local_updates)
 
-        if self._version == "1.0" and _has_unsafe_row_id(
+        if _has_unsafe_row_id(
             data,
             locals_,
             components,
@@ -1884,10 +1861,7 @@ class Reconciler:
             **(previous.delivered_components if previous else {}),
             **components,
         }
-        if self._version == "1.0" and declaration.catalog_id in (
-            STANDARD_CATALOG,
-            BASIC_V1,
-        ):
+        if declaration.catalog_id == BASIC_V1:
             _order_template_updates(messages, delivered, previous, protection.inputs)
         self._surfaces[surface_id] = SurfaceSnapshot(
             catalog_id=declaration.catalog_id,
@@ -1913,7 +1887,7 @@ class Reconciler:
         node = surface.components.get(source)
         if node is None:
             return False
-        if surface.catalog_id not in (STANDARD_CATALOG, BASIC_V1):
+        if surface.catalog_id != STANDARD_CATALOG:
             return True
         return node["component"] == "Button" and bool(
             node["action"].get("event", {}).get("name") == event_name
@@ -1927,25 +1901,24 @@ class Reconciler:
     def sync_data(self, surface_id: str, data: dict[str, Any]) -> None:
         surface = self._surfaces.get(surface_id)
         if surface is not None:
-            if self._version == "1.0":
-                try:
-                    retained = _InputHistory(
-                        rows=surface.inputs.rows,
-                        collections=surface.inputs.collections,
-                        map_bindings=surface.inputs.map_bindings,
-                    )
-                    retained.retain_templates(surface.data, data)
-                    if _has_unsafe_row_id(
-                        data,
-                        surface.locals,
-                        surface.components,
-                        surface.scopes,
-                        lambda: {chain[-1][2] for chain in retained.map_bindings},
-                        _retained_rows(retained, surface.data, data),
-                    ):
-                        return
-                except DeclarationError:
+            try:
+                retained = _InputHistory(
+                    rows=surface.inputs.rows,
+                    collections=surface.inputs.collections,
+                    map_bindings=surface.inputs.map_bindings,
+                )
+                retained.retain_templates(surface.data, data)
+                if _has_unsafe_row_id(
+                    data,
+                    surface.locals,
+                    surface.components,
+                    surface.scopes,
+                    lambda: {chain[-1][2] for chain in retained.map_bindings},
+                    _retained_rows(retained, surface.data, data),
+                ):
                     return
+            except DeclarationError:
+                return
             if not _json_equal(surface.data, data):
                 # A sync confirms only changed values. Other hidden inputs
                 # may still be needed by a later confirmation screen.
