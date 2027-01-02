@@ -396,6 +396,27 @@ for (const replace of ['removed', 'reassigned', 'text'])
     await assert.rejects(runtime.handle(main), ProtocolError);
   });
 
+test('a queued update cannot consume the first render before hello', async () => {
+  const { runtime } = makeRuntime('1.0');
+  const sent: unknown[] = [];
+  const pending = runtime.update((s) => {
+    s.temperature = 75;
+  });
+  await Promise.resolve();
+  await runtime.start(
+    new CallbackTransport(
+      async (m) => {
+        sent.push(m);
+      },
+      async function* () {
+        yield* [];
+      },
+    ),
+  );
+  await pending;
+  assert.deepEqual(sent[0], { omochi: 'resources/1', kind: 'hello' });
+  assert.ok('createSurface' in (sent[1] as object));
+});
 test('updates during initial publication retain stale click history', async () => {
   const app = new App({ visible: false }, undefined, undefined, '1.0');
   const hit = app.action('hit', schema.string(), () => {
