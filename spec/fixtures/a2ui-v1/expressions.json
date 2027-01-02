@@ -1,0 +1,63 @@
+[
+  {
+    "input": {
+      "path": "/draft"
+    },
+    "expected": {
+      "@path": "/draft"
+    }
+  },
+  {
+    "input": {
+      "call": "formatString",
+      "args": {
+        "value": {
+          "path": "/title"
+        }
+      },
+      "returnType": "string"
+    },
+    "expected": {
+      "@call": "formatString",
+      "args": {
+        "value": {
+          "@path": "/title"
+        }
+      }
+    }
+  },
+  {
+    "input": {
+      "@path": "literal",
+      "@@call": "text",
+      "path": "plain",
+      "other": 3
+    },
+    "expected": {
+      "@@path": "literal",
+      "@@@call": "text",
+      "path": "plain",
+      "other": 3
+    }
+  },
+  {
+    "input": [
+      {
+        "path": "/form"
+      },
+      {
+        "call": "literal",
+        "other": true
+      }
+    ],
+    "expected": [
+      {
+        "@path": "/form"
+      },
+      {
+        "call": "literal",
+        "other": true
+      }
+    ]
+  }
+]

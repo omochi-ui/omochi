@@ -1,0 +1,109 @@
+{
+  "schema": [
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/missing"
+      }
+    },
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "array",
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+        "dataModel": []
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": []
+      }
+    },
+    {
+      "version": "1.0",
+      "deleteSurface": {
+        "surfaceId": "main",
+        "unknown": true
+      }
+    }
+  ],
+  "state": [
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/items/1\n",
+        "value": 2
+      }
+    },
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/items/99999999999999999999999999",
+        "value": 0
+      }
+    },
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/items/01",
+        "value": 2
+      }
+    },
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/items/0",
+        "value": null
+      }
+    },
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/",
+        "value": 3
+      }
+    },
+    {
+      "version": "v0.9",
+      "deleteSurface": {
+        "surfaceId": "main"
+      }
+    }
+  ],
+  "inbound": [
+    {
+      "version": "1.0",
+      "action": {
+        "surfaceId": "main",
+        "name": "run",
+        "sourceComponentId": "x616374696f6e3a72756e",
+        "timestamp": "yesterday",
+        "context": {
+          "input": {
+            "temperature": 75
+          }
+        }
+      }
+    }
+  ],
+  "timestamps": [
+    { "value": "2026-12-17T00:00:00+24:00", "valid": false },
+    { "value": "2026-12-17T00:00:00,123Z", "valid": false },
+    { "value": "2026-12-17T00:00:00.1234567890Z", "valid": true },
+    { "value": "2026-12-17 01:00:00Z", "valid": false },
+    { "value": "0000-12-17T01:00:00Z", "valid": false },
+    { "value": "0001-01-01T00:00:00+23:59", "valid": true },
+    { "value": "9999-12-31t23:59:59z", "valid": true },
+    { "value": "2026-02-29T01:00:00Z", "valid": false },
+    { "value": "2028-02-29T01:00:00Z", "valid": true },
+    { "value": "2028-02-29T23:59:60Z", "valid": false }
+  ]
+}
