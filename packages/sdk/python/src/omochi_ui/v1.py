@@ -50,27 +50,6 @@ _STRICT_EXPRESSION_SITES = {
 }
 
 
-def _has_invalid_call(value: Any, catalog: str, *, action: bool = False) -> bool:
-    if isinstance(value, list):
-        return any(_has_invalid_call(item, catalog) for item in value)
-    if not isinstance(value, dict):
-        return False
-    if _is_call(value):
-        if not action and (
-            value.get("returnType") == "void"
-            or (catalog == BASIC_V1 and value["call"] == "openUrl")
-        ):
-            return True
-        if value["call"] == "omochiMergeObjects":
-            items = value["args"].get("objects")
-            if not isinstance(items, list) or any(
-                _invalid_check_hint(item, "object") for item in items
-            ):
-                return True
-        value = value["args"]
-    return any(_has_invalid_call(item, catalog) for item in value.values())
-
-
 def expression(value: Any, scope: IndexScope | None = None) -> Any:
     if isinstance(value, list):
         return [expression(item, scope) for item in value]
@@ -787,7 +766,12 @@ class _MergeBindings:
                     for mount in self.excluded_by.get(provider, ()):
                         exclusions.setdefault(mount, set()).add(provider)
 
-                def fails_with(mounts: set[_Path]) -> bool:
+                def fails_with(
+                    mounts: set[_Path],
+                    exclusions: dict[_Path, set[_Path]] = exclusions,
+                    required: list[set[_Path]] = required,
+                    exclusive: list[set[_Path]] = exclusive,
+                ) -> bool:
                     return _MergeBindings(
                         forbidden=self.forbidden.union(
                             *(exclusions[m] for m in mounts)

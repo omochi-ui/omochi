@@ -135,6 +135,7 @@ def _order_template_updates(
         for _ in range(32):
             data, update = initial_data, initial_update
             prefix, choices = choices, []
+            retry = 0
             pending = updates.copy()
             ordered_messages: list[dict[str, Any]] = []
             nodes = previous_nodes
@@ -162,6 +163,10 @@ def _order_template_updates(
                     except ValueError:
                         continue
                     choices.append(i)
+                    # A scalar replacement leaves the template model unchanged.
+                    # Permuting it cannot unblock any remaining update.
+                    if candidate is not data and (i + 1 < len(pending) or update):
+                        retry = len(choices)
                     data = candidate
                     ordered_messages.append(pending.pop(i))
                     break
@@ -180,12 +185,9 @@ def _order_template_updates(
                 messages[min(component_index, start) :] = ordered_messages
                 return
             # Replay the prefix up to the last choice with a remaining alternative.
-            while choices and choices[-1] >= len(updates) + int(
-                initial_update is not None
-            ) - len(choices):
-                choices.pop()
-            if not choices:
+            if not retry:
                 break
+            del choices[retry:]
             choices[-1] += 1
         raise DeclarationError(str(first)) from first
 

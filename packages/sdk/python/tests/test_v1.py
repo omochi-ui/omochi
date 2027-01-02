@@ -1047,12 +1047,14 @@ class WireTests(unittest.TestCase):
             root,
             {"a": [], "b": [{"old": [], "new": [None] * case["full"]}]},
         )
+        d.data.update({f"c{i}": 0 for i in range(case["scalars"])})
         r = Reconciler(version="1.0")
         snapshot = A2uiSnapshot()
         for message in r.render(d):
             snapshot.apply(message)
         b.slots[0].data_path = "/b/0/new"
         d.data = {
+            **{f"c{i}": 1 for i in range(case["scalars"])},
             "a": [None] * case["half"],
             "b": [{"old": [None] * case["half"], "new": []}],
         }
