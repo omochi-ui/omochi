@@ -446,6 +446,40 @@ function reportEditorError(context: DataContext, error: SessionFault) {
     });
 }
 
+// Recover a decimal tick before subtracting nearly equal endpoints.
+// Keep the floating-point result for values produced by the slider itself.
+function onSliderTick(min: number, max: number, steps: number, value: number) {
+  if (value === min || value === max) return true;
+  const index = Math.round(((value - min) / (max - min)) * steps);
+  if (
+    !Number.isSafeInteger(index) ||
+    !Number.isSafeInteger(steps) ||
+    index <= 0 ||
+    index >= steps
+  )
+    return false;
+  const tick = min + (index / steps) * (max - min);
+  const error = Math.abs(tick - value);
+  if (
+    error <=
+    Math.min(
+      Number.EPSILON * Math.max(Math.abs(min), Math.abs(max)) * 8,
+      ((max - min) / steps) * 1e-6,
+    )
+  )
+    return true;
+  for (let scale = 1; scale <= 1e15; scale *= 10) {
+    const lo = Math.round(min * scale),
+      hi = Math.round(max * scale);
+    if (Math.abs(lo) + Math.abs(hi) > Number.MAX_SAFE_INTEGER) break;
+    if (lo / scale !== min || hi / scale !== max) continue;
+    const n = BigInt(hi - lo) * BigInt(index),
+      d = BigInt(steps);
+    if (n % d === 0n) return (lo + Number(n / d)) / scale === value;
+  }
+  return false;
+}
+
 // Re-read the declaration and resolve relative bounds in the editor's row.
 // The editor can be unmounted by the time a confirmation screen submits.
 function validInput(context: DataContext, editor: Binding) {
@@ -475,16 +509,7 @@ function validInput(context: DataContext, editor: Binding) {
       if (typeof value !== 'number' || value < min || value > props.max)
         return false;
       if (!props.steps || props.max === min) return true;
-      const position = ((value - min) * props.steps) / (props.max - min);
-      const tick =
-        min + (Math.round(position) / props.steps) * (props.max - min);
-      return (
-        Math.abs(tick - value) <=
-        Math.min(
-          Number.EPSILON * Math.max(Math.abs(min), Math.abs(props.max)) * 8,
-          (props.max - min) / props.steps / 16,
-        )
-      );
+      return onSliderTick(min, props.max, props.steps, value);
     }
     case 'ChoicePicker': {
       const options = choiceValues(props.options);
