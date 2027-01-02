@@ -381,6 +381,7 @@ impl<'a> Constraints<'a> {
         {
             out.insert(path.to_owned(), role);
         }
+        let argument_site = |suffix: &str| suffix == ".args" || suffix.starts_with(".args.");
         // Structurally equivalent alternatives may use different validators
         // for the same child. Keep the union of those admissible forms.
         for (_, branches) in &self.alternatives {
@@ -390,6 +391,8 @@ impl<'a> Constraints<'a> {
             } else {
                 None
             };
+            let mut common_arguments: Option<Sites> = None;
+            let mut open_arguments = Vec::new();
             for (index, (schema, branch)) in branches
                 .iter()
                 .filter(|(_, branch)| branch.kinds() & kinds != 0)
@@ -420,6 +423,31 @@ impl<'a> Constraints<'a> {
                     sites.entry(path.to_owned()).or_insert(expression);
                     validate_conversion_sites(&mut sites)?;
                 }
+                // Exact names are the only runtime argument selectors. An
+                // open call can publish just rules common to its alternatives.
+                if named.is_some() {
+                    let calls = branch.branch_call_names(kinds, self.direct_call());
+                    if calls.as_ref().is_none_or(|names| !names.is_empty()) {
+                        let arguments: Sites = sites
+                            .iter()
+                            .filter(|(site, role)| {
+                                argument_site(&site[path.len()..])
+                                    && (is_expression_site(role) || **role == "check-condition")
+                            })
+                            .map(|(site, role)| (site.clone(), *role))
+                            .collect();
+                        if calls.is_none() {
+                            open_arguments
+                                .extend(arguments.iter().map(|(site, role)| (site.clone(), *role)));
+                        }
+                        match &mut common_arguments {
+                            Some(common) => {
+                                common.retain(|site, role| arguments.get(site) == Some(role))
+                            }
+                            None => common_arguments = Some(arguments),
+                        }
+                    }
+                }
                 let record = out.get(path) == Some(&"expression")
                     && super::expression_fields(
                         schema,
@@ -432,7 +460,7 @@ impl<'a> Constraints<'a> {
                     );
                 for (site, role) in sites {
                     let suffix = &site[path.len()..];
-                    let argument = suffix == ".args" || suffix.starts_with(".args.");
+                    let argument = argument_site(suffix);
                     let scoped = names.is_some_and(|names| !names.is_empty()) && argument;
                     if site == path
                         || selected_calls.is_some()
@@ -462,6 +490,13 @@ impl<'a> Constraints<'a> {
                         .entry(site)
                         .and_modify(|old| *old = union_site(old, role))
                         .or_insert(role);
+                }
+            }
+            for (site, role) in open_arguments {
+                if out.get(&site) != Some(&role)
+                    && common_arguments.as_ref().and_then(|args| args.get(&site)) != Some(&role)
+                {
+                    bail!("{site}: cannot select argument conversion for an open function name");
                 }
             }
             for (site, role) in merged {
