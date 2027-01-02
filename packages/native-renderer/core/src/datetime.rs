@@ -182,6 +182,12 @@ pub fn exceeded_datetime_limit<'a>(
     Some((raw, clock.stamp()))
 }
 
+// A control with neither flag enabled defaults to a calendar date.
+pub(super) fn mode(props: &Value) -> (bool, bool) {
+    let time = props["enableTime"] == true;
+    (props["enableDate"] == true || !time, time)
+}
+
 pub(super) fn accepts(props: &Value, value: &str) -> bool {
     if value.is_empty() {
         return true;
@@ -189,9 +195,8 @@ pub(super) fn accepts(props: &Value, value: &str) -> bool {
     let Some(clock) = Clock::parse(value) else {
         return false;
     };
-    let date = props["enableDate"] == true;
-    let time = props["enableTime"] == true;
-    if (date || time) && (date != clock.day.is_some() || time != clock.time.is_some()) {
+    let (date, time) = mode(props);
+    if date != clock.day.is_some() || time != clock.time.is_some() {
         return false;
     }
     let bound = |key: &str| props.get(key).map_or(Some(""), Value::as_str);
@@ -238,8 +243,7 @@ pub fn bounded_datetime(value: &str, min: &str, max: &str) -> String {
 /// Qt and ImGui edit whole wall-clock seconds. Supply their display fields
 /// and the remaining suffix separately, without converting to the OS zone.
 pub fn datetime_editor(props: &Value) -> Value {
-    let date = props["enableDate"] == true;
-    let time = props["enableTime"] == true;
+    let (date, time) = mode(props);
     let value = props["value"].as_str().unwrap_or_default();
     let clock = Clock::parse(value);
     // ImGui edits one field at a time. Start within the limits without

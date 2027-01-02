@@ -2394,11 +2394,14 @@ for (const { mode, value, min, max, valid } of [
   { mode: 'datetime', value: '2026-12-21T12:30:00+25:00', valid: false },
 ]) {
   test(`validate ${mode} ${value} against ${min} to ${max} before sending`, async (t) => {
-    const view = clockView(
+    const view = fieldView(
       '',
       {
-        enableTime: mode !== 'date',
-        enableDate: mode !== 'time',
+        component: 'DateTimeInput',
+        ...(mode !== 'omitted' && {
+          enableTime: mode === 'time' || mode === 'datetime',
+          enableDate: mode === 'date' || mode === 'datetime',
+        }),
         ...(min && { min: { '@path': '/min' } }),
         ...(max && { max: { '@path': '/max' } }),
       },

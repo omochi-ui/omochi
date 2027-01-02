@@ -62,7 +62,7 @@ class ActionInputFunction {
       final fields = await _fields(args, depth);
       // A nested formatter can expand another template fetched from data.
       // Guard the catalog's actual reads, including those made by signals.
-      final reads = name == 'formatString' && v1
+      final reads = name == 'formatString'
           ? _TemplateReads(context.dataModel, checkRead)
           : null;
       final callContext = reads != null

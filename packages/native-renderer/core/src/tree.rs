@@ -909,6 +909,11 @@ impl Builder<'_> {
                 interaction
             }
             "CheckBox" | "Slider" | "TextField" | "ChoicePicker" | "DateTimeInput" => {
+                if node.kind == "DateTimeInput" {
+                    let (date, time) = crate::datetime::mode(&node.props);
+                    node.props["enableDate"] = date.into();
+                    node.props["enableTime"] = time.into();
+                }
                 let value = &wire["value"];
                 let path = value["path"].as_str().map(|p| absolute(scope, p));
                 self.mounts.targets.insert(

@@ -480,9 +480,13 @@ fn date_time_submission_matches_shared_limits() {
     for case in cases {
         let mut panel = Panel::default();
         let mut input = json!({
-            "id":"date", "component":"DateTimeInput", "value":{"@path":"/value"},
-            "enableDate": case["mode"] != "time", "enableTime": case["mode"] != "date"
+            "id":"date", "component":"DateTimeInput", "value":{"@path":"/value"}
         });
+        let mode = case["mode"].as_str().unwrap();
+        if mode != "omitted" {
+            input["enableDate"] = matches!(mode, "date" | "datetime").into();
+            input["enableTime"] = matches!(mode, "time" | "datetime").into();
+        }
         for key in ["min", "max"] {
             if case.get(key).is_some() {
                 input[key] = json!({"@path": format!("/{key}")});
@@ -495,6 +499,13 @@ fn date_time_submission_matches_shared_limits() {
                 {"id":"save","component":"Button","child":"label","action":{"event":{"name":"save","context":{"input":{"@path":"/value"}}}}},
                 {"id":"label","component":"Text","text":"Save"}]
         }})).unwrap();
+        let props = &panel.tree("main").unwrap().children[0].props;
+        assert_eq!(props["enableDate"], mode != "time", "{case}");
+        assert_eq!(
+            props["enableTime"],
+            matches!(mode, "time" | "datetime"),
+            "{case}"
+        );
         assert_eq!(panel.can_activate("main", "save"), case["valid"], "{case}");
     }
 }

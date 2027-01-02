@@ -402,9 +402,7 @@ impl<'a> Document<'a> {
             } else {
                 base.nested(file)?.id
             };
-            if id == COMMON_09 {
-                bail!("migrate legacy common types reference {reference} to {COMMON_1}");
-            }
+            check_resource(&id)?;
             let (doc, id) = if let Some(owner) = self.owner(&id) {
                 (owner, id)
             } else if common_name(reference).is_some() {
@@ -428,6 +426,7 @@ impl<'a> Document<'a> {
                 (&source, source.root_id.to_owned())
             };
             let (resolved, id, identity) = doc.target(id, fragment)?;
+            check_resource(&id)?;
             let mut target_stack = stack.clone();
             if !target_stack.insert((doc.path.to_path_buf(), identity.clone())) {
                 bail!("circular schema reference: {reference}");
@@ -486,14 +485,28 @@ impl<'a> Document<'a> {
     }
 }
 
-fn resolve(document: &Value, path: &Path) -> Result<Value> {
+fn check_resource(id: &str) -> Result<()> {
+    if id == COMMON_09 {
+        bail!("migrate legacy common types reference {id} to {COMMON_1}");
+    }
+    Ok(())
+}
+
+fn check_version(document: &Value) -> Result<()> {
     if let Some(version) = document.get("protocolVersion")
         && version != "1.0"
     {
         bail!("migrate catalog protocolVersion {version} to 1.0");
     }
+    Ok(())
+}
+
+fn resolve(document: &Value, path: &Path) -> Result<Value> {
+    check_version(document)?;
     let doc = Document::new(path, document)?;
-    doc.resolve(document, &doc.root_id, &BTreeSet::new(), 0)
+    let catalog = doc.resolve(document, &doc.root_id, &BTreeSet::new(), 0)?;
+    check_version(&catalog)?;
+    Ok(catalog)
 }
 
 fn annotation_keyword(key: &str) -> bool {
@@ -1802,7 +1815,22 @@ mod tests {
     fn reject_legacy_catalog_before_generation() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("catalog.json");
+        std::fs::write(
+            temp.path().join("old.json"),
+            r#"{"protocolVersion":"v0.9","catalogId":"urn:old","components":{}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            temp.path().join("common_types.json"),
+            json!({"$id": COMMON_09, "$defs":{"ComponentId":{"type":"string"}}}).to_string(),
+        )
+        .unwrap();
         for (schema, expected) in [
+            (json!({"$ref":"old.json"}), "protocolVersion"),
+            (
+                json!({"components":{"Badge":{"properties":{"child":{"$ref":"common_types.json#/$defs/ComponentId"}}}}}),
+                COMMON_09,
+            ),
             (json!({"protocolVersion":"v0.9"}), "protocolVersion"),
             (
                 json!({"components":{"Badge":{"allOf":[{"$ref":format!("{COMMON_09}#/$defs/Checkable")}]}}}),

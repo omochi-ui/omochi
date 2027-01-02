@@ -1460,8 +1460,8 @@ void main() {
     for (final entry in cases.cast<Json>()) {
       final clock = WallClock(
         entry['value'],
-        enableDate: entry['mode'] != 'time',
-        time: entry['mode'] != 'date',
+        enableDate: entry['mode'] == 'date' || entry['mode'] == 'datetime',
+        time: entry['mode'] == 'time' || entry['mode'] == 'datetime',
         min: entry['min'],
         max: entry['max'],
       );

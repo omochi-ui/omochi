@@ -218,7 +218,8 @@ not confirm values. Never replay Actions on reconnect.
 
 The shared [date and time cases](fixtures/a2ui-v1/datetime-limits.json)
 cover inclusive bounds. Validate the actual calendar date before comparing
-it. A date-only control uses the written calendar day and ignores time-only
+it. When neither flag is enabled, including when both are omitted,
+render and validate a date-only control. A date-only control uses the written calendar day and ignores time-only
 limits. A date-only bound covers the entire day. A time-only bound recurs
 daily. Interpret a bound without an offset on the editor's clock. Convert
 explicit offsets to that clock and preserve the selected offset on edits.
