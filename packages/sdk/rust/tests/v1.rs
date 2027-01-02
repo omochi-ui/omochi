@@ -679,6 +679,35 @@ fn render_orders_component_prefixes_and_template_capacity() {
         }
         assert!(r.render(d).unwrap().is_empty());
     }
+    {
+        let mut d = declaration.clone();
+        let rows = |key: &str| {
+            vec![Value::Null; cases["templateBacktrack"][key].as_u64().unwrap() as usize]
+        };
+        let root = |path: &str| {
+            serde_json::from_value(list(
+                "root",
+                list("middle", list("inner", leaf.clone(), path), "."),
+                ".",
+            ))
+            .unwrap()
+        };
+        d.root = root("old");
+        d.data = model(json!({"a":[],"b":[{"old":[],"new":rows("wholeModel")}]}));
+        let mut r = Reconciler::with_version([], WireVersion::V1);
+        let mut replay = omochi_ui::A2uiSnapshot::new();
+        for message in r.render(d.clone()).unwrap() {
+            replay.apply(&message).unwrap();
+        }
+        d.root = root("new");
+        d.data = model(
+            json!({"a":[{"old":rows("half"),"new":rows("half")}],"b":[{"old":rows("half"),"new":[]}]}),
+        );
+        for message in r.render(d.clone()).unwrap() {
+            replay.apply(&message).unwrap();
+        }
+        assert!(r.render(d).unwrap().is_empty());
+    }
     declaration.data = model(json!({
         "many": vec![Value::Null; rows("outer")], "few": vec![Value::Null; rows("inner")],
     }));
