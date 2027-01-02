@@ -927,6 +927,22 @@ fn merge_matches_shared_fixture_and_requires_capability() {
                 .required_capabilities
                 .contains(omochi_ui::MERGE_OBJECTS_CAPABILITY)
         );
+        let messages = omochi_ui::Reconciler::with_version(
+            [omochi_ui::MERGE_OBJECTS_CAPABILITY.into()],
+            omochi_ui::WireVersion::V1,
+        )
+        .render(declaration.clone())
+        .unwrap();
+        let button = messages[0]["createSurface"]["components"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|node| node["component"] == "Button")
+            .unwrap();
+        assert_eq!(
+            button["action"]["event"]["context"]["input"]["@call"],
+            "omochiMergeObjects"
+        );
         assert!(
             omochi_ui::Reconciler::default()
                 .render(declaration)
