@@ -225,6 +225,9 @@ bool invalidatesDraft(Set<String> paths, String target) =>
 
 // A slot can remain present after the last child is rolled back.
 // A row that was already a gap can still own edits.
+bool indexedDraftRow(core.DataModel model, String row) =>
+    row.isNotEmpty && model.get(_parent(row)) is List;
+
 bool lostDisplayedRow(
   Object? old,
   core.DataModel next,
@@ -234,11 +237,12 @@ bool lostDisplayedRow(
   bool external = true,
 }) {
   if (!next.hasPath(row)) return true;
-  final indexed = next.get(_parent(row)) is List;
+  final indexed = indexedDraftRow(next, row);
   if (wasIndexed != null && wasIndexed != indexed) return true;
   final current = next.get(row);
-  if (old == null)
+  if (old == null) {
     return compareValue && external && indexed && current != null;
+  }
   return current == null || compareValue && replacedRowValue(old, current);
 }
 
@@ -500,7 +504,7 @@ class DraftState {
       rows[row] = (
         confirmed: different == null ? displayed : jsonDecode(different),
         displayed: displayed,
-        indexed: live.get(_parent(row)) is List,
+        indexed: indexedDraftRow(live, row),
       );
     }
 
@@ -709,16 +713,16 @@ class DraftState {
       for (final owner in entry.value.owners) {
         // Suspending the row's own value never transfers it to the
         // replacement. Other bindings still belong to their old row.
-        if (entry.key == owner.row &&
+        final suspended =
+            entry.key == owner.row &&
             changes.containsKey(entry.key) &&
-            inactive.contains(entry.key) != _inactive.contains(entry.key))
-          continue;
+            inactive.contains(entry.key) != _inactive.contains(entry.key);
         final old = previous(owner.row);
         if (lostDisplayedRow(
           old,
           projection,
           owner.row,
-          compareValue: entry.key != ownWrite,
+          compareValue: entry.key != ownWrite && !suspended,
           external: !_covers(owner.row, entry.key),
           wasIndexed: wasIndexed(owner.row),
         )) {
