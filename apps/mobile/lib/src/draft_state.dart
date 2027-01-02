@@ -480,15 +480,14 @@ class DraftState {
     final arrays = <String>{};
     var remaining = maxSize;
     void capture(String row) {
-      if (rows.containsKey(row)) return;
-      final value = live.get(row);
-      final encoded = jsonEncode(value);
+      if (remaining <= 0 || rows.containsKey(row)) return;
+      final encoded = jsonEncode(live.get(row));
       remaining -= row.length + encoded.length;
-      // Treat an oversized comparison as an unknown owner, never a match.
-      rows[row] = remaining < 0 ? Object() : jsonDecode(encoded);
+      if (remaining >= 0) rows[row] = jsonDecode(encoded);
     }
 
     for (final key in candidates) {
+      if (remaining <= 0) break;
       final owners = changes[key]!.owners;
       for (final owner in owners) {
         capture(owner.row);
@@ -498,7 +497,7 @@ class DraftState {
         final parent = _parent(path);
         final list = live.get(parent);
         if (list is List && arrays.add(parent)) {
-          for (var i = 0; i < list.length; i++) {
+          for (var i = 0; remaining > 0 && i < list.length; i++) {
             capture('$parent/$i');
           }
         }
@@ -993,7 +992,10 @@ class DraftState {
     null,
     previous: displayedRows == null
         ? confirmed.get
-        : (row) => displayedRows[row],
+        // A missing snapshot is unknown, distinct from a captured null.
+        : (row) => displayedRows.containsKey(row)
+              ? displayedRows[row]
+              : const Object(),
     previousOwners: approved.values.expand(
       (change) => change.owners.map((owner) => owner.row),
     ),
