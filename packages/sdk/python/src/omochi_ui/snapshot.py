@@ -1043,7 +1043,15 @@ def _order_template_components(
         # A legal next definition can still leave no safe continuation.
         # Prefer parents first, but revisit a choice if the remaining
         # independent definitions cannot be applied within the limit.
-        remaining = updates[::-1]
+        remaining: list[dict[str, Any]] = []
+        unchanged: list[dict[str, Any]] = []
+        for node in updates:
+            previous = nodes.get(node["id"])
+            if previous is not None and same_traversal(previous, node):
+                unchanged.append(node)
+            else:
+                remaining.append(node)
+        remaining.reverse()
         accepted: list[tuple[dict[str, Any], dict[str, Any] | None, int]] = []
 
         def restore(node: dict[str, Any], previous: dict[str, Any] | None) -> None:
@@ -1053,7 +1061,7 @@ def _order_template_components(
                 candidate[node["id"]] = previous
 
         position = 0
-        probes = len(updates) + 10_000
+        probes = len(remaining) + 10_000
         while remaining:
             if position == len(remaining):
                 if not accepted:
@@ -1071,15 +1079,14 @@ def _order_template_components(
             previous = candidate.get(key)
             candidate[key] = node
             try:
-                if previous is None or not same_traversal(previous, node):
-                    _validate_template_paths(candidate, data)
+                _validate_template_paths(candidate, data)
             except ValueError:
                 restore(node, previous)
                 position += 1
                 continue
             accepted.append((remaining.pop(position), previous, position))
             position = 0
-        return [node for node, _, _ in accepted]
+        return [node for node, _, _ in accepted] + unchanged
 
 
 def _validate_basic_tree(

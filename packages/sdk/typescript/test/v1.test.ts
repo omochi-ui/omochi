@@ -988,7 +988,8 @@ test('component scheduling checks binding depth and can shrink a middle List fir
 });
 
 test('component scheduling revisits a prefix with no safe continuation', () => {
-  const { blockedPrefixes } = fixture('snapshot').templateComponentOrdering;
+  const { blockedPrefixes, unrelatedTexts } =
+    fixture('snapshot').templateComponentOrdering;
   const { declaration } = fixture('basic');
   const invalid = { ['あ'.repeat(342)]: null };
   const child = (prefix: string) =>
@@ -1018,19 +1019,33 @@ test('component scheduling revisits a prefix with no safe continuation', () => {
     ],
   });
   const tree = (n: number) =>
-    list(
-      'root',
-      '/b' + n,
-      list(
-        'a',
-        'a' + n,
-        list('c', 'c' + n, {
-          key: 'leaf',
-          component: 'Text',
-          props: { text: 'row' },
-        }),
-      ),
-    );
+    list('root', '/b' + n, {
+      key: 'column',
+      component: 'Column',
+      props: {},
+      slots: [
+        {
+          path: '/children',
+          kind: 'list',
+          nodes: [
+            ...Array.from({ length: unrelatedTexts }, (_, index) => ({
+              key: 'text' + index,
+              component: 'Text',
+              props: { text: String(n) },
+            })),
+            list(
+              'a',
+              'a' + n,
+              list('c', 'c' + n, {
+                key: 'leaf',
+                component: 'Text',
+                props: { text: 'row' },
+              }),
+            ),
+          ],
+        },
+      ],
+    });
   const r = new Reconciler([], '1.0');
   const snapshot = new A2uiSnapshot();
   declaration.root = tree(0);
@@ -1040,8 +1055,14 @@ test('component scheduling revisits a prefix with no safe continuation', () => {
   const updates = (batch!.updateComponents as JsonObject)
     .components as JsonObject[];
   assert.deepEqual(
-    updates.map((node) => (node.children as JsonObject).path),
+    updates
+      .filter((node) => node.component === 'List')
+      .map((node) => (node.children as JsonObject).path),
     ['a1', 'c1', '/b1'],
+  );
+  assert.equal(
+    updates.filter((node) => node.text === '1').length,
+    unrelatedTexts,
   );
   for (const node of updates)
     snapshot.apply({

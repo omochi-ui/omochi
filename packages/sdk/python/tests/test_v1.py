@@ -1109,7 +1109,8 @@ class WireTests(unittest.TestCase):
         snapshot.apply(accepted)
 
     def test_component_order_revisits_a_prefix_without_a_continuation(self) -> None:
-        blocked = fixture("snapshot")["templateComponentOrdering"]["blockedPrefixes"]
+        case = fixture("snapshot")["templateComponentOrdering"]
+        blocked = case["blockedPrefixes"]
         invalid = {"あ" * 342: None}
 
         def items(prefix: str) -> dict:
@@ -1130,10 +1131,31 @@ class WireTests(unittest.TestCase):
             return listing(
                 "root",
                 f"/b{bit}",
-                listing(
-                    "a",
-                    f"a{bit}",
-                    listing("c", f"c{bit}", Node("leaf", "Text", {"text": "row"})),
+                Node(
+                    "column",
+                    "Column",
+                    {},
+                    [
+                        Slot(
+                            "/children",
+                            "list",
+                            [
+                                *(
+                                    Node(f"text{i}", "Text", {"text": str(bit)})
+                                    for i in range(case["unrelatedTexts"])
+                                ),
+                                listing(
+                                    "a",
+                                    f"a{bit}",
+                                    listing(
+                                        "c",
+                                        f"c{bit}",
+                                        Node("leaf", "Text", {"text": "row"}),
+                                    ),
+                                ),
+                            ],
+                        )
+                    ],
                 ),
             )
 
@@ -1146,7 +1168,15 @@ class WireTests(unittest.TestCase):
         (batch,) = r.render(declaration)
         updates = batch["updateComponents"]["components"]
         self.assertEqual(
-            [node["children"]["path"] for node in updates], ["a1", "c1", "/b1"]
+            [
+                node["children"]["path"]
+                for node in updates
+                if node["component"] == "List"
+            ],
+            ["a1", "c1", "/b1"],
+        )
+        self.assertEqual(
+            sum(node.get("text") == "1" for node in updates), case["unrelatedTexts"]
         )
         for node in updates:
             snapshot.apply(
