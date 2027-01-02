@@ -193,6 +193,88 @@ void main() {
     expect(live.get('/selection'), 'for B');
   });
 
+  for (final mode in ['self', 'vacant', 'collection']) {
+    test('displayed row ownership across a temporary ID ($mode)', () {
+      final self = mode == 'self';
+      final vacant = mode == 'vacant';
+      final live = core.DataModel({
+        'groups': [
+          {
+            'id': 'A',
+            'choices': ['Red'],
+          },
+        ],
+        'flags': [
+          {'id': 'X'},
+        ],
+        'choices': vacant ? [null] : {'0': 'A', 'id': 'X'},
+        'selection': 'original',
+      });
+      addTearDown(live.dispose);
+      var state = DraftState(live.get('/'));
+      void write(String path, Object value, String parent) {
+        final plan = state.edit(
+          live,
+          path,
+          value,
+          source,
+          owners: [(template: parent, collection: parent, row: '$parent/0')],
+        );
+        live.set('/', plan.data);
+        state = plan.state;
+      }
+
+      if (self) {
+        write('/groups/0/choices/0', 'Blue', '/groups/0/choices');
+      } else if (vacant) {
+        write('/choices/0/name', 'Blue', '/groups');
+      } else {
+        write('/choices', ['A'], '/groups');
+        write('/selection', 'draft', '/choices');
+      }
+      write('/groups/0/id', 'B', '/flags');
+      expect(live.get('/selection'), 'original');
+      if (self) expect(live.get('/groups/0/choices/0'), 'Red');
+      if (vacant) write('/selection', 'draft', '/choices');
+      write('/groups/0/id', 'A', '/flags');
+      expect(live.get('/selection'), 'original');
+      if (self) expect(live.get('/groups/0/choices/0'), 'Blue');
+      if (vacant) expect(live.get('/choices/0/name'), 'Blue');
+    });
+  }
+  for (final duplicated in [false, true]) {
+    test('an overlay cannot hide a confirmed collision ($duplicated)', () {
+      final live = core.DataModel({
+        'groups': [
+          {'name': 'A'},
+          {'name': 'B'},
+        ],
+        'memo': 'initial',
+      });
+      addTearDown(live.dispose);
+      final first = DraftState(live.get('/')).edit(
+        live,
+        '/groups/0/name',
+        'C',
+        source,
+        owners: [(template: 'groups', collection: '/groups', row: '/groups/0')],
+      );
+      live.set('/', first.data);
+      final memo = first.state.edit(live, '/memo', 'draft', source);
+      live.set('/', memo.data);
+      final display = memo.state.displayedRows(live, memo.state.changes.keys);
+      final next = DraftState({
+        'groups': [
+          {'name': 'A'},
+          {'name': duplicated ? 'A' : 'D'},
+        ],
+        'memo': 'initial',
+      });
+      final result = next.restore(memo.state.changes, displayedRows: display);
+      expect(result.data['groups'][0]['name'], duplicated ? 'A' : 'C');
+      expect(result.data['memo'], 'draft');
+    });
+  }
   test('scalar ownership follows the displayed choice in both directions', () {
     final live = core.DataModel({
       'groups': [
@@ -278,7 +360,8 @@ void main() {
       owners: [(template: 'groups', collection: '/groups', row: '/groups/0')],
     );
     final display = plan.state.displayedRows(live, ['/selection']);
-    expect(display, {'/groups/0': 'A'});
+    expect(display.keys, ['/groups/0']);
+    expect(display['/groups/0']!.displayed, 'A');
     expect(
       state
           .restore(plan.state.changes, displayedRows: display)
