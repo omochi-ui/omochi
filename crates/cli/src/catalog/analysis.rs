@@ -447,8 +447,10 @@ impl<'a> Constraints<'a> {
                             .layers
                             .iter()
                             .filter_map(|layer| layer["pattern"].as_str())
-                            .map(regex::Regex::new)
-                            .collect::<std::result::Result<Vec<_>, _>>()?;
+                            // Unsupported regex syntax cannot prove disjointness.
+                            // Shared argument rules need no such proof.
+                            .filter_map(|pattern| regex::Regex::new(pattern).ok())
+                            .collect::<Vec<_>>();
                         call_rules.push((calls, patterns, arguments));
                     }
                 }
