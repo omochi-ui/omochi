@@ -76,6 +76,40 @@ class WireTests(unittest.TestCase):
         for case in fixture("expressions"):
             self.assertEqual(expression(case["input"]), case["expected"])
 
+    def test_slot_replaces_placeholder_reference(self) -> None:
+        child = Node("a", "Text", {"text": "x"})
+        root = Node(
+            "root",
+            "Card",
+            {"child": "placeholder"},
+            [Slot("/child", "single", [child])],
+        )
+        result = Reconciler(version="1.0").render(
+            Declaration("main", BASIC_CATALOG.id, root, {})
+        )
+        nodes = result[1]["updateComponents"]["components"]
+        self.assertEqual(
+            next(n for n in nodes if n["id"] == "root")["child"], component_id("a")
+        )
+
+    def test_builder_tracks_custom_button_input(self) -> None:
+        from omochi_ui import Action
+
+        ui = UI("main", Catalog("urn:test:catalog", "Custom"), lambda *_: "")
+        shape = schema.object_({"key": schema.string()})
+        ui.button(
+            "OK", Action("ok").call(merge_objects(shape, shape.input({"key": "A"})))
+        )
+        declaration = ui.build()
+        with self.assertRaises(CapabilityError):
+            Reconciler().render(declaration)
+        messages = Reconciler({MERGE_OBJECTS_CAPABILITY}, version="1.0").render(
+            declaration
+        )
+        nodes = messages[1]["updateComponents"]["components"]
+        button = next(n for n in nodes if n["component"] == "Button")
+        self.assertIn("@call", button["action"]["event"]["context"]["input"])
+
     def test_catalog_sites(self) -> None:
         custom = fixture("basic")["custom"]
         children = [Node("a", "Empty"), Node("b", "Badge", custom["props"])]
