@@ -97,6 +97,8 @@ export function flatten(
   if (modern && root.key !== 'root')
     throw new DeclarationError('expected root component');
   const result = new Map<string, JsonObject>();
+  // Detach each destination container once, even for thousands of sibling slots.
+  const detached = new WeakSet<object>();
   const setPointer = (
     object: JsonObject,
     pointer: string,
@@ -129,12 +131,15 @@ export function flatten(
         throw new DeclarationError('invalid slot parent');
       const next: JsonObject | JsonValue[] =
         existing !== null && typeof existing === 'object'
-          ? Array.isArray(existing)
-            ? [...existing]
-            : { ...existing }
+          ? detached.has(existing)
+            ? existing
+            : Array.isArray(existing)
+              ? [...existing]
+              : { ...existing }
           : isIndex(nextPart)
             ? []
             : {};
+      detached.add(next);
       if (Array.isArray(target)) target[Number(part)] = next;
       else setOwn(target, part, next);
       target = next;
