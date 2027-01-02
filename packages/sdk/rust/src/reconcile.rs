@@ -33,7 +33,7 @@ fn order_template_updates(
         .iter()
         .map(|(id, node)| (id.as_str(), node))
         .collect();
-    let mut data = previous.map(|surface| {
+    let data = previous.map(|surface| {
         let mut data = surface.data.clone();
         data.insert(
             "$local".into(),
@@ -93,39 +93,69 @@ fn order_template_updates(
 
     // An invalid write waits for a commuting data patch or a graph change.
     let declaration_error = || Error::Declaration(result.to_string());
-    let mut update = component;
-    let mut pending: Vec<_> = (start..messages.len()).collect();
-    let mut ordered = Vec::new();
-    let mut active = &previous_nodes;
-    while !pending.is_empty() || update.is_some() {
-        let accepted = pending.iter().enumerate().position(|(at, index)| {
-            let next = patch(*index);
-            if at != 0
-                && (!reorder_data
-                    || !pending[..at].iter().all(|earlier| {
-                        template_updates_commute(
-                            data.as_ref(),
-                            patch(*earlier)["path"].as_str().unwrap(),
-                            next["path"].as_str().unwrap(),
-                        )
-                    }))
-            {
-                return false;
+    // Replay prefixes instead of keeping a model per branch. Cap retries
+    // to avoid factorial work on an unsatisfiable batch.
+    let initial = data;
+    let mut choices: Vec<usize> = Vec::new();
+    let total = messages.len() - start + usize::from(component.is_some());
+    for _ in 0..32 {
+        let mut data = initial.clone();
+        let prefix = std::mem::take(&mut choices);
+        let mut update = component;
+        let mut pending: Vec<_> = (start..messages.len()).collect();
+        let mut ordered = Vec::new();
+        let mut active = &previous_nodes;
+        while !pending.is_empty() || update.is_some() {
+            let accepted = pending.iter().enumerate().position(|(at, index)| {
+                if at < prefix.get(ordered.len()).copied().unwrap_or_default() {
+                    return false;
+                }
+                let next = patch(*index);
+                if at != 0
+                    && (!reorder_data
+                        || !pending[..at].iter().all(|earlier| {
+                            template_updates_commute(
+                                data.as_ref(),
+                                patch(*earlier)["path"].as_str().unwrap(),
+                                next["path"].as_str().unwrap(),
+                            )
+                        }))
+                {
+                    return false;
+                }
+                validate_template_data_updates(active, &mut data, &[next]).is_ok()
+            });
+            if let Some(at) = accepted {
+                choices.push(at);
+                ordered.push(messages[pending.remove(at)].clone());
+            } else if let Some(message) = update {
+                let Ok(batch) = component_message(message, data.as_ref()) else {
+                    break;
+                };
+                choices.push(pending.len());
+                ordered.push(batch);
+                update = None;
+                active = &nodes;
+            } else {
+                break;
             }
-            validate_template_data_updates(active, &mut data, &[next]).is_ok()
-        });
-        if let Some(at) = accepted {
-            ordered.push(messages[pending.remove(at)].clone());
-        } else if let Some(message) = update.take() {
-            ordered
-                .push(component_message(message, data.as_ref()).map_err(|_| declaration_error())?);
-            active = &nodes;
-        } else {
-            return Err(declaration_error());
         }
+        if ordered.len() == total {
+            messages.splice(component_index.unwrap_or(start).., ordered);
+            return Ok(());
+        }
+        while choices
+            .last()
+            .is_some_and(|&at| at >= total - choices.len())
+        {
+            choices.pop();
+        }
+        let Some(last) = choices.last_mut() else {
+            break;
+        };
+        *last += 1;
     }
-    messages.splice(component_index.unwrap_or(start).., ordered);
-    Ok(())
+    Err(declaration_error())
 }
 
 #[derive(Default)]

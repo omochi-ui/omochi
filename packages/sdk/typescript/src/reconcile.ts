@@ -150,45 +150,70 @@ function orderTemplateUpdates(
     if (ordered) messages[componentIndex] = ordered;
   } catch (cause) {
     // An invalid write waits for a commuting data patch or a graph change.
-    const pending = [...updates];
-    const ordered: A2UIMessage[] = [];
-    let nodes = previousNodes;
-    while (pending.length || update) {
-      const index = pending.findIndex((message, i) => {
-        const next = patch(message);
-        if (
-          i &&
-          (!reorderData ||
-            !pending
-              .slice(0, i)
-              .every((earlier) =>
-                templateUpdatesCommute(data, patch(earlier).path, next.path),
-              ))
-        )
-          return false;
-        try {
-          data = validateTemplateDataUpdates(nodes, data, [next]);
-          return true;
-        } catch {
-          return false;
+    // Replay prefixes instead of storing a model per branch. Bound retries
+    // to avoid factorial work on an unsatisfiable batch.
+    const initialData = data,
+      initialUpdate = update;
+    const choices: number[] = [];
+    for (let attempt = 0; attempt < 32; attempt++) {
+      data = initialData;
+      update = initialUpdate;
+      const pending = [...updates];
+      const ordered: A2UIMessage[] = [];
+      let nodes = previousNodes;
+      while (pending.length || update) {
+        const index = pending.findIndex((message, i) => {
+          if (i < (choices[ordered.length] ?? 0)) return false;
+          const next = patch(message);
+          if (
+            i &&
+            (!reorderData ||
+              !pending
+                .slice(0, i)
+                .every((earlier) =>
+                  templateUpdatesCommute(data, patch(earlier).path, next.path),
+                ))
+          )
+            return false;
+          try {
+            data = validateTemplateDataUpdates(nodes, data, [next]);
+            return true;
+          } catch {
+            return false;
+          }
+        });
+        if (index >= 0) {
+          choices[ordered.length] = index;
+          ordered.push(pending.splice(index, 1)[0]!);
+        } else if (update) {
+          try {
+            choices[ordered.length] = pending.length;
+            ordered.push(componentMessage(update, data));
+          } catch {
+            break;
+          }
+          update = undefined;
+          nodes = delivered;
+        } else {
+          break;
         }
-      });
-      if (index >= 0) {
-        ordered.push(pending.splice(index, 1)[0]!);
-      } else if (update) {
-        try {
-          ordered.push(componentMessage(update, data));
-        } catch {
-          throw new DeclarationError(String(cause));
-        }
-        update = undefined;
-        nodes = delivered;
-      } else {
-        throw new DeclarationError(String(cause));
       }
+      if (!pending.length && !update) {
+        const begin = componentIndex < 0 ? start : componentIndex;
+        messages.splice(begin, messages.length - begin, ...ordered);
+        return;
+      }
+      choices.length = ordered.length;
+      while (
+        choices.length &&
+        choices[choices.length - 1]! >=
+          updates.length + Number(!!initialUpdate) - choices.length
+      )
+        choices.pop();
+      if (!choices.length) break;
+      choices[choices.length - 1]!++;
     }
-    const begin = componentIndex < 0 ? start : componentIndex;
-    messages.splice(begin, messages.length - begin, ...ordered);
+    throw new DeclarationError(String(cause));
   }
 }
 
