@@ -2265,12 +2265,21 @@ test('a number edited through a text alias must be complete', async (t) => {
     { id: 'root', component: 'Column', children: ['when', 'alias', 'save'] },
     rawInput(),
   ]);
-  for (const invalid of ['1e', '+12', ' 12 ']) {
+  const numeric = JSON.parse(
+    readFileSync(
+      new URL(
+        '../../../spec/fixtures/a2ui-v1/draft-ownership.json',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+  ).numericInput;
+  for (const invalid of numeric.invalid) {
     await view.type(invalid);
     await view.submit(invalid, true);
   }
-  await view.type('1e2');
-  await view.submit('1e2');
+  await view.type(numeric.valid);
+  await view.submit(numeric.valid);
 });
 
 for (const hidden of [false, true]) {

@@ -65,7 +65,6 @@ Widget nativeColumn(
     final implicit = const {
       'TextField',
       'List',
-      'CheckBox',
       'DateTimeInput',
     }.contains(child.type);
     return _ColumnChild(

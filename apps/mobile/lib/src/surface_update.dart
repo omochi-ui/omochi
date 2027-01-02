@@ -226,12 +226,13 @@ void validateExpansion(
   var rendered = true;
   void visit(String id, String path) {
     if (--remaining < 0) throw const ExpansionExceeded();
-    if (ancestors.length > 50 || !ancestors.add(id)) {
+    if (!ancestors.add(id)) {
       // A prefix can grow without bound even though the completed graph
       // fits. Only the mounted resolver needs to avoid seeing that prefix.
       if (checkingPrefix) throw const ExpansionExceeded();
-      throw const FormatException('Surface depth limit or cycle');
+      throw const FormatException('Surface cycle');
     }
+    if (ancestors.length > 51) throw const ExpansionExceeded();
     final changed = changes[id];
     final component = changed == null ? surface?.componentsModel.get(id) : null;
     final props = changed ?? component?.properties;

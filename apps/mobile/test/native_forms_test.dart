@@ -405,6 +405,12 @@ void main() {
       await tester.pumpAndSettle();
       client.scope = TestScope('new');
       final replay = form(true);
+      if (scenario == 'reordered components') {
+        final nodes = replay['createSurface']['components'] as List;
+        for (final node in nodes.cast<Map>()) {
+          if (node.containsKey('label')) node['label'] = node.remove('label');
+        }
+      }
       if (scenario == 'split') {
         final components = replay['createSurface'].remove('components');
         final data = replay['createSurface'].remove('dataModel');
@@ -2204,6 +2210,8 @@ void main() {
       for (final value in [
         2.5,
         '2.5',
+        '-.5',
+        '4.2e-1',
         ' -.5 ',
         '+4.2e-1',
         '',
@@ -2231,7 +2239,7 @@ void main() {
         final before = actions.length;
         await tester.tap(find.text('Send').last);
         await tester.pumpAndSettle();
-        if ([2.5, '2.5', ' -.5 ', '+4.2e-1'].contains(value)) {
+        if ([2.5, '2.5', '-.5', '4.2e-1'].contains(value)) {
           expect(actions, hasLength(before + 1));
           expect(actions.last['action']['context'], {
             'input': 1 + double.parse('$value'),
@@ -3765,6 +3773,107 @@ void _ownershipTests() {
         }
       },
     );
+  }
+
+  testWidgets('missing numeric interpolation blocks only one click', (
+    tester,
+  ) async {
+    control('x', {});
+    data['total'] = 1;
+    component('save')['action']['event']['context'] = {
+      'input': {
+        '@call': 'formatString',
+        'args': {'value': r'${formatNumber(value:/total)}'},
+      },
+    };
+    await mount(tester);
+    for (final value in [1, null, 42]) {
+      update('/total', value);
+      await tester.pumpAndSettle();
+      await save(tester);
+    }
+    expect(client.scope!.actions.map((m) => m['action']['context']['input']), [
+      '1',
+      '42',
+    ]);
+  });
+
+  testWidgets('a slider without steps keeps fractional values', (tester) async {
+    control(0, {'component': 'Slider', 'max': 10});
+    await mount(tester);
+    final slider = tester.widget<modern.Slider>(find.byType(modern.Slider));
+    expect(slider.divisions, isNull);
+    slider.onChanged!(2.25);
+    await tester.pumpAndSettle();
+    await save(tester);
+    expect(saved()['input'], 2.25);
+  });
+
+  testWidgets('a stale choice cannot reintroduce a removed option', (
+    tester,
+  ) async {
+    List<Json> options(String next) => [
+      for (final v in ['a', next]) {'label': v, 'value': v},
+    ];
+    control(
+      ['a'],
+      {
+        'component': 'ChoicePicker',
+        'variant': 'multipleSelection',
+        'options': options('b'),
+      },
+    );
+    await mount(tester);
+    replace({...component('field'), 'options': options('c')});
+    await tester.tap(find.text('b'));
+    await tester.pumpAndSettle();
+    await save(tester);
+    expect(saved()['input'], ['a']);
+  });
+
+  testWidgets('numeric aliases require a displayable number', (tester) async {
+    control('3', {'variant': 'number'});
+    component('root')['children'] = ['field', 'alias', 'save', 'cancel'];
+    components.add({
+      ...component('field'),
+      'id': 'alias',
+      'variant': 'shortText',
+    });
+    await mount(tester);
+    final samples = fixture['numericInput'];
+    for (final value in samples['invalid']) {
+      await edit(tester, index: 1, value: value);
+      await onlyCancel(tester);
+    }
+    await edit(tester, index: 1, value: samples['valid']);
+    await save(tester);
+    expect(saved()['input'], samples['valid']);
+  });
+
+  for (final depth in [49, 50]) {
+    testWidgets('depth $depth recovers when a row disappears', (tester) async {
+      components.clear();
+      components.addAll([
+        {
+          'id': 'root',
+          'component': 'List',
+          'children': {'componentId': 'c0', 'path': '/rows'},
+        },
+        for (var i = 0; i < depth; i++)
+          {
+            'id': 'c$i',
+            'component': 'Column',
+            'children': ['c${i + 1}'],
+          },
+        textComponent('c$depth', 'Row'),
+      ]);
+      data['rows'] = [];
+      client.onMessage(_create(components, data: data));
+      update('/rows', [1]);
+      expect(hub.overLimit(counterId), depth == 50);
+      update('/rows', []);
+      expect(hub.overLimit(counterId), isFalse);
+    });
   }
 
   testWidgets('reselecting drops obsolete choices but keeps available ones', (

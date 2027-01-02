@@ -1,3 +1,7 @@
+bool resolvedBounds(Map declaration, Object? min, Object? max) =>
+    (!declaration.containsKey('min') || min is String) &&
+    (!declaration.containsKey('max') || max is String);
+
 final _isoClock = RegExp(
   r'^(?:(\d{4}-\d\d-\d\d)[Tt ])?((?:[01]\d|2[0-3]):[0-5]\d)(:[0-5]\d(?:[.,]\d+)?)?([zZ]|[+-](?:[01]\d|2[0-3])(?::?[0-5]\d)?)?$',
 );

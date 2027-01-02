@@ -63,9 +63,12 @@ class ActionInputFunction {
       final fields = await _fields(args, depth);
       // A nested formatter can expand another template fetched from data.
       // Guard the catalog's actual reads, including those made by signals.
-      final callContext = name == 'formatString' && checkRead != null
+      final reads = name == 'formatString' && v1
+          ? _TemplateReads(context.dataModel, checkRead)
+          : null;
+      final callContext = reads != null
           ? DataContext(
-              _TemplateReads(context.dataModel, checkRead!),
+              reads,
               invoke,
               context.path,
               parent: context.parent,
@@ -76,7 +79,11 @@ class ActionInputFunction {
           : context;
       final output = invoke(name, fields, callContext);
       final result = output is Future ? await output : output;
-      return result is ReadonlySignal ? result.value : result;
+      final resolved = result is ReadonlySignal ? result.value : result;
+      if (reads?.missing == true) {
+        throw StateError('Missing interpolation binding');
+      }
+      return resolved;
     }
     return _fields(value, depth);
   }
@@ -96,23 +103,28 @@ class _TemplateReads extends DataModel {
   _TemplateReads(this.source, this.checkRead);
 
   final DataModel source;
-  final void Function(String) checkRead;
+  final void Function(String)? checkRead;
+  bool missing = false;
+  void check(String path) {
+    checkRead?.call(path);
+    if (!source.hasPath(path)) missing = true;
+  }
 
   @override
   Object? get(String path) {
-    checkRead(path);
+    check(path);
     return source.get(path);
   }
 
   @override
   bool hasPath(String path) {
-    checkRead(path);
+    check(path);
     return source.hasPath(path);
   }
 
   @override
   ReadonlySignal<T?> watch<T extends Object?>(String path) {
-    checkRead(path);
+    check(path);
     return source.watch<T>(path);
   }
 }
