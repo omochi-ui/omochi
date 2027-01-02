@@ -26,6 +26,7 @@ fn catalog_sites() {
     impl ComponentProps for Badge {
         const NAME: &'static str = "Badge";
         const WIRE_SITES: &'static [(&'static str, &'static str)] = &[
+            ("catalogId", "literal"),
             ("metadata", "literal"),
             ("targets.*", "child"),
             ("accessibility", "literal"),
@@ -281,4 +282,826 @@ fn v1_catalog() {
             case["expected"]
         );
     }
+}
+
+#[test]
+fn rejected_basic_declaration_preserves_unsent_data() {
+    let mut r = Reconciler::with_version(["omochi.mergeObjects/1".into()], WireVersion::V1);
+    let case: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/snapshot.json"
+    ))
+    .unwrap();
+    let mut d: Declaration = serde_json::from_value(json!({
+        "irVersion": "2", "surfaceId": "main", "catalogId": omochi_ui::STANDARD_CATALOG,
+        "locals": {}, "requiredCapabilities": [],
+        "root": case["mergedRoot"],
+        "data": {"n": 0}
+    }))
+    .unwrap();
+    assert!(matches!(
+        Reconciler::with_version([], WireVersion::V1).render(d.clone()),
+        Err(omochi_ui::Error::Capability(_))
+    ));
+    let mut valid = d.clone();
+    valid.root = serde_json::from_value(case["unknownUrlRoot"].clone()).unwrap();
+    let messages = Reconciler::with_version([], WireVersion::V1)
+        .render(valid)
+        .unwrap();
+    let root = messages[1]["updateComponents"]["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "root")
+        .unwrap();
+    assert_eq!(
+        root["action"]["functionCall"]["args"]["url"],
+        json!({"@call":"myCheck","args":{"value":"x"}}),
+    );
+    r.render(d.clone()).unwrap();
+    d.data.insert("n".into(), json!(1));
+    for root in case["invalidRoots"].as_array().unwrap() {
+        let mut invalid = d.clone();
+        invalid.root = serde_json::from_value(root.clone()).unwrap();
+        assert!(
+            matches!(r.render(invalid), Err(omochi_ui::Error::Declaration(_))),
+            "{root}"
+        );
+    }
+    assert_eq!(
+        r.render(d).unwrap(),
+        vec![json!({
+            "version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/n", "value": 1}
+        })]
+    );
+}
+
+#[test]
+fn index_scope_follows_every_ordinary_path() {
+    let case: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/snapshot.json"
+    ))
+    .unwrap();
+    let scope = &case["indexScope"];
+    let mut snapshot = omochi_ui::A2uiSnapshot::new();
+    let mut create = case["messages"][0].clone();
+    create["createSurface"]["components"] = scope["initial"].clone();
+    let update = |nodes: &Value| json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":nodes}});
+    snapshot.apply(&create).unwrap();
+    let replay = snapshot.messages();
+    for node in scope["invalid"].as_array().unwrap() {
+        let mut invalid = create.clone();
+        let nodes = invalid["createSurface"]["components"]
+            .as_array_mut()
+            .unwrap();
+        *nodes.iter_mut().find(|v| v["id"] == node["id"]).unwrap() = node.clone();
+        assert!(omochi_ui::A2uiSnapshot::new().apply(&invalid).is_err());
+        assert!(snapshot.apply(&update(&json!([node]))).is_err());
+        assert_eq!(snapshot.messages(), replay);
+    }
+    snapshot.apply(&update(&scope["corrected"])).unwrap();
+}
+
+#[test]
+fn basic_cycles_use_the_entire_batch() {
+    let case: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/snapshot.json"
+    ))
+    .unwrap();
+    let graph = &case["graph"];
+    let mut snapshot = omochi_ui::A2uiSnapshot::new();
+    let mut create = case["messages"][0].clone();
+    create["createSurface"]["components"] = json!([graph["initial"][1], graph["cycle"][0]]);
+    assert!(snapshot.apply(&create).is_err());
+    create["createSurface"]["components"] = graph["initial"].clone();
+    snapshot.apply(&create).unwrap();
+    let replay = snapshot.messages();
+    let update = |nodes: &Value| json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":nodes}});
+    assert!(snapshot.apply(&update(&graph["cycle"])).is_err());
+    assert_eq!(snapshot.messages(), replay);
+    snapshot.apply(&update(&graph["reversed"])).unwrap();
+    assert_eq!(
+        snapshot.messages()[1]["updateComponents"]["components"],
+        json!([
+            graph["initial"][0],
+            graph["reversed"][1],
+            graph["reversed"][0]
+        ])
+    );
+}
+
+#[test]
+fn reject_nonfinite_local_before_encoding() {
+    let mut ui = omochi_ui::Ui::new("main", omochi_ui::STANDARD_CATALOG);
+    assert!(
+        ui.local_with("amount", vec![f64::INFINITY], Some(json!(1)))
+            .is_err()
+    );
+    ui.local_with("amount", vec![2.0], Some(json!(1))).unwrap();
+}
+
+#[test]
+fn invalid_call_preserves_unsent_data() {
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let case: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/snapshot.json"
+    ))
+    .unwrap();
+    let mut declaration = basic["declaration"].clone();
+    let mut reconciler =
+        Reconciler::with_version(["omochi.mergeObjects/1".into()], WireVersion::V1);
+    let mut snapshot = omochi_ui::A2uiSnapshot::new();
+    let mut render = |d: &Value| reconciler.render(serde_json::from_value(d.clone()).unwrap());
+    declaration["data"]["counter"] = json!(0);
+    for message in render(&declaration).unwrap() {
+        snapshot.apply(&message).unwrap();
+    }
+    declaration["data"]["counter"] = json!(1);
+    let set_input = |d: &mut Value, input: &Value| {
+        d["root"]["slots"][0]["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .last_mut()
+            .unwrap()["props"]["action"]["event"]["context"]["input"] = input.clone();
+    };
+    for value in case["invalidInputs"].as_array().unwrap() {
+        set_input(&mut declaration, value);
+        assert!(render(&declaration).is_err());
+    }
+    set_input(&mut declaration, &case["retryInput"]);
+    for message in render(&declaration).unwrap() {
+        snapshot.apply(&message).unwrap();
+    }
+    assert_eq!(
+        snapshot.messages().last().unwrap()["updateDataModel"]["value"]["counter"],
+        1
+    );
+}
+
+#[test]
+fn snapshot_validates_resolved_template_row_keys() {
+    let cases: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/snapshot.json"
+    ))
+    .unwrap();
+    let nodes = json!({"version": "1.0", "updateComponents": {"surfaceId": "main", "components": [
+        {"id":"root", "component":"Column", "children":{"path":"/rows", "componentId":"inner"}},
+        {"id":"inner", "component":"Column", "children":{"path":"items", "componentId":"leaf"}},
+        {"id":"leaf", "component":"Text", "text":"Leaf"}
+    ]}});
+    for case in cases["templatePathKeyLengths"].as_array().unwrap() {
+        let key = "あ".repeat(case["length"].as_u64().unwrap() as usize);
+        let model = json!({"version":"1.0", "updateDataModel": {"surfaceId":"main", "path":"/",
+            "value":{"rows":{(key):{"items":[{}]}}}
+        }});
+        for (initial, update) in [(&nodes, &model), (&model, &nodes)] {
+            let mut snapshot = omochi_ui::A2uiSnapshot::new();
+            snapshot.apply(&cases["messages"][0]).unwrap();
+            snapshot.apply(initial).unwrap();
+            let before = snapshot.messages();
+            let result = snapshot.apply(update);
+            assert_eq!(result.is_ok(), case["accepted"], "{case}: {result:?}");
+            if result.is_err() {
+                assert_eq!(snapshot.messages(), before);
+            }
+        }
+    }
+}
+
+#[test]
+fn snapshot_validates_resolved_template_bindings_and_expansion_limit() {
+    let cases: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/snapshot.json"
+    ))
+    .unwrap();
+    let check = |leaf: Value, rows: Value, accepted: bool| {
+        let mut snapshot = omochi_ui::A2uiSnapshot::new();
+        snapshot.apply(&cases["messages"][0]).unwrap();
+        snapshot.apply(&json!({"version": "1.0", "updateComponents": {
+            "surfaceId": "main", "components": [
+                {"id":"root", "component":"Column", "children":{"path":"/rows", "componentId":"leaf"}},
+                leaf
+            ]
+        }})).unwrap();
+        let before = snapshot.messages();
+        let result = snapshot.apply(&json!({"version":"1.0", "updateDataModel":{
+            "surfaceId":"main", "path":"/rows", "value":rows
+        }}));
+        assert_eq!(result.is_ok(), accepted, "{result:?}");
+        if result.is_err() {
+            assert_eq!(snapshot.messages(), before);
+        }
+    };
+    for entry in cases["templateBindingDepths"].as_array().unwrap() {
+        let prefix = if entry["absolute"] == true { "/" } else { "" };
+        let path =
+            prefix.to_owned() + &vec!["x"; entry["segments"].as_u64().unwrap() as usize].join("/");
+        check(
+            json!({"id":"leaf", "component":"TextField", "label":"Row", "value":{"@path":path}}),
+            json!([{}]),
+            entry["accepted"] == true,
+        );
+    }
+    for entry in cases["templateTraversal"].as_array().unwrap() {
+        let mut rows: serde_json::Map<_, _> = (0..entry["rows"].as_u64().unwrap())
+            .map(|i| (i.to_string(), Value::Null))
+            .collect();
+        if entry["unsafeKey"] == true {
+            rows.insert("constructor".into(), Value::Null);
+        }
+        check(
+            json!({"id":"leaf", "component":"Text", "text":"row"}),
+            Value::Object(rows),
+            entry["accepted"] == true,
+        );
+    }
+}
+
+#[test]
+fn render_validates_template_update_order_before_advancing_baseline() {
+    let cases: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/snapshot.json"
+    ))
+    .unwrap();
+    let invalid = cases["templatePathKeyLengths"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["accepted"] == false)
+        .unwrap()["length"]
+        .as_u64()
+        .unwrap();
+    let initial: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let mut declaration: Declaration =
+        serde_json::from_value(initial["declaration"].clone()).unwrap();
+    declaration.root = serde_json::from_value(
+        json!({"key":"root", "component":"Text", "props":{"text":"before"}}),
+    )
+    .unwrap();
+    let oversized = json!({("あ".repeat(invalid as usize)):"tea"});
+    declaration.data = json!({"rows":oversized, "other":oversized})
+        .as_object()
+        .unwrap()
+        .clone();
+    let mut reconciler = Reconciler::with_version([], WireVersion::V1);
+    let mut snapshot = omochi_ui::A2uiSnapshot::new();
+    for message in reconciler.render(declaration.clone()).unwrap() {
+        snapshot.apply(&message).unwrap();
+    }
+    declaration.root = serde_json::from_value(
+        json!({"key":"root", "component":"List", "props":{}, "slots":[
+            {"path":"/children", "kind":"template", "dataPath":"/rows", "nodes":[
+                {"key":"leaf", "component":"Text", "props":{"text":"row"}}
+            ]}
+        ]}),
+    )
+    .unwrap();
+    for _ in 0..2 {
+        assert!(
+            reconciler
+                .render(declaration.clone())
+                .unwrap_err()
+                .to_string()
+                .contains("resolved template path")
+        );
+    }
+    declaration.data.insert("rows".into(), json!(["tea"]));
+    let updates = reconciler.render(declaration.clone()).unwrap();
+    assert_eq!(updates.len(), 2);
+    assert!(updates[0].get("updateDataModel").is_some());
+    for message in updates {
+        snapshot.apply(&message).unwrap();
+    }
+    declaration.root.slots[0].data_path = Some("/other".into());
+    declaration.data.insert("rows".into(), oversized.clone());
+    declaration.data.insert("other".into(), json!(["coffee"]));
+    let transition = reconciler.render(declaration.clone()).unwrap();
+    assert_eq!(transition.len(), 3);
+    assert_eq!(transition[0]["updateDataModel"]["path"], "/other");
+    assert!(transition[1].get("updateComponents").is_some());
+    assert_eq!(transition[2]["updateDataModel"]["path"], "/rows");
+    for message in transition {
+        snapshot.apply(&message).unwrap();
+    }
+    assert!(reconciler.render(declaration.clone()).unwrap().is_empty());
+    declaration.root.slots[0].data_path = Some("/rows".into());
+    declaration.data.insert("rows".into(), json!(["tea"]));
+    declaration.data.insert("other".into(), oversized);
+    let reverse = reconciler.render(declaration.clone()).unwrap();
+    assert_eq!(reverse[0]["updateDataModel"]["path"], "/rows");
+    assert!(reverse[1].get("updateComponents").is_some());
+    assert_eq!(reverse[2]["updateDataModel"]["path"], "/other");
+    for message in reverse {
+        snapshot.apply(&message).unwrap();
+    }
+    assert!(reconciler.render(declaration).unwrap().is_empty());
+}
+
+#[test]
+fn render_orders_component_prefixes_and_template_capacity() {
+    let cases: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/snapshot.json"
+    ))
+    .unwrap();
+    let case = &cases["templateTransition"];
+    let rows = |key: &str| case[key].as_u64().unwrap() as usize;
+    let initial: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let mut declaration: Declaration =
+        serde_json::from_value(initial["declaration"].clone()).unwrap();
+    let leaf = json!({"key":"leaf", "component":"Text", "props":{"text":"row"}});
+    let list = |key: &str, node: Value, path: &str| {
+        json!({"key":key, "component":"List", "props":{}, "slots":[
+            {"path":"/children", "kind":"template", "dataPath":path, "nodes":[node]}
+        ]})
+    };
+    declaration.root =
+        serde_json::from_value(list("root", list("inner", leaf.clone(), "/few"), "/many")).unwrap();
+    let model = |value: Value| value.as_object().unwrap().clone();
+    {
+        let mut d = declaration.clone();
+        let rows = |key: &str| cases["templateBacktrack"][key].as_u64().unwrap() as usize;
+        let root = |path: &str| {
+            serde_json::from_value(json!({"key":"root","component":"Column","props":{},"slots":[{"path":"/children","kind":"list","nodes":[list("a",json!({"key":"other","component":"Text","props":{"text":"row"}}),cases["templateBacktrack"]["path"].as_str().unwrap()),list("b",leaf.clone(),path),cases["templateBacktrack"]["sibling"]]}]})).unwrap()
+        };
+        d.root = root("/b/0/old");
+        d.data = model(
+            json!({"d":[],"a":{"rows":[]},"b":[{"old":[],"new":vec![Value::Null;rows("full")]}]}),
+        );
+        for i in 0..rows("scalars") {
+            d.data.insert(format!("c{i}"), json!(0));
+        }
+        let mut r = Reconciler::with_version([], WireVersion::V1);
+        let mut snapshot = omochi_ui::A2uiSnapshot::new();
+        for message in r.render(d.clone()).unwrap() {
+            snapshot.apply(&message).unwrap();
+        }
+        d.root = root("/b/0/new");
+        d.data = model(
+            json!({"d":[],"a":{"rows":vec![Value::Null;rows("half")]},"b":[{"old":vec![Value::Null;rows("half")],"new":[]}]}),
+        );
+        for i in 0..rows("scalars") {
+            d.data["a"][format!("x{i}")] = json!(i);
+            d.data.insert(format!("c{i}"), json!(1));
+            d.data.insert(format!("new{i}"), json!(1));
+        }
+        for message in r.render(d.clone()).unwrap() {
+            snapshot.apply(&message).unwrap();
+        }
+        assert!(r.render(d).unwrap().is_empty());
+    }
+    {
+        let mut d = declaration.clone();
+        let rows = |key: &str| {
+            vec![Value::Null; cases["templateBacktrack"][key].as_u64().unwrap() as usize]
+        };
+        let root = |path: &str| {
+            serde_json::from_value(list(
+                "root",
+                list("middle", list("inner", leaf.clone(), path), "."),
+                ".",
+            ))
+            .unwrap()
+        };
+        d.root = root("old");
+        d.data = model(json!({"a":[],"b":[{"old":[],"new":rows("wholeModel")}]}));
+        let mut r = Reconciler::with_version([], WireVersion::V1);
+        let mut replay = omochi_ui::A2uiSnapshot::new();
+        for message in r.render(d.clone()).unwrap() {
+            replay.apply(&message).unwrap();
+        }
+        d.root = root("new");
+        d.data = model(
+            json!({"a":[{"old":rows("half"),"new":rows("half")}],"b":[{"old":rows("half"),"new":[]}]}),
+        );
+        for message in r.render(d.clone()).unwrap() {
+            replay.apply(&message).unwrap();
+        }
+        assert!(r.render(d).unwrap().is_empty());
+    }
+    declaration.data = model(json!({
+        "many": vec![Value::Null; rows("outer")], "few": vec![Value::Null; rows("inner")],
+    }));
+    let mut reconciler = Reconciler::with_version([], WireVersion::V1);
+    let mut snapshot = omochi_ui::A2uiSnapshot::new();
+    for message in reconciler.render(declaration.clone()).unwrap() {
+        snapshot.apply(&message).unwrap();
+    }
+    declaration.root =
+        serde_json::from_value(list("root", list("inner", leaf.clone(), "/many"), "/few")).unwrap();
+    let batch = reconciler.render(declaration.clone()).unwrap();
+    let updates = batch[0]["updateComponents"]["components"]
+        .as_array()
+        .unwrap();
+    assert_eq!(updates[0]["id"], "root");
+    for node in updates {
+        snapshot.apply(&json!({
+            "version":"1.0", "updateComponents":{"surfaceId":declaration.surface_id, "components":[node]},
+        })).unwrap();
+    }
+    let column = |count| {
+        json!({
+            "key":"root", "component":"Column", "props":{"children":vec!["leaf";count]},
+            "slots":[{"path":"/children/0", "kind":"single", "nodes":[leaf]}],
+        })
+    };
+    let max = rows("maxChildren");
+    declaration.root = serde_json::from_value(column(max + 1)).unwrap();
+    let mut fresh = Reconciler::with_version([], WireVersion::V1);
+    for candidate in [&mut reconciler, &mut fresh] {
+        assert!(
+            candidate
+                .render(declaration.clone())
+                .unwrap_err()
+                .to_string()
+                .contains("expansion limit")
+        );
+    }
+    declaration.root = serde_json::from_value(column(max)).unwrap();
+    for message in reconciler.render(declaration.clone()).unwrap() {
+        snapshot.apply(&message).unwrap();
+    }
+
+    declaration.root = serde_json::from_value(list("root", leaf, "/rows")).unwrap();
+    let mut map: serde_json::Map<_, _> = (0..max - 1)
+        .map(|i| (format!("row{i}"), json!(1)))
+        .collect();
+    let old = case["oldRow"].as_str().unwrap();
+    let new = case["newRow"].as_str().unwrap();
+    map.insert(old.to_string(), json!(1));
+    declaration.data = model(json!({"rows":map}));
+    for message in reconciler.render(declaration.clone()).unwrap() {
+        snapshot.apply(&message).unwrap();
+    }
+    map.remove(old);
+    map.insert(new.to_string(), json!(1));
+    declaration.data = model(json!({"rows":map}));
+    let changes = reconciler.render(declaration).unwrap();
+    assert_eq!(
+        changes[0]["updateDataModel"]["path"],
+        format!("/rows/{old}")
+    );
+    assert_eq!(
+        changes[1]["updateDataModel"]["path"],
+        format!("/rows/{new}")
+    );
+    for message in changes {
+        snapshot.apply(&message).unwrap();
+    }
+}
+
+#[test]
+fn component_order_checks_path_depth_and_middle_shrink() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/snapshot.json"
+    ))
+    .unwrap();
+    let case = &fixture["templateComponentOrdering"];
+    let size = |key: &str| case[key].as_u64().unwrap() as usize;
+    let initial: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let mut declaration: Declaration =
+        serde_json::from_value(initial["declaration"].clone()).unwrap();
+    let list = |key: &str, path: &str, text: Value| {
+        json!({
+            "key":key, "component":"List", "props":{}, "slots":[
+                {"path":"/children", "kind":"template", "dataPath":path, "nodes":[
+                    {"key":format!("{key}Leaf"),"component":"Text","props":{"text":text}}
+                ]}
+            ]
+        })
+    };
+    let column = |paths: [&str; 3]| {
+        json!({
+            "key":"root", "component":"Column", "props":{}, "slots":[
+                {"path":"/children", "kind":"list", "nodes": [
+                    list("left", paths[0], json!("row")), list("middle", paths[1], json!("row")),
+                    list("right", paths[2], json!("row"))
+                ]}
+            ]
+        })
+    };
+    declaration.root = serde_json::from_value(column(["/empty", "/large", "/empty"])).unwrap();
+    declaration.data = json!({
+        "empty": [], "large": vec![Value::Null; size("shrinks")],
+        "grow": vec![Value::Null; size("grows")]
+    })
+    .as_object()
+    .unwrap()
+    .clone();
+    let mut r = Reconciler::with_version([], WireVersion::V1);
+    let mut snapshot = omochi_ui::A2uiSnapshot::new();
+    for message in r.render(declaration.clone()).unwrap() {
+        snapshot.apply(&message).unwrap();
+    }
+    declaration.root = serde_json::from_value(column(["/grow", "/empty", "/grow"])).unwrap();
+    let batch = r.render(declaration.clone()).unwrap();
+    let components = batch[0]["updateComponents"]["components"]
+        .as_array()
+        .unwrap();
+    assert_eq!(components[0]["children"]["path"], "/empty");
+    for node in components {
+        snapshot
+            .apply(&json!({
+                "version":"1.0", "updateComponents":{"surfaceId":"main","components":[node]}
+            }))
+            .unwrap();
+    }
+
+    let depth = |count| {
+        serde_json::from_value(list(
+            "root",
+            "/small",
+            json!({
+                "path": vec!["v"; count].join("/")
+            }),
+        ))
+        .unwrap()
+    };
+    declaration.root = depth(1);
+    declaration.data = json!({"small":[{}]}).as_object().unwrap().clone();
+    for message in r.render(declaration.clone()).unwrap() {
+        snapshot.apply(&message).unwrap();
+    }
+    declaration.root = depth(size("maxRelativeDepth") + 1);
+    for _ in 0..2 {
+        assert!(
+            r.render(declaration.clone())
+                .unwrap_err()
+                .to_string()
+                .contains("invalid resolved binding path")
+        );
+    }
+    declaration.root = depth(size("maxRelativeDepth"));
+    let accepted = r.render(declaration).unwrap();
+    assert_eq!(accepted.len(), 1);
+    snapshot.apply(&accepted[0]).unwrap();
+}
+
+#[test]
+fn component_order_revisits_a_prefix_without_a_continuation() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/snapshot.json"
+    ))
+    .unwrap();
+    let blocked = fixture["templateComponentOrdering"]["blockedPrefixes"]
+        .as_array()
+        .unwrap();
+    let texts = fixture["templateComponentOrdering"]["unrelatedTexts"]
+        .as_u64()
+        .unwrap();
+    let items = |prefix: &str| {
+        Value::Object(
+            (0..=1)
+                .map(|bit| {
+                    let rows = if blocked.contains(&json!(format!("{prefix}{bit}"))) {
+                        json!({"あ".repeat(342):null})
+                    } else {
+                        json!([])
+                    };
+                    (format!("c{bit}"), rows)
+                })
+                .collect(),
+        )
+    };
+    let model = (0..=1)
+        .map(|bit| {
+            (
+                format!("b{bit}"),
+                json!([{
+                    "name":bit.to_string(), "a0":[items(&format!("{bit}0"))], "a1":[items(&format!("{bit}1"))],
+                }]),
+            )
+        })
+        .collect();
+    let mut declaration: Declaration = serde_json::from_value(
+        serde_json::from_str::<Value>(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json"))
+            .unwrap()["declaration"]
+            .clone(),
+    )
+    .unwrap();
+    let list = |key: &str, path: String, child: Value| {
+        json!({
+            "key":key,"component":"List","props":{},"slots":[
+                {"path":"/children","kind":"template","nodes":[child],"dataPath":path}
+            ]
+        })
+    };
+    let tree = |bit, add_text, relative| {
+        let text = if relative {
+            fixture["templateComponentOrdering"]["relativeText"].clone()
+        } else {
+            json!(format!("{bit}"))
+        };
+        let count = if add_text && bit == 0 { 0 } else { texts };
+        let children: Vec<_> = (0..count)
+            .map(|i| json!({"key":format!("text{i}"),"component":"Text","props":{"text":text}}))
+            .chain([list(
+                "a",
+                format!("a{bit}"),
+                list(
+                    "c",
+                    format!("c{bit}"),
+                    json!({"key":"leaf","component":"Text","props":{"text":"row"}}),
+                ),
+            )])
+            .collect();
+        let column = json!({"key":"column","component":"Column","props":{},"slots":[
+            {"path":"/children","kind":"list","nodes":children}
+        ]});
+        serde_json::from_value(list("root", format!("/b{bit}"), column)).unwrap()
+    };
+    declaration.data = model;
+    for (add_text, relative) in [(false, false), (true, false), (false, true)] {
+        declaration.root = tree(0, add_text, false);
+        let mut r = Reconciler::with_version([], WireVersion::V1);
+        let mut snapshot = omochi_ui::A2uiSnapshot::new();
+        for message in r.render(declaration.clone()).unwrap() {
+            snapshot.apply(&message).unwrap();
+        }
+        declaration.root = tree(1, add_text, relative);
+        let batch = r.render(declaration.clone()).unwrap();
+        let updates = batch[0]["updateComponents"]["components"]
+            .as_array()
+            .unwrap();
+        let paths: Vec<_> = updates
+            .iter()
+            .filter_map(|node| node["children"]["path"].as_str())
+            .collect();
+        assert_eq!(paths, ["a1", "c1", "/b1"]);
+        assert_eq!(
+            updates
+                .iter()
+                .filter(|node| node["component"] == "Text")
+                .count() as u64,
+            texts
+        );
+        for node in updates {
+            snapshot
+                .apply(&json!({
+                    "version":"1.0", "updateComponents":{"surfaceId":"main","components":[node]}
+                }))
+                .unwrap();
+        }
+        assert!(r.render(declaration.clone()).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn v1_replay() {
+    use omochi_ui::{A2uiSnapshot, SnapshotCursor};
+    let case: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/snapshot.json"
+    ))
+    .unwrap();
+    let invalid: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/invalid.json"
+    ))
+    .unwrap();
+    let mut snapshot = A2uiSnapshot::new();
+    for message in case["messages"].as_array().unwrap() {
+        snapshot.apply(message).unwrap();
+    }
+    snapshot.apply(&case["contextMap"]).unwrap();
+    snapshot.apply(&case["mergedChecks"]).unwrap();
+    let replay = snapshot.messages();
+    assert_eq!(replay[2]["updateDataModel"]["value"], case["expectedData"]);
+    let mut custom = A2uiSnapshot::new();
+    custom.apply(&case["customChecks"]["valid"]).unwrap();
+    let before = custom.messages();
+    for message in case["customChecks"]["invalid"].as_array().unwrap() {
+        assert!(custom.apply(message).is_err(), "{message}");
+        assert_eq!(custom.messages(), before);
+    }
+    for node in case["invalidComponents"].as_array().unwrap() {
+        let message = json!({
+            "version": "1.0",
+            "updateComponents": {"surfaceId": "main", "components": [node]},
+        });
+        assert!(snapshot.apply(&message).is_err(), "{message}");
+        assert_eq!(snapshot.messages(), replay);
+    }
+    for message in invalid["schema"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(invalid["state"].as_array().unwrap())
+        .chain([&case["messages"][0]])
+    {
+        assert!(snapshot.apply(message).is_err(), "{message}");
+        assert_eq!(snapshot.messages(), replay);
+    }
+    let mut fresh = A2uiSnapshot::new();
+    let mut generations = A2uiSnapshot::new();
+    for message in case["generations"]["messages"].as_array().unwrap() {
+        generations.apply(message).unwrap();
+    }
+    assert_eq!(json!(generations.messages()), case["generations"]["replay"]);
+    let components = json!([{"component":"Inspector","id":"root","catalogId":"other","payload":{"@call":"marker","catalogId":"other"}}]);
+    generations.apply(&json!({"version":"1.0","createSurface":{"surfaceId":"s","catalogId":"custom","components":components}})).unwrap();
+    assert_eq!(
+        generations.messages().last().unwrap()["updateComponents"]["components"],
+        components
+    );
+    let mut cursor = SnapshotCursor::default();
+    while let Some(message) = snapshot.next_message(&mut cursor) {
+        fresh.apply(&message).unwrap();
+    }
+    assert_eq!(fresh.messages(), replay);
+    for _ in 0..2 {
+        fresh
+            .apply(&json!({"version":"1.0","deleteSurface":{"surfaceId":"main"}}))
+            .unwrap();
+    }
+    fresh
+        .apply(&json!({"version":"v0.9","createSurface":{"surfaceId":"main","catalogId":"test"}}))
+        .unwrap();
+    assert_eq!(fresh.messages().len(), 1);
+}
+
+#[test]
+fn v1_data() {
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let cases: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/data-model.json"
+    ))
+    .unwrap();
+    for case in cases {
+        let mut declaration: Declaration =
+            serde_json::from_value(basic["declaration"].clone()).unwrap();
+        let mut r = Reconciler::with_version([], WireVersion::V1);
+        declaration.data = case["before"].as_object().unwrap().clone();
+        r.render(declaration.clone()).unwrap();
+        declaration.data = case["after"].as_object().unwrap().clone();
+        assert_eq!(
+            Value::Array(r.render(declaration).unwrap()),
+            case["messages"]
+        );
+    }
+}
+
+#[test]
+fn replay_depth_includes_update_envelope() {
+    let mut s = omochi_ui::A2uiSnapshot::new();
+    s.apply(&json!({"version":"1.0","createSurface":{"surfaceId":"s","catalogId":"test"}}))
+        .unwrap();
+    let patch = |n| json!({"version":"1.0","updateDataModel":{"surfaceId":"s","path":"/a".repeat(n),"value":1}});
+    let before = s.messages();
+    assert!(s.apply(&patch(125)).is_err());
+    assert_eq!(before, s.messages());
+    s.apply(&patch(124)).unwrap();
+    for m in &s.messages() {
+        let _: Value = serde_json::from_slice(&serde_json::to_vec(m).unwrap()).unwrap();
+    }
+}
+
+#[test]
+fn rejected_name_preserves_unsent_data() {
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let mut ir = basic["declaration"].clone();
+    ir["root"] = json!({"key":"root","component":"Panel","props":{}});
+    ir["data"] = json!({"z":0});
+    ir["catalogId"] = json!("urn:test");
+    let mut r = Reconciler::with_version([], WireVersion::V1);
+    let mut d: Declaration = serde_json::from_value(ir).unwrap();
+    r.render(d.clone()).unwrap();
+    d.data.insert("z".into(), json!(1));
+    for name in ["Surface", "bad-name"] {
+        d.root.component = name.into();
+        assert!(r.render(d.clone()).is_err());
+    }
+    d.root.component = "Panel".into();
+    let messages = r.render(d).unwrap();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0]["updateDataModel"]["path"], "/z");
+    assert_eq!(messages[0]["updateDataModel"]["value"], 1);
+}
+
+#[test]
+fn combined_depth_rejection_keeps_sibling_diffs() {
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let mut declaration: Declaration =
+        serde_json::from_value(basic["declaration"].clone()).unwrap();
+    let mut r = Reconciler::with_version([], WireVersion::V1);
+    declaration.data = json!({"z":0}).as_object().unwrap().clone();
+    r.render(declaration.clone()).unwrap();
+    let deep = (0..124).fold(json!(0), |v, _| json!({"child":v}));
+    declaration.data.insert("a".into(), deep);
+    declaration.data.insert("z".into(), json!(1));
+    assert!(r.render(declaration.clone()).is_err());
+    declaration.data.insert("a".into(), json!(1));
+    let mut invalid = declaration.clone();
+    invalid.locals.get_mut("form").unwrap().initial =
+        (0..123).fold(json!(0), |v, _| Value::Array(vec![v]));
+    assert!(matches!(
+        r.render(invalid),
+        Err(omochi_ui::Error::Declaration(_))
+    ));
+    let messages = r.render(declaration).unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[1]["updateDataModel"]["path"], "/z");
 }

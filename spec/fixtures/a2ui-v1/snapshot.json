@@ -69,6 +69,309 @@
       }
     }
   ],
+  "mergedRoot": { "key": "root", "component": "TextField", "props": {
+    "label": "Name", "value": "", "checks": [
+      { "condition": { "call": "omochiMergeObjects", "args": { "objects": [{ "valid": false }] }, "returnType": "validationResult" } },
+      { "condition": { "call": "omochiMergeObjects", "args": { "objects": [{ "path": "/result" }] }, "returnType": "validationResult" } }
+    ]
+  } },
+  "unknownUrlRoot": {"key":"root","component":"Button","props":{"action":{"functionCall":{"call":"openUrl","args":{"url":{"call":"myCheck","args":{"value":"x"},"returnType":"any"}},"returnType":"void"}}},"slots":[{"kind":"single","path":"/child","nodes":[{"key":"label","component":"Text","props":{"text":"Open"}}]}]},
+  "invalidRoots": [
+    {"key":"root","component":"Button","props":{"action":{"functionCall":{"call":"openUrl","args":{"url":{"path":"/"}},"returnType":"void"}}},"slots":[{"kind":"single","path":"/child","nodes":[{"key":"label","component":"Text","props":{"text":"Open"}}]}]},
+    {"key":"root","component":"Button","props":{"action":{"functionCall":{"call":"openUrl","args":{"url":{"call":"myCheck","args":{"value":"x"},"returnType":"boolean"}},"returnType":"void"}}},"slots":[{"kind":"single","path":"/child","nodes":[{"key":"label","component":"Text","props":{"text":"Open"}}]}]},
+    {"key":"root","component":"Button","props":{"action":{"event":{"name":"save","context":{"input":{"call":"omochiMergeObjects","args":{"objects":[{"path":"/p"},{"call":"myCheck","args":{"value":"x"},"returnType":"validationResult"}]}},"ok":{"path":"/p/valid"}}}}},"slots":[{"kind":"single","path":"/child","nodes":[{"key":"label","component":"Text","props":{"text":"Save"}}]}]},
+    {"key": "root", "component": "TextField", "props": {"label": "Name", "value": "", "checks": [{"condition": {"call": "omochiMergeObjects", "args": {"objects": [{"path": "r"}, {"path": "/r"}]}}}]}},
+    { "key": "root", "component": "DateTimeInput", "props": { "value": "", "min": "yesterday" } },
+    { "key": "root", "component": "TextField", "props": { "label": "Name", "value": "", "checks": [
+      { "condition": { "call": "omochiMergeObjects", "args": { "objects": [{ "valid": { "path": "/result/valid" } }, { "path": "/result" }] }, "returnType": "validationResult" } }
+    ] } },
+    { "key": "root", "component": "TextField", "props": { "label": "Name", "value": "", "checks": [
+      { "condition": { "call": "omochiMergeObjects", "args": { "objects": [] }, "returnType": "validationResult" } }
+    ] } },
+    { "key": "root", "component": "Card", "props": { "child": 23 } },
+    { "key": "root", "component": "Text", "props": { "text": "A", "fontSize": 12 } },
+    { "key": "root", "component": "Card", "props": { "child": "root" } },
+    { "key": "root", "component": "Column", "props": {}, "slots": [{
+      "kind": "template", "path": "/children", "dataPath": "/items", "nodes": [
+        { "key": "row", "component": "Card", "props": { "child": "root" } }
+      ]
+    }] },
+    { "key": "root", "component": "Button", "props": {
+      "action": { "functionCall": { "call": "openUrl", "args": { "url": "https://example.com/a b" }, "returnType": "void" } }
+    }, "slots": [{ "kind": "single", "path": "/child", "nodes": [
+      { "key": "ok", "component": "Text", "props": { "text": "Open" } }
+    ] }] },
+    {"key":"root","component":"Button","props":{"action":{"functionCall":{"call":"openUrl","args":{"url":{"call":"myCheck","args":{"value":"x"},"returnType":null}},"returnType":"void"}}},"slots":[{"kind":"single","path":"/child","nodes":[{"key":"label","component":"Text","props":{"text":"Open"}}]}]},
+    {"key":"root","component":"Button","props":{"action":{"functionCall":{"call":"openUrl","args":{"url":{"call":"myCheck","args":{"value":"x"},"returnType":true}},"returnType":"void"}}},"slots":[{"kind":"single","path":"/child","nodes":[{"key":"label","component":"Text","props":{"text":"Open"}}]}]}
+  ],
+  "graph": {
+    "initial": [
+      { "id": "root", "component": "Row", "children": ["a", "b"] },
+      { "id": "a", "component": "Card", "child": "b" },
+      { "id": "b", "component": "Text", "text": "B" }
+    ],
+    "cycle": [
+      { "id": "b", "component": "Tabs", "tabs": [{ "title": "A", "child": "a" }] }
+    ],
+    "reversed": [
+      { "id": "b", "component": "Tabs", "tabs": [{ "title": "A", "child": "a" }] },
+      { "id": "a", "component": "Text", "text": "A" }
+    ]
+  },
+  "templateBacktrack": { "sibling":{"key":"d","component":"List","props":{},"slots":[{"path":"/children","kind":"template","dataPath":"/d","nodes":[{"key":"nested","component":"List","props":{},"slots":[{"path":"/children","kind":"template","dataPath":".","nodes":[{"key":"last","component":"Text","props":{"text":"row"}}]}]}]}]}, "path": "//a/rows/", "full": 9998, "half": 5000, "scalars": 5, "wholeModel": 9990 },
+  "templateTransition": { "outer": 100, "inner": 1, "maxChildren": 9999, "oldRow": "z", "newRow": "a" },
+  "templateComponentOrdering": { "shrinks": 6000, "grows": 4500, "maxRelativeDepth": 125, "blockedPrefixes": ["001", "101", "110"], "unrelatedTexts": 11, "relativeText": {"path":"name"} },
+  "templatePathKeyLengths": [
+    { "length": 341, "accepted": true },
+    { "length": 342, "accepted": false }
+  ],
+  "templateBindingDepths": [
+    { "segments": 125, "absolute": false, "accepted": true },
+    { "segments": 126, "absolute": false, "accepted": false },
+    { "segments": 126, "absolute": true, "accepted": true }
+  ],
+  "templateTraversal": [
+    { "rows": 9999, "unsafeKey": false, "accepted": true },
+    { "rows": 10000, "unsafeKey": false, "accepted": false },
+    { "rows": 10000, "unsafeKey": true, "accepted": false }
+  ],
+  "customChecks": {
+    "valid": {"version":"1.0","createSurface":{"surfaceId":"custom","catalogId":"urn:test:form","components":[
+      {"id":"root","component":"Form","@checks":[{"condition":{"@call":"omochiMergeObjects","args":{"objects":[{"valid":true,"detail":{"@call":"omochiMergeObjects","args":{"objects":[]}}}]}}},{"condition":{"@call":"check","args":{"detail":{"@call":"omochiMergeObjects","args":{"objects":[]}}}}}]}
+    ]}},
+    "invalid": [
+      {"version":"1.0","updateComponents":{"surfaceId":"custom","components":[
+        {"id":"root","component":"Form","@checks":[{"condition":{"@path":"/inputs/constructor"}}]}
+      ]}},
+      {"version":"1.0","updateComponents":{"surfaceId":"custom","components":[
+        {"id":"root","component":"Form","@accessibility":{"label":{"@call":"describe","args":{"value":{"@path":"/$local/prototype"}}}}}
+      ]}},
+      {"version":"1.0","updateComponents":{"surfaceId":"custom","components":[
+        {"id":"root","component":"Form","@checks":[{"condition":{"@call":"@index","args":{}}}]}
+      ]}},
+      {"version":"1.0","updateComponents":{"surfaceId":"custom","components":[
+        {"id":"root","component":"Form","@checks":[{"condition":{"@call":"omochiMergeObjects","args":{"objects":[{"valid":true,"detail":{"@call":"omochiMergeObjects","args":{}}}]}}}]}
+      ]}},
+      {"version":"1.0","updateComponents":{"surfaceId":"custom","components":[
+        {"id":"root","component":"Form","@checks":[{"condition":{"@call":"check","args":{"detail":{"@call":"omochiMergeObjects","args":{}}}}}]}
+      ]}}
+    ]
+  },
+  "indexScope": {
+    "initial": [
+      { "id": "root", "component": "Column", "children": ["list", "nested", "label", "alternate", "outer", "inner", "providerList"] },
+      { "id": "outer", "component": "List", "children": { "path": "/s/valid", "componentId": "inner" } },
+      { "id": "inner", "component": "List", "children": { "path": "r/valid", "componentId": "flag" } },
+      { "id": "flag", "component": "CheckBox", "label": "Flag", "value": false, "@checks": [
+        {"condition":{"@call":"omochiMergeObjects","args":{"objects":[{"valid":{"@path":"flag"},"pos":{"@call":"@index","args":{"offset":{"@path":"offset"}}}}]}}},{ "condition": {"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/a"},{"@path":"/b"},{"d":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/a"},{"@path":"/r"}]}},"e":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/b"},{"@path":"/s"}]}}}]}} }] },
+      { "id": "list", "component": "List", "children": { "path": "/items", "componentId": "save" } },
+      { "id": "both", "component": "Column", "children": ["shared", "save"] },
+      { "id": "alternate", "component": "List", "children": { "path": "/other/items", "componentId": "shared" } },
+      { "id": "shared", "component": "TextField", "label": "Shared", "value": "", "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/other" }, { "@path": "/orders" }, { "valid": true }] } } }, {"condition":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/s"},{"detail":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/s"},{"@path":"/r"}]}}}]}}}] },
+      { "id": "nested", "component": "List", "children": { "path": "/orders/items", "componentId": "both" } },
+      { "@checks": [{"condition": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "r"}, {"@path": "/r"}]}}}], "id": "save", "component": "Button", "child": "label", "action": { "event": { "name": "save", "context": { "independent":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/form"},{"name":{"@path":"form/name"}}]}}, "input":{"@call":"omochiMergeObjects","args":{"objects":[{"pos":{"@call":"@index","args":{"offset":{"@path":"offset"}}}},{"size":{"@call":"length","args":{"value":{"@path":"offset"},"min":1}}}]}} } } } },
+      { "id": "label", "component": "Text", "text": "Save", "@metadata": { "extensions": { "data": { "@call": "@index" } } } },
+      { "id": "other", "component": "Text", "text": { "@call": "formatNumber", "args": { "value": { "@call": "@index" } } } },
+      {"id":"providerList","component":"List","children":{"path":"/x/valid","componentId":"providerButton"}},
+      {"id":"providerButton","component":"Button","child":"label","@checks":[{"condition":{"@call":"and","args":{"values":[{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/a"},{"@path":"/b"}]}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/c"},{"@path":"/d"}]}},{"@call":"required","args":{"value":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/x"},{"@path":"/a"}]}}}},{"@call":"required","args":{"value":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/x"},{"@path":"/c"}]}}}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/b"},{"@path":"/e"}]}}]}}}],"action":{"event":{"name":"save","context":{}}}}
+    ],
+    "invalid": [
+      { "id": "flag", "component": "CheckBox", "label":"Flag", "value":false, "@checks":[{"condition":{"@call":"omochiMergeObjects","args":{"objects":[{"valid":{"@path":"flag"},"pos":{"@call":"@index","args":{"offset":{"@path":"flag"}}}}]}}}] },
+      { "id": "inner", "component": "List", "children": { "path": "/r/valid", "componentId": "flag" } },
+      { "id": "both", "component": "List", "children": { "path": "/other/items", "componentId": "shared" } },
+      { "id": "save", "component": "TextField", "label": "Name", "value": "", "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": { "@path": "/items/" } }] } } }] },
+      { "id": "label", "component": "TextField", "label": "Name", "value": "", "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/r" }, { "valid": true, "message": { "@path": "r/message" } }] } } }] },
+      { "id": "save", "component": "TextField", "label": "Name", "value": "", "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": { "@path": "/orders" } }] } } }] },
+      { "id": "save", "component": "TextField", "label": "Name", "value": "", "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/" }, { "valid": true, "items": 1 }] } } }] },
+      { "id": "save", "component": "TextField", "label": "Name", "value": "", "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/items" }, { "@path": "/items" }, { "valid": true }] } } }] },
+      { "id": "label", "component": "TextField", "label": "Name", "value": "", "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/r" }, { "message": "required" }, { "@call": "required", "args": { "value": [{ "text": { "@path": "r/message" } }] } }] } } }] },
+      { "id": "list", "component": "List", "children": { "path": "/r/valid", "componentId": "shared" } },
+      { "id": "list", "component": "List", "children": ["save"] },
+      { "id": "root", "component": "Row", "children": ["save", "list"] },
+      { "id": "root", "component": "Tabs", "tabs": [{ "title": "Other", "child": "other" }] },
+      {"id":"providerButton","component":"Button","child":"label","@checks":[{"condition":{"@call":"and","args":{"values":[{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/a"},{"@path":"/b"}]}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/c"},{"@path":"/d"}]}},{"@call":"required","args":{"value":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/x"},{"@path":"/a"}]}}}},{"@call":"required","args":{"value":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/x"},{"@path":"/c"}]}}}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/b"},{"@path":"/d"}]}}]}}}],"action":{"event":{"name":"save","context":{}}}},
+      {"id":"providerButton","component":"Button","child":"label","@checks":[{"condition":{"@call":"and","args":{"values":[{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/a"},{"@path":"/b"}]}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/c"},{"@path":"/d"}]}},{"@call":"required","args":{"value":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/x"},{"@path":"/a"}]}}}},{"@call":"required","args":{"value":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/x"},{"@path":"/c"}]}}}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/b"},{"@path":"/e"}]}}]}}}],"action":{"functionCall":{"@call":"openUrl","args":{"url":{"@path":"constructor/url"}}}}}
+    ],
+    "corrected": [
+      { "id": "list", "component": "List", "children": ["save"] },
+      { "id": "save", "component": "Button", "child": "label", "@checks": [
+        { "condition": { "@call": "required", "args": { "value": { "@call": "omochiNull", "args": {} } } } },
+        { "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/orders" }, { "valid": { "@path": "/ordersReady" }, "message": { "@call": "formatString", "args": { "value": { "@path": "/orders/reason" } } } }] } } }
+      ], "action": { "event": { "name": "save", "context": { "@call": "@index", "input": { "@call": "omochiNull", "args": { "名前": 1 } } } } } }
+    ]
+  },
+  "mergedChecks": {
+    "version": "1.0",
+    "updateComponents": {
+      "surfaceId": "main",
+      "components": [
+        {
+          "id": "save",
+          "component": "Button",
+          "child": "item",
+          "@checks": [
+            {"condition":{"@call":"omochiMergeObjects","args":{"objects":[{"valid":{"@path":"/flag"},"label":{"@call":"formatString","args":{"value":{"@path":"/flag"}}},"detail":{"@call":"length","args":{"value":{"@path":"/list"},"min":1}},"first":{"@path":"/list/0"}}]}}},
+            {"condition":{"@call":"and","args":{"values":[{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/a"},{"@path":"/b"},{"@path":"/c"}]}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/a"},{"@path":"/b"},{"@path":"/d"}]}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/c"},{"@path":"/e"}]}}]}}},
+            {"condition":{"@call":"and","args":{"values":[{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/a"},{"@path":"/b"}]}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/b"},{"@path":"/c"}]}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/a"},{"@path":"/c"},{"@path":"/d"}]}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/a"},{"@path":"/b"},{"@path":"/e"}]}}]}}},
+            {"condition":{"@call":"and","args":{"values":[{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/a"},{"@path":"/b"}]}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/b"},{"@path":"/c"}]}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/c"},{"@path":"/d"}]}},{"@call":"omochiMergeObjects","args":{"objects":[{"valid":true,"x":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/a"},{"@path":"/c"}]}},"y":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/b"},{"@path":"/c"}]}}}]}}]}}},
+            {"condition":{"@call":"omochiMergeObjects","args":{"objects":[{"valid":true,"detail":{"@call":"omochiMergeObjects","args":{"objects":[{"x":1},{"valid":2}]}}}]}}},
+            {"condition":{"@call":"omochiMergeObjects","args":{"objects":[{"valid":{"@call":"not","args":{"value":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/r"}]}}}},"detail":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/s"},{"valid":true}]}}}]}}},
+            {"condition": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/r"}, {"details": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/r/info"}]}}}]}}},
+            {"condition": {"@call": "omochiMergeObjects", "args": {"objects": [{"valid": {"@path": "/flag"}, "details": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/details"}]}}}]}}},
+            {"condition": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/r"}, {"detail": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/r"}, {"valid": true}]}}}, {"@path": "/fallback"}]}}},
+            {"condition": {"@call": "not", "args": {"value": {"@call": "required", "args": {"value": {"@call": "formatString", "args": {"value": "hi"}}}}}}},
+            { "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": false }] } } },
+            { "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": { "@path": "/result/valid" } }, { "@path": "/result/info" }] } } },
+            { "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": { "@path": "/result~1valid" } }, { "@path": "/result" }] } } },
+            { "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/result" }] } } },
+            { "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/a~01b" }, { "@path": "/a~1b" }] } } },
+            { "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": true, "@@x": false }, { "@path": "/result" }, { "@path": "/result/@@x" }] } } },
+            { "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": true }, { "@path": "/result" }, { "@path": "/result/same/left" }, { "@path": "/result/same/right" }] } } },
+            { "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "." }, { "@path": "./" }] } } },
+            { "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/extra" }, { "@path": "/extra" }, { "valid": true }] } } },
+            { "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": { "@path": "/ok" } }] } }] } } },
+            { "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@call": "required", "args": { "value": "a" } }] } } },
+            { "condition": { "@call": "required", "args": { "value": { "@call": "omochiMergeObjects", "args": { "objects": [] } } } } }
+          ],
+          "action": { "event": { "name": "save",
+            "userMessage": {"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/profile/message"}]}},
+            "context": {
+            "enabled": {"@call":"and","args":{"values":[{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/r"}]}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/s"},{"valid":true}]}}]}},
+            "input": { "@call": "omochiMergeObjects", "args": { "objects": [] } },
+            "profile": {"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/profile"},{"name":"new"}]}},
+            "details": {"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/profile/other"}]}},
+            "display": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/form" }, { "display": { "@path": "form/name" } }] } }
+          } } }
+        },
+        {"id":"description","component":"Text","text":{"@call":"pluralize","args":{"value":{"@path":"/p"},"other":{"@path":"/name"}}}},
+        {"id":"link","component":"Button","child":"item","action":{"functionCall":{"@call":"openUrl","args":{"url":{"@call":"pluralize","args":{"value":{"@path":"/p"},"other":{"@path":"/name"}}}}}}},
+        {"id":"summary","component":"Button","child":"item","action":{"event":{"name":"summary","userMessage":{"@call":"pluralize","args":{"value":{"@path":"/p"},"other":{"@path":"/name"}}}}}},
+        { "id": "preview", "component": "Button", "child": "item", "action": { "event": {
+          "name": "preview", "userMessage": {"@path":"/profile/name"},
+          "context": {"input":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/profile"},{"name":"new"}]}}}
+        } } }
+      ]
+    }
+  },
+  "invalidComponents": [
+    {"id":"root","component":"TextField","label":"Input","value":{"@path":"/inputs/constructor"}},
+    {"id":"root","component":"TextField","label":"Input","value":{"@path":"/$local/prototype"}},
+    {"id":"root","component":"TextField","label":"Input","value":{"@path":"/inputs/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+    {"id":"root","component":"Button","child":"item","action":{"functionCall":{"@call":"openUrl","args":{"url":{"@path":"/"}}}}},
+    {"id":"root","component":"Button","child":"item","action":{"functionCall":{"@call":"openUrl","args":{"url":{"@call":"not","args":{"value":true}}}}}},
+    {"id":"root","component":"Text","text":{"@call":"pluralize","args":{"value":{"@path":"/p"},"other":{"@path":"/p/name"}}}},
+    {"id":"root","component":"Button","child":"item","action":{"functionCall":{"@call":"openUrl","args":{"url":"https://[broken/"}}}},
+    {"id":"root","component":"Button","child":"item","action":{"functionCall":{"@call":"openUrl","args":{"url":"x:a[b]"}}}},
+    {"id":"root","component":"Button","child":"item","action":{"functionCall":{"@call":"openUrl","args":{"url":{"@call":"pluralize","args":{"value":{"@path":"/p"},"other":{"@call":"not","args":{"value":{"@call":"omochiMergeObjects","args":{"objects":[{"valid":{"@path":"/p"}}]}}}}}}}}}},
+    {"id":"root","component":"Button","child":"item","action":{"functionCall":{"@call":"openUrl","args":{"url":{"@call":"pluralize","args":{"value":{"@path":"/p"},"other":{"@path":"/p/name"}}}}}}},
+    {"id":"root","component":"Button","child":"item","action":{"functionCall":{"@call":"openUrl","args":{"url":"abc"}}}},
+    {"id":"root","component":"Button","child":"item","action":{"event":{"name":"summary","userMessage":{"@call":"pluralize","args":{"value":{"@path":"/p"},"other":{"@path":"/p/name"}}}}}},
+    {"id":"root","component":"CheckBox","label":"Flag","value":false,"@checks":[{"condition":{"@call":"omochiMergeObjects","args":{"objects":[{"valid":{"@path":"/flag"},"detail":{"@call":"length","args":{"value":{"@path":"/flag"},"min":1}}}]}}}]},
+    {"id":"root","component":"CheckBox","label":"Flag","value":false,"@checks":[{"condition":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/result"},{"detail":{"@call":"length","args":{"value":{"@path":"/result/valid"},"min":1}}}]}}}]},
+    {"id":"root","component":"CheckBox","label":"Flag","value":false,"@checks":[{"condition":{"@call":"numeric","args":{"value":"42","min":1}}}]},
+    {"id":"root","component":"CheckBox","label":"Flag","value":false,"@checks":[{"condition":{"@call":"and","args":{"values":[{"@call":"length","args":{"value":{"@path":"/x"},"min":1}},{"@call":"required","args":{"value":{"@call":"formatNumber","args":{"value":1,"decimals":{"@path":"/x"}}}}}]}}}]},
+    {"id":"root","component":"CheckBox","label":"Flag","value":false,"@checks":[{"condition":{"@call":"required","args":{"value":{"@call":"formatCurrency","args":{"value":42,"currency":"JPY","decimals":{"@call":"formatString","args":{"value":"42"}}}}}}}]},
+    {"id":"root","component":"Button","child":"item","action":{"event":{"name":"save","context":{"input":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/profile"},{"name":"new"}]}},"details":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/profile/name"}]}}}}}},
+    {"id":"root","component":"Button","child":"item","action":{"event":{"name":"save","context":{"input":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/profile"},{"name":"new"}]}}},"userMessage":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/profile/name"}]}}}}},
+    {"id":"root","component":"Button","child":"item","action":{"event":{"name":"save","context":{"input":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/form"},{"name":{"@path":"form/name"}}]}}}}}},
+    {"id":"root","component":"Button","child":"item","action":{"event":{"name":"save","context":{"input":{"other":{"@path":"form/name"},"nested":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/form"},{"name":"constant"}]}}}}}}},
+    {"id":"root","component":"CheckBox","label":"Pick","value":false,"@checks":[{"condition":{"@call":"and","args":{"values":[{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/a"},{"@path":"/b"},{"@path":"/c"}]}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/a"},{"@path":"/b"},{"@path":"/d"}]}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/c"},{"@path":"/d"}]}}]}}}]},
+    {"id":"root","component":"CheckBox","label":"Pick","value":false,"@checks":[{"condition":{"@call":"and","args":{"values":[{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/a"},{"@path":"/b"}]}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/b"},{"@path":"/c"}]}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/a"},{"@path":"/c"},{"@path":"/d"}]}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/a"},{"@path":"/b"},{"@path":"/d"}]}}]}}}]},
+    {"id":"save","component":"Button","child":"item","action":{"event":{"name":"save","context":{"input":{"@call":"and","args":{"values":[{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/r"}]}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/r"},{"valid":true}]}}]}}}}}},
+    {"id":"root","component":"Text","text":{"@call":"and","args":{"values":[{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/r"}]}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/r"},{"valid":true}]}}]}}},
+    {"id":"root","component":"CheckBox","label":"Pick","value":false,"@checks":[{"condition":{"@call":"and","args":{"values":[{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/a"},{"@path":"/b"}]}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/b"},{"@path":"/c"}]}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/c"},{"@path":"/a"}]}}]}}}]},
+    {"id":"root","component":"CheckBox","label":"Pick","value":false,"@checks":[{"condition":{"@call":"and","args":{"values":[{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/a"},{"@path":"/b"}]}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/b"},{"@path":"/c"}]}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/c"},{"@path":"/d"}]}},{"@call":"omochiMergeObjects","args":{"objects":[{"valid":true,"x":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/a"},{"@path":"/c"}]}},"y":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/b"},{"@path":"/d"}]}}}]}}]}}}]},
+    {"id":"root","component":"CheckBox","label":"Pick","value":false,"@checks":[{"condition":{"@call":"and","args":{"values":[{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/r"}]}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/r"},{"valid":true}]}}]}}}]},
+    {"id":"root","component":"CheckBox","label":"Pick","value":false,"@checks":[{"condition":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/r"},{"@path":"/s"},{"a":{"@call":"not","args":{"value":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/r"}]}}}},"b":{"@call":"not","args":{"value":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/s"}]}}}}}]}}}]},
+    {"id":"root","component":"CheckBox","label":"Pick","value":false,"@checks":[{"condition":{"@call":"length","args":{"value":{"@call":"not","args":{"value":false}},"min":1}}}]},
+    {"id":"root","component":"CheckBox","label":"Pick","value":false,"@checks":[{"condition":{"@call":"not","args":{"value":{"@call":"omochiMergeObjects","args":{"objects":[{"valid":true,"x":1},{"@path":"/r"},{"y":{"@path":"r/x"}}]}}}}}]},
+    {"id": "root", "component": "CheckBox", "label": "Pick", "value": false, "@checks": [{"condition": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/r"}, {"detail": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/r"}, {"@path": "/s"}]}}, "y": {"@path": "/s/valid"}}]}}}]},
+    {"id":"pick","component":"CheckBox","label":"Pick","value":{"@call":"omochiMergeObjects","args":{"objects":[]}}},
+    {"id":"pick","component":"CheckBox","label":"Pick","value":false,"@checks":[{"condition":{"@call":"not","args":{"value":{"@call":"omochiMergeObjects","args":{"objects":[]}}}}}]},
+    {"id":"pick","component":"CheckBox","label":"Pick","value":false,"@checks":[{"condition":{"@call":"omochiMergeObjects","args":{"objects":[{"valid":true,"detail":{"@call":"omochiMergeObjects","args":{"objects":[{"x":1},{"x":2}]}}}]}}}]},
+    {"id":"root","component":"CheckBox","label":"Pick","value":false,"@checks":[{"condition":{"@call":"omochiMergeObjects","args":{"objects":[{"valid":{"@call":"not","args":{"value":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/r"}]}}}},"detail":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/r"},{"valid":true}]}}}]}}}]},
+    {"id": "pick", "component": "CheckBox", "label": "Pick", "value": false, "@checks": [{"condition": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/r"}, {"details": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/r/valid"}]}}}]}}}]},
+    {"id": "root", "component": "CheckBox", "label": "Pick", "value": false, "@checks": [{"condition": {"@call": "omochiMergeObjects", "args": {"objects": [{"valid": true, "detail": {"@call": "omochiMergeObjects", "args": {"objects": [{"x": 1}, {"@path": "/r"}, {"y": {"@path": "r/x"}}]}}}]}}}]},
+    {"id": "root", "component": "CheckBox", "label": "Pick", "value": false, "@checks": [{"condition": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/r"}, {"detail": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/r"}, {"valid": true}]}}}]}}}]},
+    {"id": "root", "component": "CheckBox", "label": "Pick", "value": false, "@checks": [{"condition": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/r"}, {"detail": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/r"}, {"@path": "/r"}]}}}]}}}]},
+    {"id": "pick", "component": "CheckBox", "label": "Pick", "value": false, "@checks": [{"condition": {"@call": "omochiMergeObjects", "args": {"objects": [{"valid": {"@path": "/flag"}, "details": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/flag"}]}}}]}}}]},
+    {"id": "root", "component": "TextField", "label": "Name", "value": "", "@checks": [{"condition": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "r"}, {"@path": "/r"}]}}}]},
+    { "id": "appointment", "component": "DateTimeInput", "value": "", "min": "yesterday" },
+    { "id": "appointment", "component": "DateTimeInput", "value": "", "max": "2026-02-29" },
+    { "id": "appointment", "component": "DateTimeInput", "value": "", "min": "2026-04-31T12:00:00Z" },
+    { "id": "appointment", "component": "DateTimeInput", "value": "", "max": "24:20:00Z" },
+    { "id": "appointment", "component": "DateTimeInput", "value": "", "max": "12:00:00+09:60" },
+    { "id": "appointment", "component": "DateTimeInput", "value": "", "min": "12:00" },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": { "@path": "/result/valid" } }, { "@path": "/result" }] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/result" }, { "@path": "/result/" }] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/a~" }, { "@path": "/a~0" }] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/result" }, { "valid": true, "@@x": false }, { "@path": "/result/@x" }] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/result" }, { "@path": "/other" }, { "@path": "/result/info" }, { "@path": "/other/info" }] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/result" }, { "valid": true }, { "@path": "/result/valid" }] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/result" }, { "@path": "/result/" }, { "@path": "/result/child" }] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/result" }, { "@path": "/result/valid" }] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": { "@path": "nested//valid" } }, { "@path": "nested/" }] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": { "@path": "/result/a~1b" }, "a/b": false }, { "@path": "/result/" }] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": { "@path": "/result" } }, { "@path": "/result/child" }] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": { "@path": "/result" } }, { "@path": "/result" }] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": { "@path": "/" } }] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/result" }, { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/result" }] } }] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "message": "no result" }] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": "false" }, { "@path": "/other" }] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@call": "omochiMergeObjects", "args": { "objects": [{}] } }] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": true }, { "valid": false }] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": { "@call": "required", "args": { "value": "a" } } }] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@call": "not", "args": { "value": false } }] } } }] },
+    { "id": "name", "component": "TextField", "label": "Name", "value": "a", "@checks": [{ "condition": { "@call": "regex", "args": { "value": "a", "pattern": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } } }] },
+    { "id": "name", "component": "TextField", "label": "Name", "value": "a", "@checks": [{ "condition": { "@call": "regex", "args": { "value": "a", "pattern": "(?<=x)y" } } }] },
+    { "id": "name", "component": "TextField", "label": "Name", "value": "a", "@checks": [{ "condition": { "@call": "regex", "args": { "value": "a", "pattern": "(" } } }] },
+    { "id": "name", "component": "TextField", "label": "Name", "value": "a", "@checks": [{ "condition": { "@call": "regex", "args": { "value": "a", "pattern": "^[\\d-\\s]+$" } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiNull", "args": {} } }] },
+    { "id": "root", "component": "Text", "text": { "@call": "omochiNull", "args": { "bad-name": 1 } } },
+    { "id": "root", "component": "Text", "text": { "@call": "formatString", "args": { "value": { "@call": "omochiNull", "args": { "1name": 1 } } } } },
+    { "id": "root", "component": "ChoicePicker", "value": [], "options": [{ "label": "foo", "value": "x", "disabled": true }] },
+    { "id": "root", "component": "Tabs", "tabs": [{ "title": "Item", "child": "item", "disabled": true }] },
+    { "id": "root", "component": "Icon", "name": { "svgPath": "M0 0", "disabled": true } },
+    { "id": "root", "component": "Text", "text": { "@call": "openUrl", "args": { "url": "https://example.org/" } } },
+    { "id": "root", "component": "Button", "child": "item", "action": { "functionCall": { "@call": "openUrl", "args": { "url": { "@call": "openUrl", "args": { "url": "https://example.org/" } } } } } },
+    { "id": "root", "component": "Text", "text": "A", "fontSize": 12 },
+    { "id": "root", "component": "Column", "children": [], "direction": "vertical" },
+    { "id": "root", "component": "Card", "child": "root" },
+    { "id": "root", "component": "List", "children": { "componentId": "root", "path": "/rows" } },
+    { "id": "root", "component": "Button", "child": "item", "action": { "functionCall": { "@call": "openUrl", "args": { "url": "https://example.com/a b" } } } },
+    { "id": "root", "component": "Button", "child": "item", "action": { "functionCall": { "@call": "openUrl", "args": { "url": "  " } } } },
+    { "id": "root", "component": "Button", "child": "item", "action": { "event": { "name": "save", "context": { "input": { "@call": "omochiMergeObjects", "args": { "object": [{ "x": 1 }] } } } } } },
+    { "id": "root", "component": "List", "children": { "componentId": "item" } },
+    { "id": "root", "component": "Row", "children": { "path": "/items" } },
+    { "id": "root", "component": "Column", "children": { "componentId": "item", "path": 1 } },
+    { "id": "root", "component": "List", "children": { "componentId": "item", "path": "/items", "extra": 1 } },
+    { "id": "root", "component": "Row", "children": ["item", 7] },
+    { "id": "root", "component": "Column", "children": ["bad-id"] },
+    { "id": "root", "component": "Card", "child": 23 },
+    { "id": "root", "component": "Button", "child": "bad-id", "action": { "event": { "name": "save" } } },
+    { "id": "root", "component": "Modal", "trigger": {}, "content": "item" },
+    { "id": "root", "component": "Modal", "trigger": "item", "content": false },
+    { "id": "root", "component": "Text", "text": "Title", "variant": "h1" },
+    { "id": "root", "component": "Text", "text": "Title", "weight": "4" },
+    { "id": "root", "component": "TextField", "label": "Label", "value": "", "variant": "invalid" },
+    { "id": "root", "component": "TextField", "label": "Label", "value": "", "@checks": [{ "condition": { "@call": "formatString", "args": { "value": "false" } } }] },
+    { "id": "root", "component": "TextField", "label": "Label", "value": "", "@checks": [{ "condition": { "@call": "@index" } }] },
+    { "id": "root", "component": "TextField", "label": "Label", "value": "", "@checks": [{ "condition": { "@call": "openUrl", "args": { "url": "https://example.com" } } }] },
+    { "id": "root", "component": "Icon", "name": "invalid" },
+    { "id": "root", "component": "Image", "url": "img", "fit": "stretch" },
+    { "id": "root", "component": "Image", "url": "img", "variant": "caption" },
+    { "id": "root", "component": "List", "children": [], "direction": "row" },
+    { "id": "root", "component": "Row", "children": [], "align": "left" },
+    { "id": "root", "component": "Column", "children": [], "justify": "left" },
+    { "id": "root", "component": "Divider", "axis": "row" },
+    { "id": "root", "component": "Button", "child": "item", "action": { "event": { "name": "go" } }, "variant": "secondary" },
+    { "id": "root", "component": "ChoicePicker", "options": [], "value": [], "variant": "single" },
+    { "id": "root", "component": "ChoicePicker", "options": [], "value": [], "displayStyle": "list" },
+    { "id": "root", "component": "Slider", "value": 1, "max": 2, "steps": 0 },
+    { "id": "root", "component": "Slider", "value": 1, "max": 2, "steps": 1.5 },
+    {"id":"root","component":"Slider","min":0,"max":10,"value":{"@path":"/"}}
+  ],
   "expectedData": {
     "items": [
       {
@@ -228,5 +531,105 @@
         }
       }
     ]
+  },
+  "contextMap": {
+    "version": "1.0",
+    "updateComponents": {
+      "surfaceId": "main",
+      "components": [
+        { "id": "appointment", "component": "DateTimeInput", "value": "", "min": "2026-01-01T12:00:00Z", "max": "2028-02-29" },
+        { "id": "time", "component": "DateTimeInput", "value": "", "min": "11:22:33.123456+09:00", "max": { "@path": "/latest" } },
+        { "id": "name", "component": "TextField", "label": "Name", "value": "a", "@checks": [{ "condition": { "@call": "regex", "args": { "value": "a", "pattern": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } } }] },
+        {
+          "id": "save",
+          "component": "Button",
+          "child": "item",
+          "@checks": [
+            {"condition":{"@call":"and","args":{"values":[{"@call":"length","args":{"value":{"@path":"/x"},"min":1}},{"@call":"numeric","args":{"value":{"@path":"/x"},"min":1}},{"@call":"numeric","args":{"value":{"@call":"formatString","args":{"value":"42"}},"min":1}},{"@call":"required","args":{"value":{"@call":"formatNumber","args":{"value":{"@call":"formatString","args":{"value":"42"}},"decimals":2}}}}]}}}
+          ],
+          "action": {
+            "event": {
+              "name": "save",
+              "context": {
+                "@call": "formatString",
+                "amount": {
+                  "@call": "formatNumber",
+                  "args": {
+                    "value": 42
+                  }
+                },
+                "input": {
+                  "temperature": {
+                    "@@type": "hot"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "id": "東京・大阪",
+          "component": "Text",
+          "text": "ok",
+          "@metadata": {
+            "extensions": {
+              "東京・大阪": {
+                "@path": 123
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "invalidInputs": [
+    { "call": "omochiMergeObjects", "args": { "object": [{ "x": 1 }] } },
+    { "call": "omochiMergeObjects", "args": { "objects": {} } },
+    { "call": "omochiMergeObjects", "args": { "objects": [], "extra": true } },
+    {
+      "temperature": {
+        "call": "formatNumber",
+        "args": {
+          "value": true
+        }
+      }
+    },
+    {
+      "call": "formatString",
+      "args": {
+        "value": false
+      }
+    },
+    {
+      "call": "length",
+      "args": { "value": "abc" }
+    },
+    {
+      "call": "numeric",
+      "args": { "value": 42 }
+    },
+    {
+      "call": "formatString",
+      "args": { "value": "ok", "extra": false }
+    },
+    {
+      "call": "formatNumber",
+      "args": { "value": 42, "currency": "USD" }
+    }
+  ],
+  "retryInput": {
+    "merged": { "call": "omochiMergeObjects", "args": { "objects": [{ "x": 1 }] } },
+    "text": { "call": "formatString", "args": { "value": "ok" } },
+    "size": { "call": "length", "args": { "value": "abc", "min": 0 } },
+    "range": { "call": "numeric", "args": { "value": 42, "max": 42 } },
+    "price": {
+      "call": "formatCurrency",
+      "args": {
+        "value": 42,
+        "currency": "USD",
+        "decimals": 2,
+        "grouping": false
+      }
+    }
   }
 }

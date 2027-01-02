@@ -1,10 +1,19 @@
+import {
+  validateReplayDepth,
+  validateTemplateDataUpdates,
+  orderTemplateComponents,
+  templateUpdatesCommute,
+  basicChildren,
+  mergePath,
+} from '@omochi-ui/core/browser';
 import { MERGE_OBJECTS_CAPABILITY } from './expression.js';
 import {
   assertDeclarationSurfaceId,
   CapabilityError,
   DeclarationError,
 } from './errors.js';
-import type { WireSites } from './catalog.js';
+import { BASIC_CATALOG, type WireSites } from './catalog.js';
+import { BASIC_V1 } from './v1.js';
 import { flatten, SurfaceWire } from './wire.js';
 import type {
   A2UIMessage,
@@ -19,6 +28,7 @@ interface SurfaceSnapshot {
   components: Map<string, JsonObject>;
   data: JsonObject;
   locals: Declaration['locals'];
+  deliveredComponents: Map<string, JsonObject>;
 }
 
 const clone = <T>(value: T): T => structuredClone(value);
@@ -82,6 +92,179 @@ function dataDiff(
   return [{ path: path || '/', value: clone(after) }];
 }
 
+function pathOverlap(paths: Iterable<string>) {
+  const targets = new Set<string>(),
+    parents = new Set<string>();
+  for (const raw of paths) {
+    let path = mergePath(raw, true);
+    targets.add(path);
+    while (path) {
+      path = path.slice(0, path.lastIndexOf('/'));
+      parents.add(path);
+    }
+  }
+  return (raw: string) => {
+    let path = mergePath(raw, true);
+    if (parents.has(path)) return true;
+    while (path) {
+      if (targets.has(path)) return true;
+      path = path.slice(0, path.lastIndexOf('/'));
+    }
+    return targets.has('');
+  };
+}
+
+function orderTemplateUpdates(
+  messages: A2UIMessage[],
+  delivered: Map<string, JsonObject>,
+  previous: SurfaceSnapshot | undefined,
+  reorderData = true,
+) {
+  const previousNodes = previous?.deliveredComponents ?? new Map();
+  let data: unknown = previous && {
+    ...previous.data,
+    $local: Object.fromEntries(
+      Object.entries(previous.locals).map(([key, local]) => [
+        key,
+        local.initial,
+      ]),
+    ),
+  };
+  const componentIndex = messages.findIndex(
+    (message) => 'updateComponents' in message,
+  );
+  const component = messages[componentIndex];
+  let update =
+    component && 'updateComponents' in component ? component : undefined;
+  const start = messages.findIndex((message) => 'updateDataModel' in message);
+  const updates = start < 0 ? [] : messages.slice(start);
+  function patch(message: A2UIMessage) {
+    return message.updateDataModel as { path: string; value: unknown };
+  }
+  const hasTemplates = [delivered, previousNodes].some((nodes) =>
+    [...nodes.values()].some(
+      (node) =>
+        node.children !== null &&
+        typeof node.children === 'object' &&
+        !Array.isArray(node.children),
+    ),
+  );
+  function componentMessage(
+    message: NonNullable<typeof update>,
+    candidate: unknown,
+  ) {
+    const body = message.updateComponents as JsonObject;
+    const definitions = body.components as JsonObject[];
+    return {
+      ...message,
+      updateComponents: {
+        ...body,
+        components: orderTemplateComponents(
+          previousNodes,
+          candidate,
+          definitions,
+        ),
+      },
+    } as A2UIMessage;
+  }
+  try {
+    const ordered = update && componentMessage(update, data);
+    if (hasTemplates)
+      validateTemplateDataUpdates(delivered, data, updates.map(patch));
+    if (ordered) messages[componentIndex] = ordered;
+  } catch (cause) {
+    // An invalid write waits for a commuting data patch or a graph change.
+    // Replay prefixes instead of storing a model per branch. Bound retries
+    // to avoid factorial work on an unsatisfiable batch.
+    const paths: string[] = [];
+    // Row-relative reads are covered by the enclosing collection.
+    for (const graph of [previousNodes, delivered]) {
+      const ordinary = new Set(['root']);
+      for (const id of ordinary) {
+        const node = graph.get(id);
+        if (node)
+          basicChildren(node, (child, path) => {
+            if (path === undefined) ordinary.add(child);
+          });
+      }
+      for (const [id, node] of graph) {
+        const path = (node.children as JsonObject | undefined)?.path;
+        if (
+          typeof path === 'string' &&
+          (ordinary.has(id) || path.startsWith('/'))
+        )
+          paths.push(path);
+      }
+    }
+    const affectsTemplate = pathOverlap(paths);
+    const initialData = data,
+      initialUpdate = update;
+    const choices: number[] = [];
+    for (let attempt = 0; attempt < 32; attempt++) {
+      data = initialData;
+      update = initialUpdate;
+      let retry = 0;
+      const pending = [...updates];
+      const ordered: A2UIMessage[] = [];
+      let nodes = previousNodes;
+      while (pending.length || update) {
+        const index = pending.findIndex((message, i) => {
+          if (i < (choices[ordered.length] ?? 0)) return false;
+          const next = patch(message);
+          if (
+            i &&
+            (!reorderData ||
+              !pending
+                .slice(0, i)
+                .every((earlier) =>
+                  templateUpdatesCommute(data, patch(earlier).path, next.path),
+                ))
+          )
+            return false;
+          try {
+            const candidate = validateTemplateDataUpdates(nodes, data, [next]);
+            // Scalar replacements preserve the model and cannot unblock a branch.
+            if (
+              candidate !== data &&
+              (i + 1 < pending.length || update) &&
+              affectsTemplate(next.path)
+            )
+              retry = ordered.length + 1;
+            data = candidate;
+            return true;
+          } catch {
+            return false;
+          }
+        });
+        if (index >= 0) {
+          choices[ordered.length] = index;
+          ordered.push(pending.splice(index, 1)[0]!);
+        } else if (update) {
+          try {
+            choices[ordered.length] = pending.length;
+            ordered.push(componentMessage(update, data));
+          } catch {
+            break;
+          }
+          update = undefined;
+          nodes = delivered;
+        } else {
+          break;
+        }
+      }
+      if (!pending.length && !update) {
+        const begin = componentIndex < 0 ? start : componentIndex;
+        messages.splice(begin, messages.length - begin, ...ordered);
+        return;
+      }
+      if (!retry) break;
+      choices.length = retry;
+      choices[choices.length - 1]!++;
+    }
+    throw new DeclarationError(String(cause));
+  }
+}
+
 export class Reconciler {
   readonly capabilities: Set<string>;
   private readonly surfaces = new Map<string, SurfaceSnapshot>();
@@ -99,6 +282,17 @@ export class Reconciler {
     const surfaceId = declaration.surfaceId;
     assertDeclarationSurfaceId(surfaceId);
     const wire = new SurfaceWire(surfaceId, this.version);
+    // Check before cloning or comparing. An object such as a Date can compare
+    // equal to an empty record and otherwise advance the delivery history.
+    if (this.version === '1.0') {
+      try {
+        validateReplayDepth(declaration.data);
+        for (const local of Object.values(declaration.locals))
+          validateReplayDepth(local.initial, 5);
+      } catch (cause) {
+        throw new DeclarationError(String(cause));
+      }
+    }
     const initialData: JsonObject = clone(declaration.data);
     initialData.$local = Object.fromEntries(
       Object.entries(declaration.locals).map(([key, local]) => [
@@ -123,6 +317,7 @@ export class Reconciler {
         `renderer lacks required capabilities: ${missing.sort().join(', ')}`,
       );
 
+    const locals = clone(declaration.locals);
     let previous = this.surfaces.get(surfaceId);
     const messages: A2UIMessage[] = [];
     if (previous && previous.catalogId !== declaration.catalogId) {
@@ -166,14 +361,24 @@ export class Reconciler {
         if (!after) messages.push(wire.data(path));
         else if (!before || !equal(before.resetKey, after.resetKey))
           messages.push(wire.data(path, clone(after.initial)));
+        else locals[key] = before;
       }
     }
 
+    const delivered = new Map(previous?.deliveredComponents);
+    for (const [id, component] of components) delivered.set(id, component);
+    if (
+      this.version === '1.0' &&
+      (declaration.catalogId === BASIC_V1 ||
+        declaration.catalogId === BASIC_CATALOG.id)
+    )
+      orderTemplateUpdates(messages, delivered, previous);
     this.surfaces.set(surfaceId, {
       catalogId: declaration.catalogId,
       components,
       data: clone(declaration.data),
-      locals: clone(declaration.locals),
+      locals,
+      deliveredComponents: delivered,
     });
     return messages;
   }

@@ -25,13 +25,25 @@ function setOwn(target: object, key: string | number, value: unknown): void {
   });
 }
 
-/** Materialize a v0.9 wire edit without mutating the previous model. */
+/** Materialize a wire edit without mutating the previous model. */
 export function updateAtPointer(
   root: unknown,
   path: string,
   present: boolean,
   value: unknown,
+  modern = false,
 ): unknown {
+  if (modern) {
+    const bytes = (s: string) => new TextEncoder().encode(s).length;
+    if (bytes(path) > 8192) throw new Error('path too long');
+    path = path.replace(/\/+/g, '/').replace(/\/$/, '');
+    const parts = pointerParts(path);
+    if (parts.length > 125 || parts.some((k) => bytes(k) > 1024))
+      throw new Error('path limit exceeded');
+    if (!path && (!value || Array.isArray(value) || typeof value !== 'object'))
+      throw new Error('expected object root');
+    root ??= {};
+  }
   if (path === '' || path === '/')
     return present ? structuredClone(value) : undefined;
 
@@ -57,18 +69,22 @@ export function updateAtPointer(
     const nextPart = parts[index + 1]!;
     let child: unknown;
     if (Array.isArray(current)) {
-      if (!isArrayIndex(part))
+      if (!isArrayIndex(part) || (modern && Number(part) > 10000))
         throw new Error(
           `array data model path segment must be an index: ${JSON.stringify(part)}`,
         );
       child = Object.hasOwn(current, part) ? current[Number(part)] : undefined;
       if (child === null || typeof child !== 'object') {
+        if (modern && !present) return result;
+        if (modern && child != null) throw new Error('cannot traverse scalar');
         child = isArrayIndex(nextPart) ? [] : {};
         writeArrayEntry(current, Number(part), child);
       }
     } else {
       child = Object.hasOwn(current, part) ? current[part] : undefined;
       if (child === null || typeof child !== 'object') {
+        if (modern && !present) return result;
+        if (modern && child != null) throw new Error('cannot traverse scalar');
         child = isArrayIndex(nextPart) ? [] : {};
         setOwn(current, part, child);
       }
@@ -78,7 +94,7 @@ export function updateAtPointer(
 
   const last = parts.at(-1)!;
   if (Array.isArray(current)) {
-    if (!isArrayIndex(last))
+    if (!isArrayIndex(last) || (modern && (Number(last) > 10000 || !present)))
       throw new Error(
         `array data model path segment must be an index: ${JSON.stringify(last)}`,
       );

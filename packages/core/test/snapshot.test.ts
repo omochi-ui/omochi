@@ -19,6 +19,68 @@ test('materializes and replays the shared snapshot fixture', () => {
   assert.deepEqual(replay.messages(), fixture.snapshot);
 });
 
+test('rejects non-JSON models before publishing a create or update', () => {
+  const createSurface = { surfaceId: 'main', catalogId: 'test' };
+  const snapshot = new A2uiSnapshot();
+  snapshot.apply({ version: '1.0', createSurface });
+  const before = snapshot.messages();
+  for (const price of [
+    new Date(),
+    1n,
+    Infinity,
+    undefined,
+    Symbol(),
+    () => 0,
+    new Map(),
+  ]) {
+    const value = { nested: [price] };
+    assert.throws(() =>
+      snapshot.apply({
+        version: '1.0',
+        updateDataModel: { surfaceId: 'main', path: '/price', value },
+      }),
+    );
+    assert.throws(() =>
+      snapshot.apply({
+        version: '1.0',
+        createSurface: {
+          ...createSurface,
+          surfaceId: 'new',
+          dataModel: value,
+        },
+      }),
+    );
+    assert.deepEqual(snapshot.messages(), before);
+  }
+});
+
+test('rejects non-JSON metadata and component extensions before retaining a frame', () => {
+  const snapshot = new A2uiSnapshot();
+  const createSurface = { surfaceId: 'main', catalogId: 'urn:custom' };
+  const metadata = { extensions: { counter: 1n } };
+  assert.throws(
+    () =>
+      snapshot.apply({
+        version: '1.0',
+        createSurface: { ...createSurface, metadata },
+      }),
+    /non-JSON/,
+  );
+  snapshot.apply({ version: '1.0', createSurface });
+  const update = (details: unknown) =>
+    snapshot.apply({
+      version: '1.0',
+      updateComponents: {
+        surfaceId: 'main',
+        components: [{ id: 'root', component: 'Panel', details }],
+      },
+    });
+  update({ counter: 1 });
+  const before = snapshot.messages();
+  assert.throws(() => update(metadata), /non-JSON/);
+  assert.deepEqual(snapshot.messages(), before);
+});
+
 test('materializes the leaf at the cumulative sparse-array limit', () => {
   const snapshot = new A2uiSnapshot();
   snapshot.apply(fixture.messages[0]!);

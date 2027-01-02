@@ -37,6 +37,7 @@ mod snapshot;
 mod transport;
 #[cfg(feature = "embedded")]
 mod v1;
+mod validation_pattern;
 #[cfg(feature = "embedded")]
 mod wire;
 

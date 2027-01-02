@@ -49,7 +49,38 @@ Use the existing child ID, child list, template and event structures.
 Do not accept reverse RPC, partial messages or cross-catalog dispatch as
 part of this profile.
 
+### Rust button migration
+
+The Rust `ButtonProps` struct is an exception to the public API compatibility
+goal in [#13](https://github.com/omochi-ui/omochi/issues/13). This change applies
+to both wire versions during the transition. The child and action are required,
+so replace `action: Some(...)` and `..Default::default()` with the constructor.
+Set optional properties on the returned button.
+
+```rust
+use omochi_ui::ButtonProps;
+use serde_json::json;
+
+let mut button = ButtonProps::new("label", json!({"event":{"name":"ok"}}));
+button.variant = Some("primary".into());
+button.weight = Some(1.0);
+```
+
 ### Declarations
+
+A2UI 1.0 component IDs, component names, ordinary function names and metadata extension names use
+Unicode 18.0 XID_Start (or underscore) followed by XID_Continue characters.
+The Python and TypeScript alphabets are generated from the Rust SDK's pinned
+`unicode-ident` data. To update them together after changing that pin, run
+`UPDATE_A2UI_XID=1 cargo test --manifest-path packages/sdk/rust/Cargo.toml --test xid`.
+See the [Unicode data license](UNICODE-LICENSE.txt).
+
+Web Core 0.18 also checks identifiers using the host JavaScript engine's
+Unicode tables. For interoperability, use characters recognized by every
+target runtime. For example, an extension name starting with U+0558 passes
+the SDK's Unicode 18 check but fails Web Core validation on Bun 1.4.5.
+A successful SDK snapshot alone does not guarantee replay on an engine
+with older tables.
 
 Keep IR v2 keys. The wire ID for root is `root`. For every other key use
 `x` followed by lowercase hex of the UTF-8 bytes without normalization.
@@ -60,6 +91,10 @@ Convert bindings and calls only at expression sites. Escape literal keys
 beginning with @ by adding one @. Do not rewrite template paths, model
 paths or arbitrary model values. Strip returnType only from calls.
 Use the common @accessibility, @metadata and @checks properties.
+A Basic check condition must return a boolean or a validation result.
+Reject a top-level omochiMergeObjects when its operands cannot supply a
+single boolean valid property. A binding may supply that property at
+runtime. Empty merges remain valid in action inputs and function arguments.
 For Basic components, translate a static `isValid` result into a constant
 boolean check (`not` of the inverted result). Append one failing check per
 `validationErrors` message. Without `isValid`, an empty error list means
@@ -74,6 +109,14 @@ unit for deletions. Reject invalid indices before allocation. Validate a
 candidate before publishing or notifying. Reset only the changed local
 key and preserve drafts on other keys. Keep the v0.9 distinction between
 an absent value and an explicit null.
+
+Basic template expansion checks row keys and the composed segment depth of
+relative bindings against the candidate model. Paths may contain up to 127
+decoded segments, including any collection and row prefix. A Basic template
+graph may expand to at most 10,000 component occurrences, including the root,
+repeated references and references without definitions. Reject an oversized
+expansion regardless of the order of map keys. SDK reconciliation validates
+each emitted state in the chosen update order before advancing its diff baseline.
 
 ## Conformance
 

@@ -1,8 +1,15 @@
-import { checkResultHints } from './catalog.js';
-import { a2uiIdentifier, validCheckPattern } from '@omochi-ui/core/browser';
+import {
+  a2uiIdentifier,
+  basicCallKind,
+  basicArgumentRole,
+  isNonConditionCall,
+  validMetadata,
+  validCheckPattern,
+  validIndex,
+} from '@omochi-ui/core/browser';
 import type { WireSites } from './catalog.js';
 import { DeclarationError, ProtocolError } from './errors.js';
-import { BASIC_CATALOG } from './catalog.js';
+import { BASIC_CATALOG, checkResultHints } from './catalog.js';
 import { buttonContexts } from './expression.js';
 import type { JsonObject, JsonValue, NodeIR } from './types.js';
 
@@ -51,36 +58,6 @@ const strictExpressionSites = new Set([
   'expression-value',
 ]);
 
-function hasInvalidCall(
-  value: JsonValue,
-  catalog: string,
-  action = false,
-): boolean {
-  if (!value || typeof value !== 'object') return false;
-  if (
-    !Array.isArray(value) &&
-    isCall(
-      value,
-      definedEntries(value).map(([k]) => k),
-    )
-  ) {
-    if (
-      !action &&
-      (value.returnType === 'void' ||
-        (catalog === BASIC_V1 && value.call === 'openUrl'))
-    )
-      return true;
-    if (
-      value.call === 'omochiMergeObjects' &&
-      (!Array.isArray(value.args.objects) ||
-        value.args.objects.some((item) => invalidCheckHint(item, 'object')))
-    )
-      return true;
-    value = value.args;
-  }
-  return Object.values(value).some((item) => hasInvalidCall(item, catalog));
-}
-
 export function expression(value: JsonValue, scope?: IndexScope): JsonValue {
   if (Array.isArray(value)) return value.map((item) => expression(item, scope));
   if (!value || typeof value !== 'object') return value;
@@ -93,6 +70,24 @@ export function expression(value: JsonValue, scope?: IndexScope): JsonValue {
     const result: JsonObject = { '@call': value.call };
     result.args = fields(value.args, scope);
     if (keys.includes('catalogId')) result.catalogId = value.catalogId!;
+    if (
+      scope?.projectHints &&
+      value.call === 'omochiMergeObjects' &&
+      Array.isArray(value.args.objects)
+    ) {
+      // Include guaranteed keys at their own merge, retaining all argument reads.
+      for (const source of value.args.objects)
+        if (
+          record(source) &&
+          isCall(
+            source,
+            definedEntries(source).map(([key]) => key),
+          ) &&
+          scope.projectHints(source.call) &&
+          source.returnType === 'validationResult'
+        )
+          (result.args.objects as JsonValue[]).push({ valid: true });
+    }
     return result;
   }
   return Object.fromEntries(
@@ -165,6 +160,10 @@ const common = new Set([
 ]);
 export interface IndexScope {
   usesIndex: boolean;
+  rejectsRootCheck?: boolean;
+  hintedChecks?: JsonObject[];
+  projectHints?: (name: string) => boolean;
+  providers?: number;
   needsMerge?: boolean;
   children: string[];
   templates: string[];
@@ -207,6 +206,8 @@ export function validateIndexScopes(scopes: Map<string, IndexScope>): void {
     visited.add(id);
     if (scope.usesIndex)
       throw new DeclarationError('@index outside a template');
+    if (scope.rejectsRootCheck)
+      throw new DeclarationError('invalid root check condition');
     for (const child of scope.children) pending.push(child);
   }
 }
@@ -221,20 +222,7 @@ function validateCalls(
     if ('catalogId' in value && value.catalogId !== catalog)
       throw new DeclarationError('function catalog mismatch');
     if (value['@call'] === '@index' && !('catalogId' in value)) {
-      const args = value.args as JsonObject;
-      const offset = args.offset;
-      if (
-        Object.keys(args).some((k) => k !== 'offset') ||
-        ('offset' in args &&
-          !Number.isFinite(offset) &&
-          !(
-            offset &&
-            typeof offset === 'object' &&
-            !Array.isArray(offset) &&
-            (typeof offset['@path'] === 'string' ||
-              typeof offset['@call'] === 'string')
-          ))
-      )
+      if (!validIndex(value))
         throw new DeclarationError('invalid @index arguments');
       scope.usesIndex = true;
     } else if (!a2uiIdentifier.test(value['@call']))
@@ -252,98 +240,144 @@ function validateCalls(
   for (const item of Object.values(value)) validateCalls(item, catalog, scope);
 }
 
-// Basic formatters and @index may supply arguments, but the condition itself
-// must return a boolean or validation result regardless of IR hints.
-const nonConditionCalls = new Set([
-  'formatString',
-  'formatNumber',
-  'formatCurrency',
-  'formatDate',
-  'pluralize',
-]);
+type Role =
+  | 'action'
+  | 'value'
+  | 'condition'
+  | 'boolean'
+  | 'source'
+  | 'object'
+  | 'valid'
+  | 'length'
+  | 'number'
+  | 'numberOrString'
+  | 'array'
+  | 'url';
 
-const conditionCalls = new Set([
-  'and',
-  'or',
-  'not',
-  'required',
-  'regex',
-  'length',
-  'numeric',
-  'email',
-  'omochiMergeObjects',
-]);
-
-// Check extension hints before expression() strips returnType. Only a
-// shallow merge contributes keys to this particular validation result.
-function invalidCheckHint(
-  value: JsonValue | undefined,
-  role: 'condition' | 'source' | 'valid' | 'object' = 'condition',
-): boolean {
-  if (!record(value)) return role === 'source' || role === 'object';
+// Distinguish arbitrary object sources from validation result sources.
+function validateHints(
+  value: JsonValue,
+  catalog: string,
+  scope: IndexScope,
+  role: Role = 'value',
+): void {
+  if ((role === 'object' || role === 'source') && !record(value))
+    throw new DeclarationError('invalid merge operand');
+  if (Array.isArray(value)) {
+    for (const item of value) validateHints(item, catalog, scope);
+    return;
+  }
+  if (!record(value)) return;
+  const entries = definedEntries(value);
   if (
     !isCall(
       value,
-      definedEntries(value).map(([key]) => key),
+      entries.map(([key]) => key),
     )
+  ) {
+    for (const [key, item] of entries)
+      validateHints(
+        item,
+        catalog,
+        scope,
+        role === 'source' && key === 'valid' ? 'valid' : 'value',
+      );
+    return;
+  }
+  const { call: name, args, returnType } = value;
+  if (
+    role !== 'action' &&
+    (returnType === 'void' || (catalog === BASIC_V1 && name === 'openUrl'))
   )
-    return role === 'source' && invalidCheckHint(value.valid, 'valid');
-  if (value.call === 'omochiMergeObjects')
-    return (
-      role !== 'object' &&
-      (role === 'valid' ||
-        (Array.isArray(value.args.objects) &&
-          value.args.objects.some((item) => invalidCheckHint(item, 'source'))))
-    );
-  const hint = value.call === '@index' ? 'number' : value.returnType;
-  if (role === 'object')
-    return (
-      hint === 'string' ||
-      hint === 'number' ||
-      hint === 'array' ||
-      hint === 'boolean'
-    );
-  if (conditionCalls.has(value.call)) return false;
-  return (
-    hint === 'number' ||
-    hint === 'string' ||
-    hint === 'array' ||
-    (role === 'source' && hint === 'boolean') ||
-    (role === 'valid' && (hint === 'object' || hint === 'validationResult'))
-  );
+    throw new DeclarationError('void call outside Action.functionCall');
+  if (
+    role === 'condition' &&
+    returnType !== undefined &&
+    !checkResultHints.some((hint) => hint === returnType) &&
+    !(name === 'omochiMergeObjects' && returnType === 'object')
+  )
+    throw new DeclarationError('invalid function return type');
+  if (name === 'omochiMergeObjects') {
+    if (Object.keys(args).length !== 1 || !Array.isArray(args.objects))
+      throw new DeclarationError('invalid merge objects arguments');
+    const sourceRole =
+      role === 'condition' ||
+      role === 'source' ||
+      (catalog === BASIC_V1 && role === 'boolean')
+        ? 'source'
+        : 'object';
+    for (const source of args.objects)
+      validateHints(source, catalog, scope, sourceRole);
+    return;
+  }
+  for (const [key, item] of Object.entries(args)) {
+    const expected =
+      catalog === BASIC_V1 || name === '@index'
+        ? basicArgumentRole(name, key)
+        : 'value';
+    if (expected === 'boolean' && key === 'values' && Array.isArray(item)) {
+      for (const operand of item)
+        validateHints(operand, catalog, scope, 'boolean');
+    } else validateHints(item, catalog, scope, expected);
+  }
+  if (name !== '@index' && catalog === BASIC_V1 && basicCallKind(name)) return;
+  const hint = name === '@index' ? 'number' : returnType;
+  const source = role === 'source' || role === 'object';
+  if (
+    (role === 'url' &&
+      hint !== undefined &&
+      hint !== 'string' &&
+      hint !== 'any') ||
+    (role === 'number' && hint === 'string') ||
+    ((role === 'number' || role === 'numberOrString') &&
+      (hint === 'boolean' ||
+        hint === 'object' ||
+        hint === 'validationResult' ||
+        hint === 'array')) ||
+    (role === 'array' &&
+      (hint === 'boolean' ||
+        hint === 'object' ||
+        hint === 'validationResult' ||
+        hint === 'number' ||
+        hint === 'string')) ||
+    ((role === 'condition' || source || role === 'valid') &&
+      (hint === 'string' || hint === 'number' || hint === 'array')) ||
+    (source && hint === 'boolean') ||
+    (role === 'valid' && (hint === 'object' || hint === 'validationResult')) ||
+    (role === 'length' &&
+      (hint === 'number' ||
+        hint === 'boolean' ||
+        hint === 'object' ||
+        hint === 'validationResult'))
+  )
+    throw new DeclarationError('invalid function return type');
+  if (
+    (role === 'source' || (catalog === BASIC_V1 && role === 'object')) &&
+    hint === 'validationResult'
+  )
+    scope.providers = (scope.providers ?? 0) + 1;
 }
 
-// Only direct operands supply keys. A binding or extension is resolved at runtime.
-function maySupplyValid(value: JsonValue): boolean {
-  if (!record(value)) return false;
-  const keys = definedEntries(value).map(([key]) => key);
-  if (isCall(value, keys))
-    return (
-      value.call !== 'omochiMergeObjects' ||
-      (Array.isArray(value.args.objects) &&
-        value.args.objects.some(maySupplyValid))
-    );
-  return (
-    keys.includes('valid') ||
-    (keys.length === 1 && typeof value.path === 'string')
-  );
-}
-
-function validateCheckCall(value: JsonValue, catalog: string): void {
+function validateCheckCall(
+  value: JsonValue,
+  catalog: string,
+  scope: IndexScope,
+): void {
   if (
     record(value) &&
-    typeof value.call === 'string' &&
-    (value.call === '@index' ||
-      (value.call === 'omochiMergeObjects' && !maySupplyValid(value)) ||
-      (value.returnType !== undefined &&
-        !checkResultHints.some((hint) => hint === value.returnType) &&
-        !(
-          value.call === 'omochiMergeObjects' && value.returnType === 'object'
-        )) ||
-      (catalog === BASIC_V1 &&
-        (nonConditionCalls.has(value.call) || invalidCheckHint(value))))
+    isNonConditionCall(value['@call'], value.args, {
+      basic: catalog === BASIC_V1,
+    })
   )
     throw new DeclarationError('invalid check condition return type');
+  if (
+    record(value) &&
+    isNonConditionCall(value['@call'], value.args, {
+      atRoot: true,
+      basic: catalog === BASIC_V1,
+    })
+  )
+    scope.rejectsRootCheck = true;
 }
 
 // The builder is version independent. Visit the very same expression sites as
@@ -428,7 +462,7 @@ export function properties(
       typeof value.path === 'string';
     const call = object && isCall(value, keys);
     if (call && custom.get(path + '.~5') === 'check-condition')
-      validateCheckCall(value, catalog);
+      validateHints(value, catalog, { ...scope }, 'condition');
     if (kind && strictExpressionSites.has(kind)) {
       if (!object) {
         if (
@@ -481,11 +515,9 @@ export function properties(
       typeof value === 'object' &&
       !Array.isArray(value)
     ) {
-      if (
-        !capabilitiesOnly &&
-        Object.values(value).some((item) => hasInvalidCall(item, catalog))
-      )
-        throw new DeclarationError('invalid call in action context');
+      if (!capabilitiesOnly)
+        for (const item of Object.values(value))
+          validateHints(item, catalog, scope);
       if (!capabilitiesOnly) checkBindings(path, value);
       const result = fields(value, scope);
       if (capabilitiesOnly) return result;
@@ -501,11 +533,6 @@ export function properties(
       (catalog === BASIC_V1 && dynamic.has(site))
     ) {
       if (capabilitiesOnly) return expression(value, scope);
-      if (
-        path === '@checks.*.condition' ||
-        (path === 'checks.*.condition' && !custom.has('checks'))
-      )
-        validateCheckCall(value, catalog);
       // Generated Action sites pair functionCall with an event context.
       const action =
         catalog === BASIC_V1
@@ -514,36 +541,50 @@ export function properties(
             custom.get(
               path.slice(0, -'.functionCall'.length) + '.event.context',
             ) === 'fields';
-      if (
-        catalog === BASIC_V1 &&
-        value &&
-        typeof value === 'object' &&
-        !Array.isArray(value) &&
-        isCall(
-          value,
-          definedEntries(value).map(([key]) => key),
-        )
-      ) {
-        const hint = value.returnType;
-        if (
-          (site === 'Slider.value' &&
-            (hint === 'boolean' ||
-              hint === 'object' ||
-              hint === 'validationResult' ||
-              hint === 'array')) ||
-          (site === 'ChoicePicker.value' &&
-            (hint === 'boolean' ||
-              hint === 'object' ||
-              hint === 'validationResult' ||
-              hint === 'number' ||
-              hint === 'string'))
-        )
-          throw new DeclarationError('invalid function return type');
+      const check =
+        custom.get(path + '.~5') === 'check-condition' ||
+        path === '@checks.*.condition' ||
+        (path === 'checks.*.condition' && !custom.has('checks'));
+      let role: Role = 'value';
+      if (action) role = 'action';
+      else if (check) role = 'condition';
+      else if (
+        site === 'CheckBox.value' ||
+        path === '@accessibility.hidden' ||
+        path === 'accessibility.hidden'
+      )
+        role = 'boolean';
+      else if (catalog === BASIC_V1 && site === 'Slider.value') role = 'number';
+      else if (catalog === BASIC_V1 && site === 'ChoicePicker.value')
+        role = 'array';
+      const before = scope.providers;
+      validateHints(value, catalog, scope, role);
+      let projected: JsonObject | undefined;
+      if (before !== scope.providers) {
+        const projection: IndexScope = {
+          usesIndex: false,
+          children: [],
+          templates: [],
+          projectHints: (name) =>
+            catalog === BASIC_V1
+              ? !basicCallKind(name)
+              : name !== 'omochiMergeObjects',
+        };
+        projected = expression(value, projection) as JsonObject;
+        // A merge in an ordinary argument needs unique keys but need not supply valid.
+        if (catalog === BASIC_V1)
+          (scope.hintedChecks ??= []).push(
+            role === 'condition' || role === 'boolean'
+              ? projected
+              : {
+                  '@call': 'omochiMergeObjects',
+                  args: { objects: [{ valid: true, expression: projected }] },
+                },
+          );
       }
-      if (hasInvalidCall(value, catalog, action))
-        throw new DeclarationError('invalid expression call');
       checkBindings(path, value);
       const result = expression(value, scope);
+      if (check) validateCheckCall(projected ?? result, catalog, scope);
       validateCalls(result, catalog, scope);
       return result;
     }
@@ -575,7 +616,8 @@ export function properties(
       encode(segment(name), value);
     return props;
   }
-  return Object.fromEntries(
+  const providers = scope.providers;
+  const encoded = Object.fromEntries(
     definedEntries(props).map(([name, value]) => {
       if (name === '@catalogId' && value !== catalog)
         throw new DeclarationError('component catalog mismatch');
@@ -599,21 +641,43 @@ export function properties(
       ];
     }),
   );
+  if (
+    providers !== scope.providers &&
+    catalog === BASIC_V1 &&
+    component === 'Button' &&
+    record(props.action) &&
+    record(props.action.event)
+  ) {
+    const { context, userMessage } = props.action.event;
+    const projection: IndexScope = {
+      usesIndex: false,
+      children: [],
+      templates: [],
+      projectHints: (name) => !basicCallKind(name),
+    };
+    const values = record(context)
+      ? definedEntries(context).map(([, value]) =>
+          expression(value, projection),
+        )
+      : [];
+    if (
+      record(userMessage) &&
+      isCall(
+        userMessage,
+        definedEntries(userMessage).map(([key]) => key),
+      )
+    )
+      values.push(expression(userMessage, projection));
+    (scope.hintedChecks ??= []).push({
+      '@call': 'omochiMergeObjects',
+      args: { objects: [{ valid: true, values }] },
+    });
+  }
+  return encoded;
 }
 
 function record(v: JsonValue | undefined): v is JsonObject {
   return !!v && typeof v === 'object' && !Array.isArray(v);
-}
-function validMetadata(v: JsonValue | undefined) {
-  return (
-    record(v) &&
-    Object.keys(v).every((k) => k === 'extensions') &&
-    (!('extensions' in v) ||
-      (record(v.extensions) &&
-        Object.keys(v.extensions).every((k) =>
-          /^[\p{XID_Start}_]\p{XID_Continue}*$/u.test(k),
-        )))
-  );
 }
 function dynamicValue(v: JsonValue | undefined) {
   return (
@@ -702,6 +766,13 @@ export function validateInputLiteral(component: string, value: unknown) {
 }
 
 export function basic(component: string, props: JsonObject): void {
+  // Web Core rejects null expressions. A missing input resolves to null.
+  if (component === 'Button') {
+    const action = props.action as JsonObject | undefined;
+    const event = action?.event as JsonObject | undefined;
+    const context = event?.context as JsonObject | undefined;
+    if (context?.input === null) delete context.input;
+  }
   function extension(key: string, value: JsonValue) {
     if (!Object.hasOwn(props, '@metadata')) props['@metadata'] = {};
     const metadata = props['@metadata'];

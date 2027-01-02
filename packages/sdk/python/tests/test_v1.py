@@ -2,17 +2,26 @@ import json
 import unittest
 from contextlib import ExitStack
 from copy import deepcopy
+from decimal import Decimal
 from enum import IntEnum, StrEnum
 from pathlib import Path
 from typing import Any, TypedDict
 
-from omochi_ui import BASIC_CATALOG, MERGE_OBJECTS_CAPABILITY, UI, merge_objects, schema
+from omochi_ui import (
+    BASIC_CATALOG,
+    MERGE_OBJECTS_CAPABILITY,
+    STANDARD_CATALOG,
+    UI,
+    merge_objects,
+    schema,
+)
 from omochi_ui.catalog import Catalog
 from omochi_ui.errors import CapabilityError, DeclarationError
 from omochi_ui.expression import Expr
 from omochi_ui.ir import Declaration, Node, Slot
 from omochi_ui.reconcile import Reconciler
-from omochi_ui.v1 import component_id, expression
+from omochi_ui.snapshot import A2uiSnapshot
+from omochi_ui.v1 import _can_supply, component_id, expression
 
 
 def fixture(name: str) -> Any:
@@ -139,6 +148,7 @@ class WireTests(unittest.TestCase):
             ("Badge", "action.event.context", "fields"),
             ("Badge", "children", "children"),
             ("Badge", "dynamic", "expression"),
+            ("Badge", "catalogId", "literal"),
             ("Badge", "binding", "binding"),
             ("Badge", "nullableBinding", "nullable-binding"),
             ("Badge", "wrapped", "expression"),
@@ -333,6 +343,28 @@ class WireTests(unittest.TestCase):
         )
         self.assertEqual(r.render(declaration), [])
 
+    def test_merge_conflict_skips_unrelated_provider_choices(self) -> None:
+        # Every group needs exactly one provider. Only 0 can satisfy the
+        # triangle, even when the earlier groups have many alternatives.
+        groups = [[i, 0, i + 2] for i in range(8, 80, 4)]
+        groups.extend([[2, 0, 4], [2, 0, 6], [4, 0, 6]])
+        visits = 0
+
+        class Implications(list[int]):
+            def __iter__(self):
+                nonlocal visits
+                visits += 1
+                return super().__iter__()
+
+        edges = [Implications() for _ in range(80)]
+        for group in groups:
+            for path in group:
+                edges[path].extend(peer ^ 1 for peer in group if peer != path)
+        for order in (groups, groups[::-1]):
+            visits = 0
+            self.assertTrue(_can_supply(edges, order))
+            self.assertLess(visits, 4 * len(groups))
+
     def test_check_merges_require_capability_and_preserve_message(self) -> None:
         class Copy(StrEnum):
             MISSING = "Name required"
@@ -501,3 +533,953 @@ class WireTests(unittest.TestCase):
             self.assertEqual(
                 messages[1]["updateComponents"]["components"], case["expected"]
             )
+
+    def test_tuple_replay_and_combined_depth(self) -> None:
+        snapshot = A2uiSnapshot()
+        rows = ({"n": 1},)
+        create = fixture("snapshot")["messages"][0]
+        create["createSurface"]["dataModel"] = {"rows": rows}
+        snapshot.apply(create)
+        rows[0]["n"] = 42
+        first = snapshot.messages()[-1]["updateDataModel"]["value"]["rows"]
+        self.assertEqual(first, [{"n": 1}])
+        first[0]["n"] = 75
+        self.assertEqual(
+            snapshot.messages()[-1]["updateDataModel"]["value"]["rows"], [{"n": 1}]
+        )
+
+        ir = fixture("basic")["declaration"]
+        r = Reconciler(version="1.0")
+
+        def render(data: dict[str, Any]) -> Any:
+            return r.render(
+                Declaration("main", ir["catalogId"], node(ir["root"]), data)
+            )
+
+        render({"z": 0})
+        deep: Any = 0
+        for _ in range(124):
+            deep = {"child": deep}
+        with self.assertRaisesRegex(DeclarationError, "depth"):
+            render({"a": deep, "z": 1})
+        self.assertEqual(
+            [m["updateDataModel"]["path"] for m in render({"a": 1, "z": 1})],
+            ["/a", "/z"],
+        )
+
+    def test_generation_metadata(self) -> None:
+        snapshot = A2uiSnapshot()
+        case = fixture("snapshot")["generations"]
+        for message in case["messages"]:
+            snapshot.apply(message)
+        self.assertEqual(snapshot.messages(), case["replay"])
+
+    def test_replay_depth(self) -> None:
+        def nested(depth: int) -> Any:
+            value: Any = 1
+            for _ in range(depth):
+                value = {"a": value}
+            return value
+
+        create = {"surfaceId": "s", "catalogId": "custom"}
+
+        def message(component: bool, inline: bool, depth: int) -> dict[str, Any]:
+            if component:
+                node = {"id": "root", "component": "Panel", "payload": nested(depth)}
+                body: dict[str, Any] = {"components": [node]}
+            elif inline:
+                body = {"dataModel": nested(depth)}
+            else:
+                body = {"path": "/a" * depth, "value": 1}
+            if inline:
+                return {"version": "1.0", "createSurface": {**create, **body}}
+            kind = "updateComponents" if component else "updateDataModel"
+            return {"version": "1.0", kind: {"surfaceId": "s", **body}}
+
+        for component, limit in [(False, 124), (True, 122)]:
+            for inline in [True, False]:
+                snapshot = A2uiSnapshot()
+                if not inline:
+                    snapshot.apply({"version": "1.0", "createSurface": create})
+                before = snapshot.messages()
+                with self.assertRaisesRegex(ValueError, "depth"):
+                    snapshot.apply(message(component, inline, limit + 1))
+                self.assertEqual(snapshot.messages(), before)
+                snapshot.apply(message(component, inline, limit))
+                self.assertEqual(len(snapshot.messages()), 2)
+
+    def test_static_custom_fields(self) -> None:
+        snapshot = A2uiSnapshot()
+        components = [
+            {
+                "component": "Inspector",
+                "id": "root",
+                "catalogId": "other",
+                "payload": {"@call": "marker", "catalogId": "other"},
+            }
+        ]
+        snapshot.apply(
+            {
+                "version": "1.0",
+                "createSurface": {
+                    "surfaceId": "s",
+                    "catalogId": "custom",
+                    "components": components,
+                },
+            }
+        )
+        self.assertEqual(
+            snapshot.messages()[1]["updateComponents"]["components"], components
+        )
+
+    def test_component_depth_rejection_does_not_advance_data(self) -> None:
+        reconciler = Reconciler(version="1.0")
+        snapshot = A2uiSnapshot()
+
+        def render(depth: int, z: int) -> list[dict[str, Any]]:
+            detail: Any = "hi"
+            for _ in range(depth):
+                detail = [detail]
+            props = {"text": "label", "metadata": {"extensions": {"detail": detail}}}
+            return reconciler.render(
+                Declaration(
+                    "main",
+                    fixture("basic")["declaration"]["catalogId"],
+                    Node("root", "Text", props),
+                    {"z": z},
+                )
+            )
+
+        for message in render(0, 0):
+            snapshot.apply(message)
+        with self.assertRaisesRegex(DeclarationError, "replay depth"):
+            render(121, 1)
+        retry = render(0, 1)
+        self.assertEqual(len(retry), 1)
+        self.assertEqual(retry[0]["updateDataModel"]["value"], 1)
+        for message in retry + render(120, 2):
+            snapshot.apply(message)
+        self.assertEqual(snapshot.messages()[-1]["updateDataModel"]["value"]["z"], 2)
+
+    def test_rejected_name_preserves_unsent_data(self) -> None:
+        r = Reconciler(version="1.0")
+        d = Declaration("main", "urn:test", Node("root", "Panel"), {"z": 0})
+        snapshot = A2uiSnapshot()
+        for message in r.render(d):
+            snapshot.apply(message)
+        d.data["z"] = 1
+        for name in ("Surface", "bad-name"):
+            d.root.component = name
+            with self.assertRaises(DeclarationError):
+                r.render(d)
+        d.root.component = "Panel"
+        for message in r.render(d):
+            snapshot.apply(message)
+        self.assertEqual(snapshot.messages()[-1]["updateDataModel"]["value"]["z"], 1)
+
+    def test_explicit_any_return_hint_does_not_restrict_a_url(self) -> None:
+        root = node(fixture("snapshot")["unknownUrlRoot"])
+        messages = Reconciler(version="1.0").render(
+            Declaration("main", STANDARD_CATALOG, root, {})
+        )
+        root = next(
+            c
+            for c in messages[1]["updateComponents"]["components"]
+            if c["id"] == "root"
+        )
+        self.assertEqual(
+            root["action"]["functionCall"]["args"]["url"],
+            {"@call": "myCheck", "args": {"value": "x"}},
+        )
+
+    def test_rejected_basic_declaration_preserves_unsent_data(self) -> None:
+        r = Reconciler({"omochi.mergeObjects/1"}, version="1.0")
+        case = fixture("snapshot")
+        root = node(case["mergedRoot"])
+        d = Declaration("main", STANDARD_CATALOG, root, {"n": 0})
+        with self.assertRaises(CapabilityError):
+            Reconciler(version="1.0").render(d)
+        r.render(d)
+        d.data["n"] = 1
+        for invalid in case["invalidRoots"]:
+            d.root = node(invalid)
+            with self.subTest(invalid=invalid), self.assertRaises(DeclarationError):
+                r.render(d)
+        d.root = root
+        self.assertEqual(
+            r.render(d),
+            [
+                {
+                    "version": "1.0",
+                    "updateDataModel": {"surfaceId": "main", "path": "/n", "value": 1},
+                }
+            ],
+        )
+
+    def test_basic_number_arguments_accept_numeric_subclasses(self) -> None:
+        class Level(IntEnum):
+            MID = 2
+
+        class Ratio(float):
+            pass
+
+        def render(value: Any) -> Any:
+            ui = UI("main", BASIC_CATALOG, lambda *_: "unused")
+            ui.text(
+                {
+                    "call": "formatNumber",
+                    "args": {"value": value},
+                    "returnType": "string",
+                }
+            )
+            messages = Reconciler(version="1.0").render(ui.build())
+            return messages[1]["updateComponents"]["components"][0]["text"]["args"][
+                "value"
+            ]
+
+        self.assertEqual(render(Level.MID), 2)
+        self.assertEqual(render(Ratio(1.5)), 1.5)
+        for invalid in (True, 10**309, float("nan"), float("inf"), -float("inf")):
+            with self.subTest(invalid=invalid), self.assertRaises(DeclarationError):
+                render(invalid)
+
+    def test_index_scope_follows_every_ordinary_path(self) -> None:
+        case = fixture("snapshot")
+        scope = case["indexScope"]
+        create = case["messages"][0]["createSurface"]
+        snapshot = A2uiSnapshot()
+
+        def initial(components: list[Any]) -> dict[str, Any]:
+            return {
+                "version": "1.0",
+                "createSurface": {**create, "components": components},
+            }
+
+        def update(components: list[Any]) -> None:
+            snapshot.apply(
+                {
+                    "version": "1.0",
+                    "updateComponents": {"surfaceId": "main", "components": components},
+                }
+            )
+
+        snapshot.apply(initial(scope["initial"]))
+        replay = snapshot.messages()
+        for node in scope["invalid"]:
+            nodes = [node if v["id"] == node["id"] else v for v in scope["initial"]]
+            with self.assertRaises(ValueError):
+                A2uiSnapshot().apply(initial(nodes))
+            with self.assertRaises(ValueError):
+                update([node])
+            self.assertEqual(snapshot.messages(), replay)
+        update(scope["corrected"])
+
+    def test_basic_cycles_use_the_entire_batch(self) -> None:
+        case = fixture("snapshot")
+        graph = case["graph"]
+        snapshot = A2uiSnapshot()
+        create = case["messages"][0]["createSurface"]
+
+        def apply(nodes: list[Any], *, inline: bool = False) -> None:
+            kind = "createSurface" if inline else "updateComponents"
+            body = create if inline else {"surfaceId": "main"}
+            snapshot.apply({"version": "1.0", kind: {**body, "components": nodes}})
+
+        with self.assertRaises(ValueError):
+            apply([graph["initial"][1], *graph["cycle"]], inline=True)
+        apply(graph["initial"], inline=True)
+        replay = snapshot.messages()
+        with self.assertRaises(ValueError):
+            apply(graph["cycle"])
+        self.assertEqual(snapshot.messages(), replay)
+        apply(graph["reversed"])
+        self.assertEqual(
+            snapshot.messages()[1]["updateComponents"]["components"],
+            [graph["initial"][0], *reversed(graph["reversed"])],
+        )
+
+    def test_nonfinite_data_does_not_commit_a_local_reset(self) -> None:
+        r = Reconciler(version="1.0")
+        d = Declaration(
+            "main", STANDARD_CATALOG, Node("root", "Text", {"text": "A"}), {}
+        )
+        snapshot = A2uiSnapshot()
+
+        def render(initial: Any, reset: int) -> list[dict[str, Any]]:
+            d.locals = {"amount": {"initial": initial, "resetKey": reset}}
+            return r.render(d)
+
+        with self.assertRaises(DeclarationError):
+            render([float("inf")], 0)
+        d.data = {"x": 0}
+        for m in render(1, 0):
+            snapshot.apply(m)
+        d.data["x"] = 1
+        with self.assertRaises(DeclarationError):
+            render(float("nan"), 0)
+        (patch,) = render(2, 0)
+        self.assertEqual(patch["updateDataModel"]["path"], "/x")
+        snapshot.apply(patch)
+        replay = snapshot.messages()
+        for initial in (
+            float("inf"),
+            -float("inf"),
+            float("nan"),
+            {"nested": [float("inf")]},
+        ):
+            with self.assertRaises(DeclarationError):
+                render(initial, 1)
+            with self.assertRaises(ValueError):
+                snapshot.apply(
+                    {
+                        "version": "1.0",
+                        "updateDataModel": {
+                            "surfaceId": "main",
+                            "path": "/$local/amount",
+                            "value": initial,
+                        },
+                    }
+                )
+            self.assertEqual(snapshot.messages(), replay)
+        self.assertEqual(
+            render(2, 1),
+            [
+                {
+                    "version": "1.0",
+                    "updateDataModel": {
+                        "surfaceId": "main",
+                        "path": "/$local/amount",
+                        "value": 2,
+                    },
+                }
+            ],
+        )
+
+    def test_invalid_call_preserves_unsent_data(self) -> None:
+        case = fixture("snapshot")
+        ir = fixture("basic")["declaration"]
+        root = node(ir["root"])
+        r = Reconciler({"omochi.mergeObjects/1"}, version="1.0")
+        d = Declaration("main", ir["catalogId"], root, {"counter": 0})
+        snapshot = A2uiSnapshot()
+        for message in r.render(d):
+            snapshot.apply(message)
+        d.data["counter"] = 1
+        context = root.slots[0].nodes[-1].props["action"]["event"]["context"]
+        for value in case["invalidInputs"]:
+            context["input"] = value
+            with self.assertRaises(DeclarationError):
+                r.render(d)
+        context["input"] = case["retryInput"]
+        for message in r.render(d):
+            snapshot.apply(message)
+        self.assertEqual(
+            snapshot.messages()[-1]["updateDataModel"]["value"]["counter"], 1
+        )
+
+    def test_template_path_key_lengths(self) -> None:
+        case = fixture("snapshot")
+        nodes = {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "main",
+                "components": [
+                    {
+                        "id": "root",
+                        "component": "Column",
+                        "children": {"path": "/rows", "componentId": "inner"},
+                    },
+                    {
+                        "id": "inner",
+                        "component": "Column",
+                        "children": {"path": "items", "componentId": "leaf"},
+                    },
+                    {"id": "leaf", "component": "Text", "text": "Leaf"},
+                ],
+            },
+        }
+        for entry in case["templatePathKeyLengths"]:
+            data = {"rows": {"あ" * entry["length"]: {"items": [{}]}}}
+            model = {
+                "version": "1.0",
+                "updateDataModel": {"surfaceId": "main", "path": "/", "value": data},
+            }
+            for initial, update in ((nodes, model), (model, nodes)):
+                with self.subTest(entry=entry, kind=next(reversed(update))):
+                    snapshot = A2uiSnapshot()
+                    snapshot.apply(case["messages"][0])
+                    snapshot.apply(initial)
+                    before = snapshot.messages()
+                    if entry["accepted"]:
+                        snapshot.apply(update)
+                    else:
+                        with self.assertRaisesRegex(
+                            ValueError, "resolved template path"
+                        ):
+                            snapshot.apply(update)
+                        self.assertEqual(snapshot.messages(), before)
+
+    def test_resolved_template_bindings_and_expansion_limit(self) -> None:
+        case = fixture("snapshot")
+
+        def check(leaf: dict[str, Any], rows: Any, accepted: bool) -> None:
+            snapshot = A2uiSnapshot()
+            snapshot.apply(case["messages"][0])
+            snapshot.apply(
+                {
+                    "version": "1.0",
+                    "updateComponents": {
+                        "surfaceId": "main",
+                        "components": [
+                            {
+                                "id": "root",
+                                "component": "Column",
+                                "children": {"path": "/rows", "componentId": "leaf"},
+                            },
+                            leaf,
+                        ],
+                    },
+                }
+            )
+            before = snapshot.messages()
+            update = {
+                "version": "1.0",
+                "updateDataModel": {
+                    "surfaceId": "main",
+                    "path": "/rows",
+                    "value": rows,
+                },
+            }
+            if accepted:
+                snapshot.apply(update)
+            else:
+                with self.assertRaisesRegex(
+                    ValueError,
+                    "resolved (binding|template) path|template expansion limit",
+                ):
+                    snapshot.apply(update)
+                self.assertEqual(snapshot.messages(), before)
+
+        for entry in case["templateBindingDepths"]:
+            path = ("/" if entry["absolute"] else "") + "/".join(
+                ["x"] * entry["segments"]
+            )
+            check(
+                {
+                    "id": "leaf",
+                    "component": "TextField",
+                    "label": "Row",
+                    "value": {"@path": path},
+                },
+                [{}],
+                entry["accepted"],
+            )
+        for entry in case["templateTraversal"]:
+            data = {str(i): None for i in range(entry["rows"])}
+            if entry["unsafeKey"]:
+                data["constructor"] = None
+            check(
+                {"id": "leaf", "component": "Text", "text": "row"},
+                data,
+                entry["accepted"],
+            )
+
+    def test_render_validates_template_update_order_before_advancing_baseline(
+        self,
+    ) -> None:
+        lengths = fixture("snapshot")["templatePathKeyLengths"]
+        invalid = next(entry["length"] for entry in lengths if not entry["accepted"])
+        root = Node("root", "Text", {"text": "before"})
+        oversized = {"あ" * invalid: "tea"}
+        declaration = Declaration(
+            "main", STANDARD_CATALOG, root, {"rows": oversized, "other": oversized}
+        )
+        reconciler = Reconciler(version="1.0")
+        snapshot = A2uiSnapshot()
+        for message in reconciler.render(declaration):
+            snapshot.apply(message)
+        declaration.root = Node(
+            "root",
+            "List",
+            {},
+            [
+                Slot(
+                    "/children",
+                    "template",
+                    [Node("leaf", "Text", {"text": "row"})],
+                    "/rows",
+                )
+            ],
+        )
+        for _ in range(2):
+            with self.assertRaisesRegex(DeclarationError, "resolved template path"):
+                reconciler.render(declaration)
+        declaration.data = {"rows": ["tea"], "other": oversized}
+        updates = reconciler.render(declaration)
+        self.assertEqual(len(updates), 2)
+        self.assertIn("updateDataModel", updates[0])
+        for message in updates:
+            snapshot.apply(message)
+        declaration.root.slots[0].data_path = "/other"
+        declaration.data = {"rows": oversized, "other": ["coffee"]}
+        transition = reconciler.render(declaration)
+        self.assertEqual(len(transition), 3)
+        self.assertEqual(transition[0]["updateDataModel"]["path"], "/other")
+        self.assertIn("updateComponents", transition[1])
+        self.assertEqual(transition[2]["updateDataModel"]["path"], "/rows")
+        for message in transition:
+            snapshot.apply(message)
+        self.assertEqual(reconciler.render(declaration), [])
+        declaration.root.slots[0].data_path = "/rows"
+        declaration.data = {"rows": ["tea"], "other": oversized}
+        reverse = reconciler.render(declaration)
+        self.assertEqual(reverse[0]["updateDataModel"]["path"], "/rows")
+        self.assertIn("updateComponents", reverse[1])
+        self.assertEqual(reverse[2]["updateDataModel"]["path"], "/other")
+        for message in reverse:
+            snapshot.apply(message)
+        self.assertEqual(reconciler.render(declaration), [])
+
+    def test_local_tuple_replays_as_array(self) -> None:
+        r = Reconciler(version="1.0")
+        d = Declaration(
+            "main",
+            STANDARD_CATALOG,
+            Node("root", "Text", {"text": "Loading"}),
+            {},
+            locals={"rows": {"initial": tuple(range(100)), "resetKey": 1}},
+        )
+        r.render(d)
+        leaf = Node("leaf", "Text", {"text": "row"})
+        for key in ["inner", "root"]:
+            leaf = Node(
+                key, "List", {}, [Slot("/children", "template", [leaf], "/$local/rows")]
+            )
+        d.root = leaf
+        for _ in range(2):
+            with self.assertRaisesRegex(DeclarationError, "expansion limit"):
+                r.render(d)
+
+    def test_retry_independent_template_patch(self) -> None:
+        case = fixture("snapshot")["templateBacktrack"]
+
+        def rows(key: str, path: str) -> Node:
+            return Node(
+                key,
+                "List",
+                {},
+                [
+                    Slot(
+                        "/children",
+                        "template",
+                        [Node(key + "text", "Text", {"text": "row"})],
+                        path,
+                    )
+                ],
+            )
+
+        b = rows("b", "/b/0/old")
+        root = Node(
+            "root",
+            "Column",
+            {},
+            [
+                Slot(
+                    "/children",
+                    "list",
+                    [rows("a", case["path"]), b, node(case["sibling"])],
+                )
+            ],
+        )
+        d = Declaration(
+            "main",
+            STANDARD_CATALOG,
+            root,
+            {
+                "d": [],
+                "a": {"rows": []},
+                "b": [{"old": [], "new": [None] * case["full"]}],
+            },
+        )
+        d.data.update({f"c{i}": 0 for i in range(case["scalars"])})
+        r = Reconciler(version="1.0")
+        snapshot = A2uiSnapshot()
+        for message in r.render(d):
+            snapshot.apply(message)
+        b.slots[0].data_path = "/b/0/new"
+        d.data = {
+            "d": [],
+            **{f"c{i}": 1 for i in range(case["scalars"])},
+            **{f"new{i}": 1 for i in range(case["scalars"])},
+            "a": {
+                "rows": [None] * case["half"],
+                **{f"x{i}": i for i in range(case["scalars"])},
+            },
+            "b": [{"old": [None] * case["half"], "new": []}],
+        }
+        for message in r.render(d):
+            snapshot.apply(message)
+        self.assertEqual(r.render(d), [])
+
+    def test_backtrack_through_whole_model_template(self) -> None:
+        def rows(key: str, path: str, child: Node) -> Node:
+            return Node(key, "List", {}, [Slot("/children", "template", [child], path)])
+
+        case = fixture("snapshot")["templateBacktrack"]
+        leaf = rows("inner", "old", Node("text", "Text", {"text": "row"}))
+        root = rows("root", ".", rows("middle", ".", leaf))
+        d = Declaration(
+            "main",
+            STANDARD_CATALOG,
+            root,
+            {"a": [], "b": [{"old": [], "new": [None] * case["wholeModel"]}]},
+        )
+        r = Reconciler(version="1.0")
+        replay = A2uiSnapshot()
+        for message in r.render(d):
+            replay.apply(message)
+        leaf.slots[0].data_path = "new"
+        d.data = {
+            "a": [{"old": [None] * case["half"], "new": [None] * case["half"]}],
+            "b": [{"old": [None] * case["half"], "new": []}],
+        }
+        for message in r.render(d):
+            replay.apply(message)
+        self.assertEqual(r.render(d), [])
+
+    def test_render_orders_component_prefixes_and_template_capacity(self) -> None:
+        case = fixture("snapshot")["templateTransition"]
+        leaf = Node("leaf", "Text", {"text": "row"})
+        inner = Node(
+            "inner", "List", {}, [Slot("/children", "template", [leaf], "/few")]
+        )
+        root = Node(
+            "root", "List", {}, [Slot("/children", "template", [inner], "/many")]
+        )
+        declaration = Declaration(
+            "main",
+            STANDARD_CATALOG,
+            root,
+            {
+                "many": [None] * case["outer"],
+                "few": [None] * case["inner"],
+            },
+        )
+        reconciler = Reconciler(version="1.0")
+        snapshot = A2uiSnapshot()
+        for message in reconciler.render(declaration):
+            snapshot.apply(message)
+        root.slots[0].data_path = "/few"
+        inner.slots[0].data_path = "/many"
+        (batch,) = reconciler.render(declaration)
+        updates = batch["updateComponents"]["components"]
+        self.assertEqual(updates[0]["id"], "root")
+        for node in updates:
+            snapshot.apply(
+                {
+                    "version": "1.0",
+                    "updateComponents": {"surfaceId": "main", "components": [node]},
+                }
+            )
+        declaration.root = Node(
+            "root",
+            "Column",
+            {"children": ["leaf"] * (case["maxChildren"] + 1)},
+            [Slot("/children/0", "single", [leaf])],
+        )
+        for candidate in (reconciler, Reconciler(version="1.0")):
+            with self.assertRaisesRegex(DeclarationError, "expansion limit"):
+                candidate.render(declaration)
+        declaration.root.props["children"].pop()
+        for message in reconciler.render(declaration):
+            snapshot.apply(message)
+
+        declaration.root = Node(
+            "root", "List", {}, [Slot("/children", "template", [leaf], "/rows")]
+        )
+        rows = {f"row{k}": 1 for k in range(case["maxChildren"] - 1)}
+        declaration.data = {"rows": {**rows, case["oldRow"]: 1}}
+        for message in reconciler.render(declaration):
+            snapshot.apply(message)
+        declaration.data = {"rows": {**rows, case["newRow"]: 1}}
+        changes = reconciler.render(declaration)
+        self.assertEqual(
+            [message["updateDataModel"]["path"] for message in changes],
+            [f"/rows/{case['oldRow']}", f"/rows/{case['newRow']}"],
+        )
+        for message in changes:
+            snapshot.apply(message)
+
+    def test_component_order_checks_path_depth_and_middle_shrink(self) -> None:
+        case = fixture("snapshot")["templateComponentOrdering"]
+        leaf = Node("leaf", "Text", {"text": "row"})
+
+        def listing(key: str, path: str) -> Node:
+            child = (
+                leaf if key == "root" else Node(key + "Leaf", "Text", {"text": "row"})
+            )
+            return Node(key, "List", {}, [Slot("/children", "template", [child], path)])
+
+        left, middle, right = (
+            listing("left", "/empty"),
+            listing("middle", "/large"),
+            listing("right", "/empty"),
+        )
+        declaration = Declaration(
+            "main",
+            STANDARD_CATALOG,
+            Node(
+                "root", "Column", {}, [Slot("/children", "list", [left, middle, right])]
+            ),
+            {
+                "empty": [],
+                "large": [None] * case["shrinks"],
+                "grow": [None] * case["grows"],
+            },
+        )
+        r = Reconciler(version="1.0")
+        snapshot = A2uiSnapshot()
+        for message in r.render(declaration):
+            snapshot.apply(message)
+        left.slots[0].data_path = right.slots[0].data_path = "/grow"
+        middle.slots[0].data_path = "/empty"
+        (batch,) = r.render(declaration)
+        components = batch["updateComponents"]["components"]
+        self.assertEqual(components[0]["children"]["path"], "/empty")
+        for node in components:
+            snapshot.apply(
+                {
+                    "version": "1.0",
+                    "updateComponents": {"surfaceId": "main", "components": [node]},
+                }
+            )
+
+        declaration.root = listing("root", "/small")
+        declaration.data = {"small": [{}]}
+        leaf.props["text"] = {"path": "v"}
+        for message in r.render(declaration):
+            snapshot.apply(message)
+        maximum = case["maxRelativeDepth"]
+        leaf.props["text"] = {"path": "/".join(["v"] * (maximum + 1))}
+        for _ in range(2):
+            with self.assertRaisesRegex(
+                DeclarationError, "invalid resolved binding path"
+            ):
+                r.render(declaration)
+        leaf.props["text"] = {"path": "/".join(["v"] * maximum)}
+        (accepted,) = r.render(declaration)
+        snapshot.apply(accepted)
+
+    def test_component_order_revisits_a_prefix_without_a_continuation(self) -> None:
+        case = fixture("snapshot")["templateComponentOrdering"]
+        blocked = case["blockedPrefixes"]
+        invalid = {"あ" * 342: None}
+
+        def items(prefix: str) -> dict:
+            return {
+                f"c{bit}": invalid if f"{prefix}{bit}" in blocked else []
+                for bit in (0, 1)
+            }
+
+        data = {
+            f"b{bit}": [
+                {"name": str(bit), "a0": [items(f"{bit}0")], "a1": [items(f"{bit}1")]}
+            ]
+            for bit in (0, 1)
+        }
+
+        def listing(key: str, path: str, child: Node) -> Node:
+            return Node(key, "List", {}, [Slot("/children", "template", [child], path)])
+
+        def tree(bit: int, add_text: bool, relative: bool = False) -> Node:
+            return listing(
+                "root",
+                f"/b{bit}",
+                Node(
+                    "column",
+                    "Column",
+                    {},
+                    [
+                        Slot(
+                            "/children",
+                            "list",
+                            [
+                                *(
+                                    Node(
+                                        f"text{i}",
+                                        "Text",
+                                        {
+                                            "text": case["relativeText"]
+                                            if relative
+                                            else str(bit)
+                                        },
+                                    )
+                                    for i in range(
+                                        0
+                                        if add_text and bit == 0
+                                        else case["unrelatedTexts"]
+                                    )
+                                ),
+                                listing(
+                                    "a",
+                                    f"a{bit}",
+                                    listing(
+                                        "c",
+                                        f"c{bit}",
+                                        Node("leaf", "Text", {"text": "row"}),
+                                    ),
+                                ),
+                            ],
+                        )
+                    ],
+                ),
+            )
+
+        for add_text, relative in ((False, False), (True, False), (False, True)):
+            declaration = Declaration("main", STANDARD_CATALOG, tree(0, add_text), data)
+            r = Reconciler(version="1.0")
+            snapshot = A2uiSnapshot()
+            for message in r.render(declaration):
+                snapshot.apply(message)
+            declaration.root = tree(1, add_text, relative)
+            (batch,) = r.render(declaration)
+            updates = batch["updateComponents"]["components"]
+            self.assertEqual(
+                [
+                    node["children"]["path"]
+                    for node in updates
+                    if node["component"] == "List"
+                ],
+                ["a1", "c1", "/b1"],
+            )
+            self.assertEqual(
+                sum(node["component"] == "Text" for node in updates),
+                case["unrelatedTexts"],
+            )
+            for node in updates:
+                snapshot.apply(
+                    {
+                        "version": "1.0",
+                        "updateComponents": {"surfaceId": "main", "components": [node]},
+                    }
+                )
+            self.assertEqual(r.render(declaration), [])
+
+    def test_replay(self) -> None:
+        snapshot = A2uiSnapshot()
+        case = fixture("snapshot")
+        for message in case["messages"]:
+            snapshot.apply(message)
+        snapshot.apply(case["contextMap"])
+        snapshot.apply(case["mergedChecks"])
+        replay = snapshot.messages()
+        self.assertEqual(replay[2]["updateDataModel"]["value"], case["expectedData"])
+        custom = A2uiSnapshot()
+        custom.apply(case["customChecks"]["valid"])
+        before = custom.messages()
+        for message in case["customChecks"]["invalid"]:
+            with self.subTest(message=message), self.assertRaises(ValueError):
+                custom.apply(message)
+            self.assertEqual(custom.messages(), before)
+        for component in case["invalidComponents"]:
+            with self.subTest(component=component), self.assertRaises(ValueError):
+                snapshot.apply(
+                    {
+                        "version": "1.0",
+                        "updateComponents": {
+                            "surfaceId": "main",
+                            "components": [component],
+                        },
+                    }
+                )
+            self.assertEqual(snapshot.messages(), replay)
+        invalid = fixture("invalid")
+        for message in invalid["schema"] + invalid["state"] + case["messages"][:1]:
+            with self.assertRaises(ValueError):
+                snapshot.apply(message)
+            self.assertEqual(snapshot.messages(), replay)
+        fresh = A2uiSnapshot()
+        for message in replay:
+            fresh.apply(message)
+        self.assertEqual(fresh.messages(), replay)
+        for _ in range(2):
+            fresh.apply({"version": "1.0", "deleteSurface": {"surfaceId": "main"}})
+        fresh.apply(
+            {
+                "version": "v0.9",
+                "createSurface": {"surfaceId": "main", "catalogId": "test"},
+            }
+        )
+        self.assertEqual(len(fresh.messages()), 1)
+
+    def test_data(self) -> None:
+        for case in fixture("data-model"):
+            ir = fixture("basic")["declaration"]
+            declaration = Declaration(
+                "main", ir["catalogId"], node(ir["root"]), case["before"]
+            )
+            reconciler = Reconciler(version="1.0")
+            reconciler.render(declaration)
+            declaration.data = case["after"]
+            self.assertEqual(reconciler.render(declaration), case["messages"])
+
+    def test_non_json_data_never_becomes_a_replay_or_diff_baseline(self) -> None:
+        r = Reconciler(version="1.0")
+        d = Declaration("main", "urn:test", Node("root", "Panel"), {"price": 1})
+        snapshot = A2uiSnapshot()
+        for message in r.render(d):
+            snapshot.apply(message)
+        replay = snapshot.messages()
+        for value in ({1: "tea"}, Decimal("1.25"), Decimal("1.0")):
+            d.data["price"] = value
+            with self.assertRaises(DeclarationError):
+                r.render(d)
+            for kind, update in (
+                (
+                    "createSurface",
+                    {"surfaceId": "new", "catalogId": "urn:test", "dataModel": d.data},
+                ),
+                (
+                    "updateDataModel",
+                    {"surfaceId": "main", "path": "/price", "value": value},
+                ),
+            ):
+                with self.assertRaises(ValueError):
+                    snapshot.apply({"version": "1.0", kind: update})
+                self.assertEqual(snapshot.messages(), replay)
+        d.data["price"] = 1.25
+        [message] = r.render(d)
+        snapshot.apply(message)
+        self.assertEqual(
+            json.loads(json.dumps(snapshot.messages()))[-1]["updateDataModel"]["value"][
+                "price"
+            ],
+            1.25,
+        )
+
+    def test_independent_model_rows(self) -> None:
+        row = {"n": 1}
+        snapshot = A2uiSnapshot()
+        create = {
+            "surfaceId": "s",
+            "catalogId": "test",
+            "dataModel": {"rows": [row, row]},
+        }
+        with self.assertRaises(ValueError):
+            snapshot.apply(
+                {
+                    "version": "1.0",
+                    "createSurface": {**create, "metadata": {"extensions": []}},
+                }
+            )
+        snapshot.apply({"version": "1.0", "createSurface": create})
+        snapshot.apply(
+            {
+                "version": "1.0",
+                "updateDataModel": {"surfaceId": "s", "path": "/rows/0/n", "value": 2},
+            }
+        )
+        self.assertEqual(
+            snapshot.messages()[1]["updateDataModel"]["value"]["rows"],
+            [{"n": 2}, {"n": 1}],
+        )

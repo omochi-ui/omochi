@@ -1,9 +1,10 @@
+use crate::validation_pattern::valid_pattern;
 use crate::{CatalogSites, Error, JsonObject, Node, Result};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-pub const BASIC_V1: &str = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
+pub use crate::snapshot::BASIC_V1;
 
 fn component_id(key: &str) -> String {
     if key == "root" {
@@ -24,32 +25,6 @@ fn is_call(obj: &JsonObject) -> bool {
             .all(|k| matches!(k.as_str(), "call" | "args" | "returnType" | "catalogId"))
 }
 
-fn has_invalid_call(value: &Value, catalog: &str, action: bool) -> bool {
-    match value {
-        Value::Object(obj) if is_call(obj) => {
-            (!action
-                && (value["returnType"] == "void"
-                    || (catalog == BASIC_V1 && value["call"] == "openUrl")))
-                || (value["call"] == "omochiMergeObjects"
-                    && value["args"]["objects"].as_array().is_none_or(|a| {
-                        a.iter()
-                            .any(|item| invalid_check_hint(item, CheckRole::Object))
-                    }))
-                || value["args"].as_object().is_some_and(|args| {
-                    args.values()
-                        .any(|item| has_invalid_call(item, catalog, false))
-                })
-        }
-        Value::Object(obj) => obj
-            .values()
-            .any(|item| has_invalid_call(item, catalog, false)),
-        Value::Array(items) => items
-            .iter()
-            .any(|item| has_invalid_call(item, catalog, false)),
-        _ => false,
-    }
-}
-
 fn expression(value: &Value, scope: &mut IndexScope) -> Value {
     match value {
         Value::Array(items) => Value::Array(items.iter().map(|v| expression(v, scope)).collect()),
@@ -65,6 +40,23 @@ fn expression(value: &Value, scope: &mut IndexScope) -> Value {
                         .map(|(k, v)| (k.clone(), expression(v, scope)))
                         .collect(),
                 );
+            }
+            if let Some(project) = scope.project_hints
+                && value["call"] == "omochiMergeObjects"
+                && let Some(sources) = value["args"]["objects"].as_array()
+            {
+                // Include guaranteed keys at their own merge, retaining all argument reads.
+                for source in sources {
+                    if source.as_object().is_some_and(is_call)
+                        && source["call"].as_str().is_some_and(project)
+                        && source["returnType"] == "validationResult"
+                    {
+                        result["args"]["objects"]
+                            .as_array_mut()
+                            .unwrap()
+                            .push(json!({"valid":true}));
+                    }
+                }
             }
             if let Some(id) = obj.get("catalogId") {
                 result["catalogId"] = id.clone();
@@ -95,6 +87,10 @@ pub(crate) struct IndexScope {
     pub(crate) needs_merge: bool,
     capabilities_only: bool,
     uses_index: bool,
+    rejects_root_check: bool,
+    pub(crate) hinted_checks: Vec<Value>,
+    project_hints: Option<fn(&str) -> bool>,
+    providers: usize,
     children: Vec<String>,
     templates: Vec<String>,
 }
@@ -107,14 +103,7 @@ fn validate_calls(value: &Value, catalog: &str, scope: &mut IndexScope) -> Resul
                     return Err(Error::Declaration("function catalog mismatch".into()));
                 }
                 if call == "@index" && !o.contains_key("catalogId") {
-                    if !value["args"].as_object().is_some_and(|args| {
-                        args.iter().all(|(key, offset)| {
-                            key == "offset"
-                                && (offset.is_number()
-                                    || offset["@path"].is_string()
-                                    || offset["@call"].is_string())
-                        })
-                    }) {
+                    if !crate::snapshot::expression(value) {
                         return Err(Error::Declaration("invalid @index arguments".into()));
                     }
                     scope.uses_index = true;
@@ -171,79 +160,168 @@ fn segment(key: &str) -> String {
     key.replace('~', "~0").replace('.', "~1").replace('*', "~2")
 }
 
-// Check extension hints before expression() strips returnType. Only a
-// shallow merge contributes keys to this particular validation result.
 #[derive(PartialEq)]
-enum CheckRole {
+enum Role {
+    Action,
+    Input,
     Condition,
-    Object,
+    Boolean,
     Source,
+    Object,
     Valid,
+    Length,
+    Number,
+    NumberOrString,
+    Array,
+    Url,
 }
 
-fn invalid_check_hint(value: &Value, role: CheckRole) -> bool {
-    use CheckRole::*;
-    if !value.is_object() {
-        return matches!(role, Source | Object);
+fn argument_role(name: &str, key: &str) -> Role {
+    if crate::snapshot::boolean_argument(name) == Some(key) {
+        return Role::Boolean;
     }
-    if !value.as_object().is_some_and(is_call) {
-        return role == Source && invalid_check_hint(&value["valid"], Valid);
-    }
-    match value["call"].as_str() {
-        Some("@index") => true,
-        Some("omochiMergeObjects") if role == Object => false,
-        Some("omochiMergeObjects") => {
-            role == Valid
-                || value["args"]["objects"]
-                    .as_array()
-                    .is_some_and(|items| items.iter().any(|item| invalid_check_hint(item, Source)))
-        }
-        _ if role == Object => matches!(
-            value["returnType"].as_str(),
-            Some("string" | "number" | "array" | "boolean")
-        ),
-        Some("and" | "or" | "not" | "required" | "regex" | "length" | "numeric" | "email") => false,
-        _ => match value["returnType"].as_str() {
-            Some("string" | "number" | "array") => true,
-            Some("boolean") => role == Source,
-            Some("object" | "validationResult") => role == Valid,
-            _ => false,
-        },
+    use crate::snapshot::StrictArgument;
+    match crate::snapshot::strict_argument(name, key) {
+        Some(StrictArgument::Length) => Role::Length,
+        Some(StrictArgument::Url) => Role::Url,
+        Some(StrictArgument::Number) => Role::Number,
+        Some(StrictArgument::NumberOrString) => Role::NumberOrString,
+        None => Role::Input,
     }
 }
 
-// Only direct operands supply keys. A binding or extension is resolved at runtime.
-fn may_supply_valid(value: &Value) -> bool {
+fn extension(name: &str) -> bool {
+    !crate::snapshot::validation_call(name)
+        && !crate::snapshot::non_condition_scalar(name)
+        && !matches!(name, "and" | "or" | "not" | "omochiMergeObjects")
+}
+
+// Distinguish arbitrary object sources from validation result sources.
+fn validate_hints(value: &Value, catalog: &str, scope: &mut IndexScope, role: Role) -> Result<()> {
+    use Role::*;
     let Some(obj) = value.as_object() else {
-        return false;
+        if matches!(role, Source | Object) {
+            return Err(Error::Declaration("invalid merge operand".into()));
+        }
+        if let Some(items) = value.as_array() {
+            for item in items {
+                validate_hints(item, catalog, scope, Input)?;
+            }
+        }
+        return Ok(());
     };
-    if is_call(obj) {
-        return value["call"] != "omochiMergeObjects"
-            || value["args"]["objects"]
-                .as_array()
-                .is_some_and(|items| items.iter().any(may_supply_valid));
+    if !is_call(obj) {
+        for (key, item) in obj {
+            validate_hints(
+                item,
+                catalog,
+                scope,
+                if role == Source && key == "valid" {
+                    Valid
+                } else {
+                    Input
+                },
+            )?;
+        }
+        return Ok(());
     }
-    obj.contains_key("valid") || (obj.len() == 1 && value["path"].is_string())
+    let name = value["call"].as_str().unwrap();
+    let args = value["args"].as_object().unwrap();
+    let hint = value["returnType"].as_str();
+    if role != Action && (hint == Some("void") || catalog == BASIC_V1 && name == "openUrl") {
+        return Err(Error::Declaration(
+            "void call outside Action.functionCall".into(),
+        ));
+    }
+    if role == Condition
+        && value.get("returnType").is_some()
+        && !matches!(hint, Some("boolean" | "validationResult" | "any"))
+        && !(name == "omochiMergeObjects" && hint == Some("object"))
+    {
+        return Err(Error::Declaration("invalid function return type".into()));
+    }
+    if name == "omochiMergeObjects" {
+        let items = args
+            .get("objects")
+            .and_then(Value::as_array)
+            .filter(|_| args.len() == 1)
+            .ok_or_else(|| Error::Declaration("invalid merge objects arguments".into()))?;
+        for source in items {
+            validate_hints(
+                source,
+                catalog,
+                scope,
+                if matches!(role, Condition | Source) || (catalog == BASIC_V1 && role == Boolean) {
+                    Source
+                } else {
+                    Object
+                },
+            )?;
+        }
+        return Ok(());
+    }
+    for (key, item) in args {
+        let expected = if catalog == BASIC_V1 || name == "@index" {
+            argument_role(name, key)
+        } else {
+            Input
+        };
+        if expected == Boolean
+            && key == "values"
+            && let Some(items) = item.as_array()
+        {
+            for operand in items {
+                validate_hints(operand, catalog, scope, Boolean)?;
+            }
+        } else {
+            validate_hints(item, catalog, scope, expected)?;
+        }
+    }
+    let hint = if name == "@index" {
+        Some("number")
+    } else if catalog == BASIC_V1 && !extension(name) {
+        return Ok(());
+    } else {
+        hint
+    };
+    if (role == Url
+        && (value.get("returnType").is_some() || name == "@index")
+        && !matches!(hint, Some("string" | "any")))
+        || matches!(
+            (&role, hint),
+            (Number, Some("string"))
+                | (
+                    Number | NumberOrString,
+                    Some("boolean" | "object" | "validationResult" | "array")
+                )
+                | (
+                    Array,
+                    Some("boolean" | "object" | "validationResult" | "number" | "string")
+                )
+                | (
+                    Condition | Source | Object | Valid,
+                    Some("string" | "number" | "array")
+                )
+                | (Source | Object, Some("boolean"))
+                | (Valid, Some("object" | "validationResult"))
+                | (
+                    Length,
+                    Some("number" | "boolean" | "object" | "validationResult")
+                )
+        )
+    {
+        return Err(Error::Declaration("invalid function return type".into()));
+    }
+    if (role == Source || (catalog == BASIC_V1 && role == Object))
+        && hint == Some("validationResult")
+    {
+        scope.providers += 1;
+    }
+    Ok(())
 }
 
 fn validate_check_call(value: &Value, catalog: &str) -> Result<()> {
-    // Basic formatters and @index may supply arguments, but the condition
-    // itself must return a boolean or validation result regardless of IR hints.
-    if value["call"] == "@index"
-        || (value["call"] == "omochiMergeObjects" && !may_supply_valid(value))
-        || (value.as_object().is_some_and(is_call)
-            && value.get("returnType").is_some_and(|hint| {
-                !matches!(hint.as_str(), Some("boolean" | "validationResult" | "any"))
-                    && !(value["call"] == "omochiMergeObjects" && hint == "object")
-            }))
-        || catalog == BASIC_V1
-            && match value["call"].as_str() {
-                Some(
-                    "formatString" | "formatNumber" | "formatCurrency" | "formatDate" | "pluralize",
-                ) => true,
-                _ => invalid_check_hint(value, CheckRole::Condition),
-            }
-    {
+    if crate::snapshot::non_condition_call(value, false, catalog == BASIC_V1) {
         return Err(Error::Declaration(
             "invalid check condition return type".into(),
         ));
@@ -276,7 +354,7 @@ fn check_bindings(path: &str, value: &Value, roles: &[(&str, &str)], catalog: &s
             .iter()
             .any(|(site, role)| *role == "check-condition" && *site == format!("{path}.~5"))
     {
-        validate_check_call(value, catalog)?;
+        validate_hints(value, catalog, &mut IndexScope::default(), Role::Condition)?;
     }
     if let Some((_, role)) = roles
         .iter()
@@ -371,8 +449,8 @@ fn encode(
         }
         if let Some(fields) = value.as_object_mut() {
             for argument in fields.values_mut() {
-                if !scope.capabilities_only && has_invalid_call(argument, catalog, false) {
-                    return Err(Error::Declaration("invalid call in action context".into()));
+                if !scope.capabilities_only {
+                    validate_hints(argument, catalog, scope, Role::Input)?;
                 }
                 *argument = expression(argument, scope);
                 if !scope.capabilities_only {
@@ -432,11 +510,6 @@ fn encode(
             expression(value, scope);
             return Ok(());
         }
-        if path == "@checks.*.condition"
-            || path == "checks.*.condition" && !roles.iter().any(|(field, _)| *field == "checks")
-        {
-            validate_check_call(value, catalog)?;
-        }
         // Generated Action sites pair functionCall with an event context.
         let action = if catalog == BASIC_V1 {
             site == "Button.action.functionCall"
@@ -446,26 +519,58 @@ fn encode(
                 roles.contains(&(context.as_str(), "fields"))
             })
         };
-        if catalog == BASIC_V1
-            && value.as_object().is_some_and(is_call)
-            && matches!(
-                (site.as_str(), value["returnType"].as_str()),
-                (
-                    "Slider.value",
-                    Some("boolean" | "object" | "validationResult" | "array")
-                ) | (
-                    "ChoicePicker.value",
-                    Some("boolean" | "object" | "validationResult" | "number" | "string")
-                )
-            )
+        let check_path = format!("{path}.~5");
+        let check = roles.contains(&(check_path.as_str(), "check-condition"))
+            || path == "@checks.*.condition"
+            || path == "checks.*.condition" && !roles.iter().any(|(field, _)| *field == "checks");
+        let role = if action {
+            Role::Action
+        } else if check {
+            Role::Condition
+        } else if site == "CheckBox.value"
+            || matches!(path, "@accessibility.hidden" | "accessibility.hidden")
         {
-            return Err(Error::Declaration("invalid function return type".into()));
+            Role::Boolean
+        } else if catalog == BASIC_V1 && site == "Slider.value" {
+            Role::Number
+        } else if catalog == BASIC_V1 && site == "ChoicePicker.value" {
+            Role::Array
+        } else {
+            Role::Input
+        };
+        let before = scope.providers;
+        let check_result = matches!(role, Role::Condition | Role::Boolean);
+        validate_hints(value, catalog, scope, role)?;
+        let mut projected = None;
+        if scope.providers != before {
+            let mut projection = IndexScope {
+                project_hints: Some(if catalog == BASIC_V1 {
+                    extension
+                } else {
+                    |name| name != "omochiMergeObjects"
+                }),
+                ..Default::default()
+            };
+            let result = expression(value, &mut projection);
+            if catalog == BASIC_V1 {
+                scope.hinted_checks.push(if check_result {
+                    result
+                } else {
+                    json!({"@call": "omochiMergeObjects","args":{"objects":[{"valid":true,"expression":result}]}})
+                });
+            } else {
+                projected = Some(result);
+            }
         }
-        if has_invalid_call(value, catalog, action) {
-            return Err(Error::Declaration("invalid expression call".into()));
+        let encoded = expression(value, scope);
+        if check {
+            let condition = projected.as_ref().unwrap_or(&encoded);
+            validate_check_call(condition, catalog)?;
+            scope.rejects_root_check |=
+                crate::snapshot::non_condition_call(condition, true, catalog == BASIC_V1);
         }
         check_bindings(path, value, roles, catalog)?;
-        *value = expression(value, scope);
+        *value = encoded;
         return validate_calls(value, catalog, scope);
     }
     if kind == Some("children") {
@@ -578,7 +683,8 @@ fn properties(
     sites: &CatalogSites,
     scope: &mut IndexScope,
 ) -> Result<JsonObject> {
-    props
+    let providers = scope.providers;
+    let encoded = props
         .iter()
         .map(|(name, v)| {
             let roles = if catalog == BASIC_V1 {
@@ -609,289 +715,51 @@ fn properties(
             };
             Ok((key, value))
         })
-        .collect()
-}
-
-// Preserve Unicode literals and ranges. Restrict only the shorthand
-// escapes to their Web Core definitions, including inside a class.
-fn web_pattern(token: &str, expand_classes: bool) -> std::borrow::Cow<'_, str> {
-    use regex::Regex;
-    use std::sync::LazyLock;
-    static ESCAPE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\.|\[|\]|~").unwrap());
-    let mut in_class = false;
-    ESCAPE.replace_all(token, |m: &regex::Captures<'_>| match &m[0] {
-        "[" | "]" => {
-            in_class = &m[0] == "[";
-            m[0].to_owned()
-        }
-        "~" if in_class => r"\x7e".to_owned(),
-        r"\b" if in_class => r"\x08".to_owned(),
-        escape if !expand_classes => escape.to_owned(),
-        r"\w" => "[A-Za-z0-9_]".to_owned(),
-        r"\W" => "[^A-Za-z0-9_]".to_owned(),
-        r"\d" => "[0-9]".to_owned(),
-        r"\D" => "[^0-9]".to_owned(),
-        r"\s" => {
-            r"[\x09-\x0d \xa0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff]".to_owned()
-        }
-        r"\S" => {
-            r"[^\x09-\x0d \xa0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff]".to_owned()
-        }
-        escape => escape.to_owned(),
-    })
-}
-
-fn valid_pattern(pattern: &str) -> bool {
-    use regex::Regex;
-    use std::sync::LazyLock;
-    static ESCAPES: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?s)\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|(.))|\[\^?|\]|&&|---?").unwrap()
-    });
-    static ATOMS: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\\.|\[(?:\\.|[^\]\\])*\]").unwrap());
-    static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?s)\(\?[:=!]?|(?:[*+?]|\{([0-9]+)(,[0-9]*)?\})\??|.").unwrap()
-    });
-    if pattern.chars().count() > 256
-        || ATOMS
-            .find_iter(pattern)
-            .any(|m| matches!(m.as_str(), "[]" | "[^]"))
+        .collect::<Result<JsonObject>>()?;
+    if providers != scope.providers
+        && catalog == BASIC_V1
+        && component == "Button"
+        && let Some(event) = props.get("action").and_then(|action| action.get("event"))
     {
-        return false;
-    }
-    let mut class_start = None;
-    let mut in_class = false;
-    for token in ESCAPES.captures_iter(pattern) {
-        match &token[0] {
-            "[" | "[^" if in_class => return false,
-            "[" | "[^" => {
-                in_class = true;
-                class_start = token.get(0).map(|m| m.end());
-            }
-            "]" if !in_class => return false,
-            "]" => in_class = false,
-            "&&" | "---" if in_class => return false,
-            "--" if in_class && token.get(0).map(|m| m.start()) != class_start => return false,
-            escape
-                if escape.starts_with(r"\u")
-                    && u16::from_str_radix(&escape[2..], 16)
-                        .is_ok_and(|cp| (0xd800..=0xdfff).contains(&cp)) =>
-            {
-                return false;
-            }
-            _ => {
-                if token.get(1).map(|m| m.as_str()).is_some_and(|escape| {
-                    !r"bBdDfnrsStvwW^$\.*+?()[]{}|/".contains(escape)
-                        && !(escape == "-" && in_class)
-                }) {
-                    return false;
-                }
-            }
+        let mut projection = IndexScope {
+            project_hints: Some(extension),
+            ..Default::default()
+        };
+        let values = event.get("context").and_then(Value::as_object);
+        let mut values: Vec<_> = values
+            .into_iter()
+            .flat_map(serde_json::Map::values)
+            .map(|item| expression(item, &mut projection))
+            .collect();
+        if let Some(message) = event
+            .get("userMessage")
+            .filter(|message| message.as_object().is_some_and(is_call))
+        {
+            values.push(expression(message, &mut projection));
         }
+        scope.hinted_checks.push(json!({
+            "@call": "omochiMergeObjects", "args": {"objects": [{"valid": true, "values": values}]}
+        }));
     }
-    // Escaped literals and character classes cannot introduce quantifiers.
-    let syntax = ATOMS.replace_all(pattern, "x");
-    // Propagate unbounded repeats through every enclosing group.
-    let mut groups = vec![false];
-    let (mut closed, mut quantified) = (false, false);
-    for captures in TOKENS.captures_iter(&syntax) {
-        let token = &captures[0];
-        let repeat = token.starts_with(['*', '+', '?', '{']);
-        match token {
-            "(?" | "{" | "}" => return false,
-            ")" => {
-                if groups.len() == 1 {
-                    return false;
-                }
-                closed = groups.pop().unwrap();
-                *groups.last_mut().unwrap() |= closed;
-            }
-            _ if token.starts_with('(') => groups.push(false),
-            _ if repeat => {
-                if quantified {
-                    return false;
-                }
-                let max = if token.starts_with('?') {
-                    Some(1)
-                } else if let Some(min) = captures.get(1) {
-                    let Ok(min) = min.as_str().parse::<u16>() else {
-                        return false;
-                    };
-                    match captures.get(2).map(|m| m.as_str()) {
-                        None => Some(min),
-                        Some(",") => None,
-                        Some(bounds) => {
-                            let Ok(max) = bounds[1..].parse::<u16>() else {
-                                return false;
-                            };
-                            Some(max)
-                        }
-                    }
-                } else {
-                    None
-                };
-                if closed && max.is_none_or(|n| n > 1) {
-                    return false;
-                }
-                *groups.last_mut().unwrap() |= max.is_none();
-            }
-            _ => {}
-        }
-        if token != ")" {
-            closed = false;
-        }
-        quantified = repeat;
-    }
-    if groups.len() != 1 {
-        return false;
-    }
-    // Parse the syntax without expanding counted repeats into a matcher.
-    // Keep \d, \s and \w intact here so the parser rejects them as range
-    // endpoints. Expanding them into nested classes would hide invalid ranges.
-    // Rust has no lookahead operator. Only individual atoms are compiled below.
-    regex_syntax::Parser::new()
-        .parse(
-            &web_pattern(pattern, false)
-                .replace("(?=", "(?:")
-                .replace("(?!", "(?:"),
-        )
-        .is_ok()
-        && safe_repeats(pattern)
+    Ok(encoded)
 }
-// As in the other SDKs, use interval boundaries as representatives. Only
-// single character atoms are ever matched, never the entire user pattern.
-fn safe_repeats(pattern: &str) -> bool {
-    use regex::Regex;
-    use std::{collections::BTreeSet, sync::LazyLock};
-    static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?s)\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|.)|\[(?:\\.|[^\]\\])*\]|\(\?[:!=]|(?:[+*?]|\{[0-9]+(?:,[0-9]*)?\})\??|.").unwrap()
-    });
-    static HEX: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2})").unwrap());
-    // Non-ASCII boundaries of ECMAScript whitespace, including U+FEFF.
-    let mut points: BTreeSet<char> = (0..=128)
-        .chain([
-            0xa0, 0xa1, 0x1680, 0x1681, 0x2000, 0x200b, 0x2028, 0x202a, 0x202f, 0x2030, 0x205f,
-            0x2060, 0x3000, 0x3001, 0xfeff, 0xff00,
-        ])
-        .filter_map(char::from_u32)
-        .collect();
-    fn web_atom(token: &str) -> Option<Regex> {
-        if token == "." {
-            return Regex::new(r"[^\n\r\u2028\u2029]").ok();
-        }
-        Regex::new(&web_pattern(token, true)).ok()
-    }
-    for n in pattern.chars().map(u32::from).chain(
-        HEX.find_iter(pattern)
-            .filter_map(|m| u32::from_str_radix(&m.as_str()[2..], 16).ok()),
-    ) {
-        points.extend([n, n + 1].into_iter().filter_map(char::from_u32));
-    }
-    #[derive(Default)]
-    struct Summary {
-        first: BTreeSet<char>,
-        chars: BTreeSet<char>,
-        empty: bool,
-        ambiguous: bool,
-        repeated: bool,
-    }
-    fn group(
-        tokens: &mut std::iter::Peekable<impl Iterator<Item = impl AsRef<str>>>,
-        points: &BTreeSet<char>,
-    ) -> Option<Summary> {
-        let mut result = Summary::default();
-        let mut terms = 0;
-        let mut nested_alternatives = false;
-        loop {
-            let mut nullable = true;
-            let mut branch = BTreeSet::new();
-            let mut previous = BTreeSet::new();
-            while tokens
-                .peek()
-                .is_some_and(|t| !matches!(t.as_ref(), ")" | "|"))
-            {
-                terms += 1;
-                let item = tokens.next()?;
-                let t = item.as_ref();
-                let atom = if t.starts_with('(') {
-                    let nested = group(tokens, points)?;
-                    tokens.next()?;
-                    if matches!(t, "(?=" | "(?!") {
-                        continue;
-                    }
-                    nested
-                } else {
-                    if matches!(t, "^" | "$" | r"\b" | r"\B") {
-                        continue;
-                    }
-                    let re = web_atom(t)?;
-                    let chars: BTreeSet<_> = points
-                        .iter()
-                        .copied()
-                        .filter(|c| re.is_match(c.encode_utf8(&mut [0; 4])))
-                        .collect();
-                    Summary {
-                        first: chars.clone(),
-                        chars,
-                        ..Default::default()
-                    }
-                };
-                let quantifier = tokens.next_if(|q| q.as_ref().starts_with(['+', '*', '?', '{']));
-                let q = quantifier.as_ref().map(AsRef::as_ref).unwrap_or("");
-                nested_alternatives = q.is_empty() && atom.ambiguous;
-                let unbounded = (q.is_empty() && atom.repeated)
-                    || q.starts_with(['+', '*'])
-                    || q.contains(",}");
-                result.repeated = unbounded;
-                if unbounded && (atom.ambiguous || !previous.is_disjoint(&atom.chars)) {
-                    return None;
-                }
-                let bounds = q
-                    .strip_prefix('{')
-                    .and_then(|s| s.trim_end_matches('?').strip_suffix('}'))
-                    .map(|s| s.split_once(',').unwrap_or((s, s)));
-                let from_zero = bounds.is_some_and(|(lower, _)| lower.parse::<u32>() == Ok(0));
-                let empty_range =
-                    from_zero && bounds.is_some_and(|(_, upper)| upper.parse::<u32>() == Ok(0));
-                let optional = atom.empty || q.starts_with(['*', '?']) || from_zero;
-                if !optional {
-                    previous.clear()
-                }
-                if unbounded {
-                    previous.extend(&atom.chars)
-                }
-                if !empty_range {
-                    if nullable {
-                        branch.extend(atom.first)
-                    }
-                    result.chars.extend(atom.chars);
-                }
-                nullable &= optional;
-            }
-            result.ambiguous |= !result.first.is_disjoint(&branch);
-            result.first.extend(branch);
-            result.empty |= nullable;
-            if tokens.next_if(|t| t.as_ref() == "|").is_none() {
-                break;
-            }
-            terms += 2;
-        }
-        result.repeated &= terms == 1;
-        result.ambiguous |= terms == 1 && nested_alternatives;
-        Some(result)
-    }
-    group(
-        &mut TOKENS.find_iter(pattern).map(|m| m.as_str()).peekable(),
-        &points,
-    )
-    .is_some()
-}
+
 fn dynamic(v: &Value) -> bool {
     v["@path"].is_string() || v["@call"].is_string()
 }
 
 fn basic(component: &str, props: &mut JsonObject) -> Result<()> {
+    // Web Core rejects null expressions. A missing input resolves to null.
+    if component == "Button" {
+        if let Some(context) = props
+            .get_mut("action")
+            .and_then(|action| action.pointer_mut("/event/context"))
+            .and_then(Value::as_object_mut)
+            .filter(|ctx| ctx.get("input") == Some(&Value::Null))
+        {
+            context.remove("input");
+        }
+    }
     let extension = match component {
         "Text"
             if matches!(
@@ -1084,6 +952,9 @@ pub(crate) fn encode_tree(
                 .ok_or_else(|| Error::Declaration(format!("undefined child reference {id}")))?;
             if scope.uses_index {
                 return Err(Error::Declaration("@index outside a template".into()));
+            }
+            if scope.rejects_root_check {
+                return Err(Error::Declaration("invalid root check condition".into()));
             }
             pending.extend(scope.children.iter().cloned());
         }

@@ -142,7 +142,7 @@ class CheckableOptions(CommonProps, total=False):
 class ButtonProps(CheckableOptions, total=False):
     child: Required[str]
     variant: Literal["default", "primary", "borderless"]
-    action: dict[str, Any]
+    action: Required[dict[str, Any]]
 
 
 class TextFieldProps(CheckableOptions, total=False):

@@ -222,7 +222,9 @@
                 "event": {
                   "name": "tap",
                   "context": {
-                    "path": "literal"
+                    "path": "literal",
+                    "input": null,
+                    "source": "toolbar"
                   }
                 }
               },
@@ -294,7 +296,8 @@
         "event": {
           "name": "tap",
           "context": {
-            "path": "literal"
+            "path": "literal",
+            "source": "toolbar"
           }
         }
       },
@@ -347,6 +350,7 @@
   "custom": {
     "invalidProps": [
       { "@checks": [{ "condition": { "call": "formatRow", "args": {}, "returnType": "array" } }] },
+      {"@checks":[{"condition":{"call":"omochiMergeObjects","args":{"objects":[{"valid":{"path":"."}}]}}}]},
       { "action": { "event": { "name": "save", "context": {
         "input": { "call": "omochiMergeObjects", "args": { "objects": [1, { "count": 1 }] } }
       } } } },
@@ -384,6 +388,7 @@
       "meta": {
         "path": "literal"
       },
+      "catalogId": "display-only",
       "metadata": "display",
       "@metadata": {
         "extensions": {
@@ -443,6 +448,7 @@
       "meta": {
         "path": "literal"
       },
+      "catalogId": "display-only",
       "metadata": "display",
       "@metadata": {
         "extensions": {
@@ -498,6 +504,7 @@
               "component": "Badge",
               "props": {
                 "checks": [
+                  {"condition":{"call":"omochiMergeObjects","args":{"objects":[]}}},
                   {
                     "condition": {
                       "call": "@index",
@@ -551,6 +558,7 @@
       "component": "Badge",
       "id": "x61",
       "checks": [
+        {"condition":{"@call":"omochiMergeObjects","args":{"objects":[]}}},
         {
           "condition": {
             "@call": "@index",
@@ -592,10 +600,13 @@
       }
     },
     "invalidProps": [
+      {"@checks":[{"condition":{"call":"omochiMergeObjects","args":{"objects":[{"valid":true}],"extra":{"call":"launch","args":{},"returnType":"void"}}}}]},
       {"label":{"call":"@index","args":{"offset":"oops"}}},
       {"@checks":[{"condition":{"call":"omochiMergeObjects","args":{"objects":[]},"returnType":"object"}}]},
+      {"@checks":[{"condition":{"call":"omochiMergeObjects","args":{"objects":[{"call":"validate","args":{},"returnType":"validationResult"},{"valid":true}]}}}]},
       {"@checks":[{"condition":{"call":"omochiMergeObjects","args":{"objects":[{"meta":{"valid":true}},{"call":"omochiMergeObjects","args":{"objects":[]}}]}}}]},
       {"label":{"call":"@index","args":{"other":1}}},
+      {"label":{"call":"@index","args":{"offset":{"call":"omochiMergeObjects","args":{"objects":[]}}}}},
       {"label":{"call":"omochiMergeObjects","args":{}}},
       {"label":{"call":"omochiMergeObjects","args":{"objects":false}}},
       {"label":{"call":"omochiMergeObjects","args":{"objects":[{"call":"@index","args":{}}]}}},

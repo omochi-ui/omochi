@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field, fields, is_dataclass
-from enum import IntEnum, StrEnum
 from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
 if TYPE_CHECKING:
@@ -99,12 +98,14 @@ def encode_input(value: Any, ancestors: set[int] | None = None) -> Any:
         if value._scope is not None:
             value._scope.check()
         return {"path": value.path}
-    if isinstance(value, (StrEnum, IntEnum)):
-        return value.value
-    if value is None or type(value) in (str, bool, int):
+    if value is None or isinstance(value, bool):
         return value
-    if type(value) is float and math.isfinite(value):
-        return value
+    if isinstance(value, str):
+        return str.__str__(value)
+    if isinstance(value, int):
+        return int.__int__(value)
+    if isinstance(value, float) and math.isfinite(value):
+        return float.__float__(value)
     ancestors = ancestors if ancestors is not None else set()
     if id(value) in ancestors:
         raise DeclarationError("cyclic action input")

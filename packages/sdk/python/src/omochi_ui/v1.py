@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Container
+from collections import Counter
+from collections.abc import Callable, Collection, Container, Iterator
 from copy import deepcopy
 from dataclasses import dataclass, field
 from graphlib import CycleError, TopologicalSorter
-from typing import Any, get_args
+from typing import Any, Literal, get_args
 
 from ._xid import IDENTIFIER
 from .catalog import _CheckReturn
@@ -49,27 +50,6 @@ _STRICT_EXPRESSION_SITES = {
 }
 
 
-def _has_invalid_call(value: Any, catalog: str, *, action: bool = False) -> bool:
-    if isinstance(value, list):
-        return any(_has_invalid_call(item, catalog) for item in value)
-    if not isinstance(value, dict):
-        return False
-    if _is_call(value):
-        if not action and (
-            value.get("returnType") == "void"
-            or (catalog == BASIC_V1 and value["call"] == "openUrl")
-        ):
-            return True
-        if value["call"] == "omochiMergeObjects":
-            items = value["args"].get("objects")
-            if not isinstance(items, list) or any(
-                _invalid_check_hint(item, "object") for item in items
-            ):
-                return True
-        value = value["args"]
-    return any(_has_invalid_call(item, catalog) for item in value.values())
-
-
 def expression(value: Any, scope: IndexScope | None = None) -> Any:
     if isinstance(value, list):
         return [expression(item, scope) for item in value]
@@ -84,6 +64,21 @@ def expression(value: Any, scope: IndexScope | None = None) -> Any:
         result["args"] = {k: expression(v, scope) for k, v in value["args"].items()}
         if "catalogId" in value:
             result["catalogId"] = value["catalogId"]
+        if (
+            scope is not None
+            and scope.project_hints is not None
+            and value["call"] == "omochiMergeObjects"
+            and isinstance(value["args"].get("objects"), list)
+        ):
+            # Include guaranteed keys at their own merge, retaining all argument reads.
+            for source in value["args"]["objects"]:
+                if (
+                    isinstance(source, dict)
+                    and _is_call(source)
+                    and scope.project_hints(source["call"])
+                    and source.get("returnType") == "validationResult"
+                ):
+                    result["args"]["objects"].append({"valid": True})
         return result
     return {
         ("@" + k if k.startswith("@") else k): expression(v, scope)
@@ -354,6 +349,10 @@ def _safe_repeats(pattern: str) -> bool:
 @dataclass
 class IndexScope:
     uses_index: bool = False
+    rejects_root_check: bool = False
+    hinted_checks: list[dict[str, Any]] = field(default_factory=list)
+    project_hints: Callable[[str], bool] | None = None
+    providers: int = 0
     needs_merge: bool = False
     children: list[str] = field(default_factory=list)
     templates: list[str] = field(default_factory=list)
@@ -384,25 +383,55 @@ def validate_index_scopes(scopes: dict[str, IndexScope]) -> None:
         scope = scopes[key]
         if scope.uses_index:
             raise DeclarationError("@index outside a template")
+        if scope.rejects_root_check:
+            raise DeclarationError("invalid root check condition")
         pending.extend(scope.children)
 
 
-_CONDITION_CALLS = (
-    "and",
-    "or",
-    "not",
-    "required",
-    "regex",
-    "length",
-    "numeric",
-    "email",
-    "omochiMergeObjects",
-)
+def _finite_number(v: Any) -> bool:
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return False
+    try:
+        return math.isfinite(v)
+    except OverflowError:
+        # A Python int can exceed the finite range of a wire number.
+        return False
 
 
-def _boolean_operand(value: Any) -> bool:
-    # Omochi's merge extension must supply a validation result.
-    return not isinstance(value, dict) or value.get("@call") != "omochiMergeObjects"
+def _wire_expression(value: Any) -> bool:
+    if not isinstance(value, dict):
+        return False
+    if "@path" in value:
+        return isinstance(value["@path"], str) and len(value) == 1
+    name = value.get("@call")
+    if name == "@index":
+        args = value.get("args", {})
+        if not isinstance(args, dict) or args.keys() - {"offset"}:
+            return False
+        if "offset" in args:
+            offset = args["offset"]
+            if not (
+                _finite_number(offset)
+                or (
+                    _wire_expression(offset)
+                    and offset.get("@call") != "omochiMergeObjects"
+                )
+            ):
+                return False
+    return (
+        isinstance(name, str)
+        and (
+            IDENTIFIER.fullmatch(name) is not None
+            or (name == "@index" and "catalogId" not in value)
+        )
+        and isinstance(value.get("args", {}), dict)
+        and all(
+            isinstance(k, str) and IDENTIFIER.fullmatch(k)
+            for k in value.get("args", {})
+        )
+        and isinstance(value.get("catalogId", ""), str)
+        and value.keys() <= {"@call", "catalogId", "args"}
+    )
 
 
 def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
@@ -411,13 +440,7 @@ def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
             if value.get("catalogId", catalog) != catalog:
                 raise DeclarationError("function catalog mismatch")
             if value["@call"] == "@index" and "catalogId" not in value:
-                args = value["args"]
-                offset = args.get("offset", 0)
-                if args.keys() - {"offset"} or not (
-                    type(offset) in (int, float)
-                    or isinstance(offset, dict)
-                    and ("@path" in offset or "@call" in offset)
-                ):
+                if not _wire_expression(value):
                     raise DeclarationError("invalid @index arguments")
                 scope.uses_index = True
             elif not IDENTIFIER.fullmatch(value["@call"]):
@@ -431,15 +454,6 @@ def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
             args = value.get("args")
             if not isinstance(args, dict) or not _valid_pattern(args.get("pattern")):
                 raise DeclarationError("invalid regex check")
-        if catalog == BASIC_V1 and value.get("@call") in ("not", "and", "or"):
-            args = value["args"]
-            operands = (
-                [args.get("value")] if value["@call"] == "not" else args.get("values")
-            )
-            if not isinstance(operands, list) or not all(
-                _boolean_operand(item) for item in operands
-            ):
-                raise DeclarationError("invalid boolean operand")
         for item in value.values():
             _validate_calls(item, catalog, scope)
     if isinstance(value, list):
@@ -447,78 +461,692 @@ def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
             _validate_calls(item, catalog, scope)
 
 
-# Check extension hints before expression() strips returnType. Only a
-# shallow merge contributes keys to this particular validation result.
-def _invalid_check_hint(value: Any, role: str = "condition") -> bool:
+_Role = Literal[
+    "value",
+    "action",
+    "condition",
+    "boolean",
+    "source",
+    "object",
+    "valid",
+    "length",
+    "number",
+    "number_or_string",
+    "array",
+    "url",
+]
+
+
+def _extension(name: str) -> bool:
+    return name not in (
+        *_VALIDATION_CALLS,
+        *NON_CONDITION_CALLS,
+        "and",
+        "or",
+        "not",
+        "omochiMergeObjects",
+    )
+
+
+def _validate_hints(
+    value: Any, catalog: str, scope: IndexScope, role: _Role = "value"
+) -> None:
+    """Distinguish arbitrary object sources from validation result sources."""
+    if role in ("object", "source") and not isinstance(value, dict):
+        raise DeclarationError("invalid merge operand")
+    if isinstance(value, list):
+        for item in value:
+            _validate_hints(item, catalog, scope)
     if not isinstance(value, dict):
-        return role in ("object", "source")
+        return
     if not _is_call(value):
-        return role == "source" and _invalid_check_hint(value.get("valid"), "valid")
-    if value["call"] == "omochiMergeObjects":
-        if role == "object":
-            return False
-        items = value["args"].get("objects")
-        return role == "valid" or (
-            isinstance(items, list)
-            and any(_invalid_check_hint(item, "source") for item in items)
+        for key, item in value.items():
+            _validate_hints(
+                item,
+                catalog,
+                scope,
+                "valid" if role == "source" and key == "valid" else "value",
+            )
+        return
+
+    name, args, hint = value["call"], value["args"], value.get("returnType")
+    if role != "action" and (
+        hint == "void" or (catalog == BASIC_V1 and name == "openUrl")
+    ):
+        raise DeclarationError("void call outside Action.functionCall")
+    if (
+        role == "condition"
+        and "returnType" in value
+        and hint not in get_args(_CheckReturn)
+        and not (name == "omochiMergeObjects" and hint == "object")
+    ):
+        raise DeclarationError("invalid function return type")
+    if name == "omochiMergeObjects":
+        if args.keys() != {"objects"} or not isinstance(args["objects"], list):
+            raise DeclarationError("invalid merge objects arguments")
+        source_role: _Role = (
+            "source"
+            if role in ("condition", "source")
+            or (catalog == BASIC_V1 and role == "boolean")
+            else "object"
         )
-    hint = "number" if value["call"] == "@index" else value.get("returnType")
-    if role == "object":
-        return hint in ("string", "number", "array", "boolean")
-    if value["call"] in _CONDITION_CALLS:
-        return False
-    return (
-        hint in ("string", "number", "array")
-        or (role == "source" and hint == "boolean")
+        for source in args["objects"]:
+            _validate_hints(source, catalog, scope, source_role)
+        return
+
+    for key, item in args.items():
+        expected = (
+            _argument_role(name, key)
+            if catalog == BASIC_V1 or name == "@index"
+            else "value"
+        )
+        if expected == "boolean" and key == "values" and isinstance(item, list):
+            for operand in item:
+                _validate_hints(operand, catalog, scope, "boolean")
+        else:
+            _validate_hints(item, catalog, scope, expected)
+    if name == "@index":
+        hint = "number"
+    elif catalog == BASIC_V1 and not _extension(name):
+        return
+    if (
+        (
+            role == "url"
+            and ("returnType" in value or name == "@index")
+            and hint not in ("string", "any")
+        )
+        or (role == "number" and hint == "string")
+        or role in ("number", "number_or_string")
+        and hint in ("boolean", "object", "validationResult", "array")
+        or role == "array"
+        and hint in ("string", "number", "boolean", "object", "validationResult")
+        or (
+            role in ("condition", "source", "object", "valid")
+            and hint in ("string", "number", "array")
+        )
+        or (role in ("source", "object") and hint == "boolean")
         or (role == "valid" and hint in ("object", "validationResult"))
-    )
+        or (
+            role == "length"
+            and hint in ("number", "boolean", "object", "validationResult")
+        )
+    ):
+        raise DeclarationError("invalid function return type")
+    if (
+        role == "source" or (catalog == BASIC_V1 and role == "object")
+    ) and hint == "validationResult":
+        scope.providers += 1
 
 
-# Only direct operands supply keys. A binding or extension is resolved at runtime.
-def _may_supply_valid(value: Any) -> bool:
-    if not isinstance(value, dict):
-        return False
-    if _is_call(value):
-        if value["call"] != "omochiMergeObjects":
-            return True
-        items = value["args"].get("objects")
-        return isinstance(items, list) and any(map(_may_supply_valid, items))
-    return "valid" in value or (
-        value.keys() == {"path"} and isinstance(value["path"], str)
-    )
+def _argument_role(name: str, key: str) -> _Role:
+    if name == "openUrl" and key == "url":
+        return "url"
+    if key == _boolean_argument(name):
+        return "boolean"
+    if name == "length" and key == "value":
+        return "length"
+    if name in ("formatNumber", "formatCurrency") and key == "decimals":
+        return "number"
+    if (name == "@index" and key == "offset") or (
+        name in ("numeric", "pluralize", "formatNumber", "formatCurrency")
+        and key == "value"
+    ):
+        return "number_or_string"
+    return "value"
 
 
 def _validate_check_call(value: Any, catalog: str) -> None:
-    # Basic formatters and @index may supply arguments, but the condition
-    # itself must return a boolean or validation result regardless of IR hints.
     if not isinstance(value, dict):
         return
-    call = value.get("call")
-    if (
-        call == "@index"
-        or (call == "omochiMergeObjects" and not _may_supply_valid(value))
-        or (
-            _is_call(value)
-            and "returnType" in value
-            and value["returnType"] not in get_args(_CheckReturn)
-            and not (call == "omochiMergeObjects" and value["returnType"] == "object")
-        )
-        or (
-            catalog == BASIC_V1
-            and (
-                call
-                in (
-                    "formatString",
-                    "formatNumber",
-                    "formatCurrency",
-                    "formatDate",
-                    "pluralize",
-                )
-                or _invalid_check_hint(value)
-            )
-        )
-    ):
+    if _non_condition_call(value, basic=catalog == BASIC_V1):
         raise DeclarationError("invalid check condition return type")
+
+
+# These Basic functions can never be the outermost condition of a check.
+_STRING_CALLS = (
+    "formatString",
+    "formatNumber",
+    "formatCurrency",
+    "formatDate",
+    "pluralize",
+)
+NON_CONDITION_CALLS = (
+    *_STRING_CALLS,
+    "@index",
+    "openUrl",
+    "omochiNull",
+)
+_VALIDATION_CALLS = ("required", "regex", "length", "numeric", "email")
+
+
+def _can_be_boolean(value: Any, basic: bool) -> bool:
+    if isinstance(value, bool):
+        return True
+    if not isinstance(value, dict):
+        return False
+    call = value.get("@call")
+    return "@path" in value or (
+        isinstance(call, str)
+        and call not in ("@index", "omochiMergeObjects")
+        and (
+            not basic
+            or (call not in NON_CONDITION_CALLS and call not in _VALIDATION_CALLS)
+        )
+    )
+
+
+def _merge_path(path: str, at_root: bool) -> tuple[str, ...]:
+    # Separate relative paths until we know the template scope.
+    parts = tuple(p.replace("~1", "/").replace("~0", "~") for p in path.split("/") if p)
+    if at_root and path == ".":
+        return ("/",)
+    if at_root or path.startswith("/"):
+        return ("/", *parts)
+    return (".",) if path == "." else (".", *parts)
+
+
+_Path = tuple[str, ...]
+_MountTest = Callable[[set[_Path], Callable[[set[_Path]], bool]], bool]
+
+
+def _mounts_together(some_mount: _MountTest | None, groups: list[set[_Path]]) -> bool:
+    return some_mount is not None and some_mount(
+        set().union(*groups), lambda paths: all(paths & group for group in groups)
+    )
+
+
+def _operand_args(value: dict[str, Any]) -> Any:
+    # A non-merge consumer can impose constraints across its arguments.
+    if value.get("@call") == "omochiMergeObjects":
+        return value.get("args")
+    return {"objects": [{"valid": True, "expression": value}]}
+
+
+def _non_condition_call(
+    condition: dict[str, Any],
+    *,
+    basic: bool = True,
+    at_root: bool = False,
+    collections: Collection[tuple[str, ...]] = (),
+    together: _MountTest | None = None,
+) -> bool:
+    name = condition.get("@call")
+    if name == "@index" or (basic and name in NON_CONDITION_CALLS):
+        return True
+    if basic and name != "omochiMergeObjects":
+        return False
+    return _invalid_merge(
+        _operand_args(condition),
+        validation=True,
+        basic=basic,
+        at_root=at_root,
+        collections=collections,
+        together=together,
+    )
+
+
+def _boolean_argument(name: Any) -> str | None:
+    if name == "not":
+        return "value"
+    if name in ("and", "or"):
+        return "values"
+    if name in ("formatNumber", "formatCurrency"):
+        return "grouping"
+    return None
+
+
+def _boolean_operands(name: Any, args: Any) -> Collection[Any]:
+    key = _boolean_argument(name)
+    if key is None or not isinstance(args, dict):
+        return ()
+    value = args.get(key)
+    return value if key == "values" and isinstance(value, list) else (value,)
+
+
+_ARRAY_INDEX = re.compile(r"0|[1-9][0-9]*")
+
+
+def _is_array_index(value: str) -> bool:
+    return bool(_ARRAY_INDEX.fullmatch(value))
+
+
+# Only strict consumers narrow a binding. DynamicString and DynamicBoolean
+# also accept coercible values, unlike a validation result's valid field.
+_OBJECT, _ARRAY, _STRING, _NUMBER, _BOOLEAN = 1, 2, 4, 8, 16
+# Resolved numeric text fields may supply strings, unlike wire literals.
+_ARGUMENT_TYPES = {
+    "number": _NUMBER,
+    "number_or_string": _NUMBER | _STRING,
+    "length": _STRING | _ARRAY,
+    "url": _STRING,
+}
+
+
+@dataclass
+class _MergeBindings:
+    reads: set[_Path] = field(default_factory=set)
+    types: dict[_Path, int] = field(default_factory=dict)
+    forbidden: set[_Path] = field(default_factory=set)
+    excluded_by: dict[_Path, set[_Path]] = field(default_factory=dict)
+    required: list[set[_Path]] = field(default_factory=list)
+    exclusive: list[set[_Path]] = field(default_factory=list)
+
+    def require(self, path: _Path, allowed: int) -> bool:
+        current = self.types.get(path, _OBJECT if path == ("/",) else allowed)
+        self.types[path] = current & allowed
+        return bool(self.types[path])
+
+    def incompatible(self, together: _MountTest | None) -> bool:
+        if together is not None and self.excluded_by:
+            groups = self.required + self.exclusive
+            uses: dict[_Path, list[int]] = {}
+            for index, group in enumerate(groups):
+                for path in group:
+                    uses.setdefault(path, []).append(index)
+            seen: set[int] = set()
+            for first in range(len(self.required)):
+                required: list[set[_Path]] = []
+                exclusive: list[set[_Path]] = []
+                paths: set[_Path] = set()
+                indices = [first]
+                while indices:
+                    index = indices.pop()
+                    if index in seen:
+                        continue
+                    seen.add(index)
+                    group = groups[index]
+                    (required if index < len(self.required) else exclusive).append(
+                        group
+                    )
+                    for path in group.difference(paths):
+                        paths.add(path)
+                        indices.extend(uses[path])
+                exclusions: dict[_Path, set[_Path]] = {}
+                for provider in paths:
+                    for mount in self.excluded_by.get(provider, ()):
+                        exclusions.setdefault(mount, set()).add(provider)
+
+                def fails_with(
+                    mounts: set[_Path],
+                    exclusions: dict[_Path, set[_Path]] = exclusions,
+                    required: list[set[_Path]] = required,
+                    exclusive: list[set[_Path]] = exclusive,
+                ) -> bool:
+                    return _MergeBindings(
+                        forbidden=self.forbidden.union(
+                            *(exclusions[m] for m in mounts)
+                        ),
+                        required=[set(group) for group in required],
+                        exclusive=[set(group) for group in exclusive],
+                    ).incompatible(None)
+
+                if exclusions and together(set(exclusions), fails_with):
+                    return True
+
+        # When a check has one choice left, exclude its peers in every merge.
+        uses: dict[_Path, list[int]] = {}
+        groups = self.required + self.exclusive
+        pending: list[_Path] = []
+        for i, group in enumerate(groups):
+            group.difference_update(self.forbidden)
+            for path in group:
+                uses.setdefault(path, []).append(i)
+            if i < len(self.required) and len(group) == 1:
+                pending.extend(group)
+        while pending:
+            path = pending.pop()
+            for i in uses.pop(path, []):
+                for peer in groups[i] - {path}:
+                    for j in uses.pop(peer, []):
+                        groups[j].remove(peer)
+                        if j < len(self.required) and len(groups[j]) == 1:
+                            pending.extend(groups[j])
+        if not _prune_incompatible_providers(
+            groups, len(self.required), self.excluded_by
+        ):
+            return True
+        for candidates in self.required:
+            if not candidates or (
+                candidates <= self.excluded_by.keys()
+                and _mounts_together(
+                    together, [self.excluded_by[p] for p in candidates]
+                )
+            ):
+                return True
+        return False
+
+
+def _prune_incompatible_providers(
+    groups: list[set[_Path]], required: int, excluded_by: Container[_Path]
+) -> bool:
+    """Require at least one provider in each required pair, at most one in every merge."""
+    if not any(len(group) >= 2 for group in groups[:required]):
+        return True
+    edges: list[list[int]] = []
+    ids: dict[_Path, int] = {}
+
+    def variable() -> int:
+        edges.extend(([], []))
+        return len(edges) - 2
+
+    def imply(a: int, b: int) -> None:
+        edges[a].append(b)
+        edges[b ^ 1].append(a ^ 1)
+
+    for i, group in enumerate(groups):
+        if len(group) < 2:
+            continue
+        for path in group:
+            if path not in ids:
+                ids[path] = variable()
+        paths = [ids[path] for path in group]
+        if i < required and len(paths) == 2:
+            imply(paths[0] ^ 1, paths[1])
+        # Use a prefix flag instead of a quadratic list of exclusions.
+        prior = paths[0]
+        for j, current in enumerate(paths[1:], 1):
+            imply(prior, current ^ 1)
+            if j + 1 < len(paths):
+                prefix = variable()
+                imply(prior, prefix)
+                imply(current, prefix)
+                prior = prefix
+    # Iterative Kosaraju. Toggling the low bit negates a node, so we can
+    # traverse the transpose using the contrapositives already in edges.
+    order: list[int] = []
+    seen: set[int] = set()
+    for start in range(len(edges)):
+        stack = [start]
+        while stack:
+            node = stack.pop()
+            if node < 0:
+                order.append(~node)
+            elif node not in seen:
+                seen.add(node)
+                stack.append(~node)
+                stack.extend(edges[node])
+    components: dict[int, int] = {}
+    for start in reversed(order):
+        stack = [start]
+        while stack:
+            node = stack.pop()
+            if node in components:
+                continue
+            if components.get(node ^ 1) == start:
+                return False
+            components[node] = start
+            stack.extend(n ^ 1 for n in edges[node ^ 1])
+    # A binary solution extends to larger groups iff we can force one
+    # provider per group without deriving opposite literals. Solve unrelated
+    # groups separately so a conflict cannot replay independent choices.
+    partitions: dict[int, list[list[int]]] = {}
+    owner: dict[int, int] = {}
+    for group in groups[:required]:
+        if len(group) < 3:
+            continue
+        paths = [ids[path] for path in group]
+        root = paths[0]
+        stack = [root]
+        while stack:
+            node = stack.pop()
+            if node not in owner:
+                owner[node] = root
+                stack.extend(edges[node])
+                stack.append(node ^ 1)
+        partitions.setdefault(owner[root], []).append(paths)
+    for choices in partitions.values():
+        if not _can_supply(edges, choices):
+            return False
+    if excluded_by:
+        viable: dict[int, bool] = {}
+        for group in groups[:required]:
+            if len(group) < 2:
+                continue
+            for path in list(group):
+                start = ids[path]
+                if start not in viable:
+                    viable[start] = _can_supply(
+                        edges, partitions.get(owner.get(start, -1), []), start
+                    )
+                if not viable[start]:
+                    group.remove(path)
+                elif path not in excluded_by:
+                    break
+    return True
+
+
+@dataclass
+class _Decision:
+    index: int
+    checkpoint: int
+    paths: Iterator[int]
+    conflicts: set[int] = field(default_factory=set)
+
+
+def _can_supply(
+    edges: list[list[int]], choices: list[list[int]], start: int | None = None
+) -> bool:
+    # Every implication has a single cause. Track the decision that forced
+    # each literal, so a failed group skips all unrelated choices.
+    selected: dict[int, int] = {}
+    trail: list[int] = []
+
+    def force(provider: int, level: int) -> int | None:
+        stack = [provider]
+        while stack:
+            node = stack.pop()
+            if node ^ 1 in selected:
+                return selected[node ^ 1]
+            if node not in selected:
+                selected[node] = level
+                trail.append(node)
+                stack.extend(edges[node])
+        return None
+
+    if start is not None and force(start, 0) is not None:
+        return False
+
+    decisions: list[_Decision] = []
+    index = 0
+    while True:
+        while index < len(choices) and any(p in selected for p in choices[index]):
+            index += 1
+        if index == len(choices):
+            return True
+        decisions.append(_Decision(index, len(trail), iter(choices[index])))
+        while True:
+            current = decisions[-1]
+            for path in current.paths:
+                while len(trail) > current.checkpoint:
+                    del selected[trail.pop()]
+                cause = force(path, len(decisions))
+                if cause is None:
+                    index = current.index + 1
+                    break
+                if 0 < cause < len(decisions):
+                    current.conflicts.add(cause)
+            else:
+                if not current.conflicts:
+                    return False
+                latest = max(current.conflicts)
+                current.conflicts.remove(latest)
+                del decisions[latest:]
+                decisions[-1].conflicts.update(current.conflicts)
+                continue
+            break
+
+
+def _invalid_merge(
+    args: Any,
+    *,
+    validation: bool = False,
+    basic: bool = True,
+    at_root: bool = False,
+    collections: Collection[tuple[str, ...]] = (),
+    together: _MountTest | None = None,
+    shared: _MergeBindings | None = None,
+) -> bool:
+    # Each merge owns its keys, but shares constraints with sibling merges.
+    if not isinstance(args, dict) or not isinstance(args.get("objects"), list):
+        return True
+    # Flatten shallow merges. Paths and extension calls may supply valid at runtime.
+    pending: list[Any] = list(args["objects"])
+    operands = args["objects"]
+    keys: set[str] = set()
+    # Repeated paths must be empty, and a boolean cannot also be an operand.
+    paths: Counter[tuple[str, ...]] = Counter()
+    valid = None
+    extension = False
+    while pending:
+        item = pending.pop()
+        if not isinstance(item, dict):
+            return True
+        call = item.get("@call")
+        if call == "omochiMergeObjects":
+            args = item.get("args")
+            if not isinstance(args, dict) or not isinstance(args.get("objects"), list):
+                return True
+            pending.extend(args["objects"])
+        elif basic and call in _VALIDATION_CALLS:
+            if "valid" in keys:
+                return True
+            keys.add("valid")
+        elif isinstance(call, str):
+            if (
+                call == "@index"
+                or basic
+                and (call in NON_CONDITION_CALLS or call in ("and", "or", "not"))
+            ):
+                return True
+            extension = True
+        elif isinstance(item.get("@path"), str):
+            paths[_merge_path(item["@path"], at_root)] += 1
+        else:
+            for wire, value in item.items():
+                key = wire[1:] if wire.startswith("@@") else wire
+                if key in keys or (
+                    validation and key == "valid" and not _can_be_boolean(value, basic)
+                ):
+                    return True
+                if (
+                    validation
+                    and key == "valid"
+                    and isinstance(value, dict)
+                    and isinstance(path := value.get("@path"), str)
+                ):
+                    valid = _merge_path(path, at_root)
+                keys.add(key)
+    # Every operand is resolved recursively, including call arguments.
+    bindings = shared or _MergeBindings()
+    reads = bindings.reads
+    if any(not bindings.require(path, _OBJECT) for path in paths):
+        return True
+    if valid is not None and not bindings.require(valid, _BOOLEAN):
+        return True
+    nested: list[tuple[Any, bool]] = []
+    checks: set[int] = set()
+    if shared is None:
+        pending.append(operands)
+    while pending:
+        item = pending.pop()
+        if isinstance(item, dict):
+            args = item.get("args")
+            name = item.get("@call")
+            if (
+                isinstance(name, str)
+                and (basic or name == "@index")
+                and isinstance(args, dict)
+            ):
+                for key, arg in args.items():
+                    if (
+                        isinstance(arg, dict)
+                        and isinstance(path := arg.get("@path"), str)
+                        and (allowed := _ARGUMENT_TYPES.get(_argument_role(name, key)))
+                        and not bindings.require(_merge_path(path, at_root), allowed)
+                    ):
+                        return True
+            if basic:
+                checks.update(map(id, _boolean_operands(item.get("@call"), args)))
+            if name == "omochiMergeObjects":
+                nested.append((args, id(item) in checks))
+            if isinstance(path := item.get("@path"), str):
+                reads.add(_merge_path(path, at_root))
+            else:
+                pending.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            pending.extend(item)
+    for child, check in nested:
+        if _invalid_merge(
+            child,
+            validation=check,
+            basic=basic,
+            at_root=at_root,
+            collections=collections,
+            together=together,
+            shared=bindings,
+        ):
+            return True
+    # Descendant reads require keys in each ancestor operand. An operand
+    # contributes a key only once, even when multiple paths require it.
+    forced: dict[str, tuple[str, ...]] = {}
+    conditional: dict[str, dict[tuple[str, ...], tuple[str, ...]]] = {}
+    lengths = {len(path) for path in paths}
+    for source in (*reads, *collections):
+        # Mounting a template requires a nonempty collection.
+        collection = source in collections
+        if collection and (
+            paths[source] > 1 or not bindings.require(source, _OBJECT | _ARRAY)
+        ):
+            return True
+        for i in range(1, len(source)):
+            parent = source[:i]
+            if shared is None and parent in bindings.types:
+                allowed = _OBJECT | _ARRAY if _is_array_index(source[i]) else _OBJECT
+                if not bindings.require(parent, allowed):
+                    return True
+            if i not in lengths:
+                continue
+            if parent not in paths:
+                continue
+            key = source[i]
+            if (
+                paths[parent] > 1
+                or (
+                    validation
+                    and key == "valid"
+                    and (len(source) > i + 1 or not bindings.require(source, _BOOLEAN))
+                )
+                or key in keys
+                or forced.get(key, parent) != parent
+            ):
+                return True
+            if source in reads:
+                forced[key] = parent
+                continue
+            # Independent mounts of a shared child need not have both keys.
+            providers = conditional.setdefault(key, {})
+            if any(
+                other != parent and _mounts_together(together, [{source}, {prior}])
+                for prior, other in providers.items()
+            ):
+                return True
+            providers[source] = parent
+    provider = forced.get("valid")
+    for operand, count in paths.items():
+        if (
+            count > 1
+            or "valid" in keys
+            or (provider is not None and provider != operand)
+        ):
+            bindings.forbidden.add(operand)
+        for mount, owner in conditional.get("valid", {}).items():
+            if owner != operand:
+                bindings.excluded_by.setdefault(operand, set()).add(mount)
+    if provider is not None or (validation and not extension and "valid" not in keys):
+        bindings.required.append(set(paths))
+    elif len(paths) > 1:
+        bindings.exclusive.append(set(paths))
+    return shared is None and bindings.incompatible(together)
 
 
 def properties(
@@ -568,7 +1196,7 @@ def properties(
         )
         call = isinstance(value, dict) and _is_call(value)
         if call and custom.get(path + ".~5") == "check-condition":
-            _validate_check_call(value, catalog)
+            _validate_hints(value, catalog, IndexScope(), "condition")
         if kind in _STRICT_EXPRESSION_SITES:
             if not isinstance(value, dict):
                 if not kind.endswith("-value") and not (
@@ -606,11 +1234,9 @@ def properties(
         kind = custom.get(path)
         if kind == "fields" and isinstance(value, dict):
             value = encode_input(value)
-            if not capabilities_only and any(
-                _has_invalid_call(item, catalog) for item in value.values()
-            ):
-                raise DeclarationError("invalid call in action context")
             if not capabilities_only:
+                for item in value.values():
+                    _validate_hints(item, catalog, scope)
                 check_bindings(path, value)
             result = {k: expression(v, scope) for k, v in value.items()}
             if capabilities_only:
@@ -629,10 +1255,6 @@ def properties(
                 return expression(value, scope)
             # Direct declarations can bypass UI.build().
             value = encode_input(value)
-            if path == "@checks.*.condition" or (
-                path == "checks.*.condition" and "checks" not in custom
-            ):
-                _validate_check_call(value, catalog)
             # Generated Action sites pair functionCall with an event context.
             action = (
                 site == "Button.action.functionCall"
@@ -641,27 +1263,53 @@ def properties(
                 and custom.get(path.removesuffix(".functionCall") + ".event.context")
                 == "fields"
             )
-            if catalog == BASIC_V1 and isinstance(value, dict) and _is_call(value):
-                hint = value.get("returnType")
-                if (
-                    site == "Slider.value"
-                    and hint in ("boolean", "object", "validationResult", "array")
-                ) or (
-                    site == "ChoicePicker.value"
-                    and hint
-                    in ("boolean", "object", "validationResult", "number", "string")
-                ):
-                    raise DeclarationError("invalid function return type")
-            if _has_invalid_call(value, catalog, action=action):
-                raise DeclarationError("invalid expression call")
             check_bindings(path, value)
-            encoded = expression(value, scope)
-            if (
-                catalog == BASIC_V1
-                and (site == "CheckBox.value" or path.endswith(".hidden"))
-                and not _boolean_operand(encoded)
+            check = (
+                custom.get(path + ".~5") == "check-condition"
+                or path == "@checks.*.condition"
+                or (path == "checks.*.condition" and "checks" not in custom)
+            )
+            role: _Role = "value"
+            if action:
+                role = "action"
+            elif check:
+                role = "condition"
+            elif site == "CheckBox.value" or path in (
+                "@accessibility.hidden",
+                "accessibility.hidden",
             ):
-                raise DeclarationError("invalid boolean property")
+                role = "boolean"
+            elif catalog == BASIC_V1 and site == "Slider.value":
+                role = "number"
+            elif catalog == BASIC_V1 and site == "ChoicePicker.value":
+                role = "array"
+            before = scope.providers
+            _validate_hints(value, catalog, scope, role)
+            projected = None
+            if before != scope.providers:
+                predicate = (
+                    _extension
+                    if catalog == BASIC_V1
+                    else lambda name: name != "omochiMergeObjects"
+                )
+                projected = expression(value, IndexScope(project_hints=predicate))
+                if catalog == BASIC_V1:
+                    if role not in ("condition", "boolean"):
+                        projected = {
+                            "@call": "omochiMergeObjects",
+                            "args": {
+                                "objects": [{"valid": True, "expression": projected}]
+                            },
+                        }
+                    scope.hinted_checks.append(projected)
+            encoded = expression(value, scope)
+            if check:
+                condition = projected if projected is not None else encoded
+                _validate_check_call(condition, catalog)
+                if isinstance(condition, dict) and _non_condition_call(
+                    condition, at_root=True, basic=catalog == BASIC_V1
+                ):
+                    scope.rejects_root_check = True
             _validate_calls(encoded, catalog, scope)
             return encoded
         if kind == "children" and isinstance(value, list):
@@ -689,6 +1337,7 @@ def properties(
             encode(segment(name), value)
         return props
 
+    providers = scope.providers
     result = {}
     for name, value in props.items():
         if name == "@catalogId" and value != catalog:
@@ -712,6 +1361,31 @@ def properties(
                 else name
             )
         ] = encode(segment(name), value)
+    action = props.get("action")
+    if (
+        providers != scope.providers
+        and catalog == BASIC_V1
+        and component == "Button"
+        and isinstance(action, dict)
+        and isinstance(action.get("event"), dict)
+    ):
+        event = encode_input(action["event"])
+        projection = IndexScope(project_hints=_extension)
+        context = event.get("context", {})
+        values = (
+            [expression(item, projection) for item in context.values()]
+            if isinstance(context, dict)
+            else []
+        )
+        message = event.get("userMessage")
+        if isinstance(message, dict) and _is_call(message):
+            values.append(expression(message, projection))
+        scope.hinted_checks.append(
+            {
+                "@call": "omochiMergeObjects",
+                "args": {"objects": [{"valid": True, "values": values}]},
+            }
+        )
     return result
 
 
@@ -720,7 +1394,7 @@ def valid_metadata(value: Any) -> bool:
         isinstance(value, dict)
         and value.keys() <= {"extensions"}
         and isinstance(value.get("extensions", {}), dict)
-        and all(key.isidentifier() for key in value.get("extensions", {}))
+        and all(IDENTIFIER.fullmatch(key) for key in value.get("extensions", {}))
     )
 
 
@@ -803,6 +1477,14 @@ def validate_input_literal(component: str, value: Any) -> None:
 
 
 def basic(component: str, props: dict[str, Any]) -> None:
+    # Web Core rejects null expressions. A missing input resolves to null.
+    if component == "Button":
+        action = props.get("action")
+        event = action.get("event") if isinstance(action, dict) else None
+        context = event.get("context") if isinstance(event, dict) else None
+        if isinstance(context, dict) and context.get("input") is None:
+            context.pop("input", None)
+
     def extension(key: str, value: Any) -> None:
         metadata = props.setdefault("@metadata", {})
         if not isinstance(metadata, dict):
