@@ -1125,13 +1125,14 @@ class WireTests(unittest.TestCase):
         def rows(key: str, path: str, child: Node) -> Node:
             return Node(key, "List", {}, [Slot("/children", "template", [child], path)])
 
+        case = fixture("snapshot")["templateBacktrack"]
         leaf = rows("inner", "old", Node("text", "Text", {"text": "row"}))
         root = rows("root", ".", rows("middle", ".", leaf))
         d = Declaration(
             "main",
             STANDARD_CATALOG,
             root,
-            {"a": [], "b": [{"old": [], "new": [None] * 9990}]},
+            {"a": [], "b": [{"old": [], "new": [None] * case["wholeModel"]}]},
         )
         r = Reconciler(version="1.0")
         replay = A2uiSnapshot()
@@ -1139,8 +1140,8 @@ class WireTests(unittest.TestCase):
             replay.apply(message)
         leaf.slots[0].data_path = "new"
         d.data = {
-            "a": [{"old": [None] * 5000, "new": [None] * 5000}],
-            "b": [{"old": [None] * 5000, "new": []}],
+            "a": [{"old": [None] * case["half"], "new": [None] * case["half"]}],
+            "b": [{"old": [None] * case["half"], "new": []}],
         }
         for message in r.render(d):
             replay.apply(message)
