@@ -1253,18 +1253,23 @@ class SurfaceDrafts {
     );
   }
 
-  // Recheck each owner against the candidate that already contains the
-  // server write. Losing a collection edit can in turn remove another owner.
+  // Every recomposition can change the owner of a surviving edit, even
+  // when the trigger only changes a template or another collection.
   private projectRemaining(
     base: unknown,
     edits: Map<string, Draft>,
     reset: Set<Field>,
-    transition?: {
-      path: string;
-      collections: ReadonlySet<string>;
-      collisions: ReturnType<typeof invalidatedBranches>[];
+    {
+      path,
+      collections = this.ownershipCollections(),
+      collisions = [],
+      ownWrite,
+    }: {
+      path?: string;
+      collections?: ReadonlySet<string>;
+      collisions?: ReturnType<typeof invalidatedBranches>[];
       ownWrite?: string;
-    },
+    } = {},
   ) {
     const previous = this.edits;
     const live = this.model;
@@ -1276,30 +1281,30 @@ class SurfaceDrafts {
       const before = edits.size;
       const readBefore = (path: string) => live.get(path);
       const readAfter = (path: string) => lookup(projection, path);
-      if (transition) {
-        const paths = new Set([transition.path]);
-        for (const key of previous.keys())
-          if (!edits.has(key) || inactive.has(key) !== this.inactive.has(key))
-            paths.add(key);
-        const collision = invalidatedBranches(
-          live,
-          paths,
-          projection,
-          live,
-          false,
-          transition.collections,
+      const paths = new Set(path === undefined ? [] : [path]);
+      for (const key of previous.keys())
+        if (!edits.has(key) || inactive.has(key) !== this.inactive.has(key))
+          paths.add(key);
+      const collision = invalidatedBranches(
+        live,
+        paths,
+        projection,
+        live,
+        false,
+        collections,
+      );
+      if (collision.rows.size || collision.identifiedGroups.size)
+        collisions.push(collision);
+      function ambiguous(row: string, maps: ReadonlySet<string>) {
+        return collisions.some(({ rows, identifiedGroups }) =>
+          invalidatedBranch(row, maps, rows, identifiedGroups),
         );
-        if (collision.rows.size || collision.identifiedGroups.size)
-          transition.collisions.push(collision);
       }
       function expired(path: string, { owners, localIds, maps }: Ownership) {
-        const ambiguous = (row: string) =>
-          transition?.collisions.some(({ rows, identifiedGroups }) =>
-            invalidatedBranch(row, maps, rows, identifiedGroups),
-          );
         if (
-          path !== transition?.ownWrite &&
-          (ambiguous(path) || owners.some(({ row }) => ambiguous(row)))
+          path !== ownWrite &&
+          (ambiguous(path, maps) ||
+            owners.some(({ row }) => ambiguous(row, maps)))
         )
           return true;
         for (const [id, expected] of localIds)
@@ -1324,7 +1329,12 @@ class SurfaceDrafts {
       dropEditors(edits, (editor) => expired(editor.path, editor));
       for (const field of this.fields)
         if (expired(field.path, field)) reset.add(field);
-      return { projection, inactive };
+      return {
+        projection,
+        inactive,
+        ambiguous,
+        remount: collisions.length > 0,
+      };
     }
   }
 
@@ -1593,15 +1603,23 @@ class SurfaceDrafts {
         cleared.length
         ? { edits, reset, retired, cleared, overflow }
         : undefined;
-    const { projection, inactive } = this.projectRemaining(
+    const { projection, inactive, ambiguous, remount } = this.projectRemaining(
       this.confirmed,
       edits,
       reset,
     );
+    for (const [key, editor] of this.blockedEditors)
+      if (
+        ambiguous(editor.path, editor.maps) ||
+        editor.owners.some(({ row }) => ambiguous(row, editor.maps))
+      )
+        cleared.push(key);
     if (measureJson(projection, 'literal').byteSize > modelLimit)
       throw new SessionFault('CapacityExceeded');
     return {
       root: materializeJson(projection, 'literal'),
+      ambiguous,
+      remount,
       inactive,
       edits,
       reset,
@@ -1613,6 +1631,8 @@ class SurfaceDrafts {
 
   changed(plan?: {
     root?: unknown;
+    ambiguous?: (path: string, maps: ReadonlySet<string>) => boolean;
+    remount?: boolean;
     inactive?: ReadonlySet<string>;
     edits: Map<string, Draft>;
     reset: Set<Field>;
@@ -1636,7 +1656,7 @@ class SurfaceDrafts {
       this.base,
       plan.edits,
       () => {
-        this.installingRoot = { target: '', remount: false };
+        this.installingRoot = { target: '', remount: plan.remount ?? false };
         this.model.set('/', plan.root);
         this.resetFields(plan.reset);
         this.liveBytes = undefined;
@@ -1645,6 +1665,7 @@ class SurfaceDrafts {
       {
         readAfter: (path) => lookup(plan.root, path),
         overflow: plan.overflow,
+        invalidOwnerBranch: plan.ambiguous,
         inactive: plan.inactive,
       },
     );
