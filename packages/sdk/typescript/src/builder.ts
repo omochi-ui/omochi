@@ -1,4 +1,5 @@
-import { usesObjectMerge } from './v1.js';
+import { usesObjectMerge, buttonContexts, validateInputLiteral } from './v1.js';
+import { validateSlot } from './wire.js';
 import {
   Expr,
   MERGE_OBJECTS_CAPABILITY,
@@ -72,6 +73,7 @@ export class UI<Components extends ComponentMap = BasicComponentMap> {
     props: {},
     slots: [{ path: '/children', kind: 'list', nodes: [] }],
   };
+  private readonly buttons = new Set<string>();
   private readonly targets: NodeIR[][] = [this.root.slots![0]!.nodes];
   private readonly data: JsonObject;
   private readonly bindings = new WeakSet<object>();
@@ -149,6 +151,7 @@ export class UI<Components extends ComponentMap = BasicComponentMap> {
     } finally {
       this.targets.pop();
     }
+    validateSlot(slot);
     return slot;
   }
 
@@ -226,11 +229,7 @@ export class UI<Components extends ComponentMap = BasicComponentMap> {
   card(options: Keyed<CardProps>, build: (ui: this) => void): void {
     const { key, ...props } = options;
     const node = this.append('Card', props as JsonObject, key);
-    const slot = this.slot(node, '/child', 'single', build);
-    if (slot.nodes.length !== 1)
-      throw new DeclarationError(
-        'card must build exactly one child; wrap multiple children in column()',
-      );
+    this.slot(node, '/child', 'single', build);
   }
 
   tabs(
@@ -252,16 +251,12 @@ export class UI<Components extends ComponentMap = BasicComponentMap> {
       key,
     );
     tabs.forEach((tab, index) => {
-      const slot = this.slot(
+      this.slot(
         node,
         `/tabs/${index}/child`,
         'single',
         tab.content as (ui: this) => void,
       );
-      if (slot.nodes.length !== 1)
-        throw new DeclarationError(
-          'each tab must build exactly one child; wrap multiple children in column()',
-        );
     });
   }
 
@@ -274,22 +269,8 @@ export class UI<Components extends ComponentMap = BasicComponentMap> {
   ): void {
     const { key, trigger, content, ...common } = options;
     const node = this.append('Modal', common as JsonObject, key);
-    const triggerSlot = this.slot(
-      node,
-      '/trigger',
-      'single',
-      trigger as (ui: this) => void,
-    );
-    const contentSlot = this.slot(
-      node,
-      '/content',
-      'single',
-      content as (ui: this) => void,
-    );
-    if (triggerSlot.nodes.length !== 1 || contentSlot.nodes.length !== 1)
-      throw new DeclarationError(
-        'modal trigger and content must each build exactly one child',
-      );
+    this.slot(node, '/trigger', 'single', trigger as (ui: this) => void);
+    this.slot(node, '/content', 'single', content as (ui: this) => void);
   }
 
   button(
@@ -307,6 +288,7 @@ export class UI<Components extends ComponentMap = BasicComponentMap> {
       } as unknown as JsonObject,
       key ?? `action:${actionName}`,
     );
+    this.buttons.add(node.key);
     this.slot(node, '/child', 'single', (ui) =>
       ui.text(label, { key: `${node.key}:label` }),
     );
@@ -332,7 +314,11 @@ export class UI<Components extends ComponentMap = BasicComponentMap> {
     if (!bind) {
       this.uncontrolledInputNames.add(name);
       const inputs = this.data.inputs as JsonObject;
-      if (!Object.hasOwn(inputs, name)) setOwn(inputs, name, value);
+      if (!Object.hasOwn(inputs, name)) {
+        if (this.catalog.id === STANDARD_CATALOG)
+          validateInputLiteral(component, value);
+        setOwn(inputs, name, value);
+      }
     }
     this.append(
       component,
@@ -433,6 +419,12 @@ export class UI<Components extends ComponentMap = BasicComponentMap> {
 
   build(): Declaration {
     const root = snapshotRoot(this.root, this.bindings);
+    const pending = [root];
+    while (pending.length) {
+      const node = pending.pop()!;
+      if (this.buttons.has(node.key)) buttonContexts.add(node);
+      for (const slot of node.slots ?? []) pending.push(...slot.nodes);
+    }
     const inputs = this.data.inputs as JsonObject;
     for (const name of Object.keys(inputs))
       if (!this.uncontrolledInputNames.has(name)) delete inputs[name];

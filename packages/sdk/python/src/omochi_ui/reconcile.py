@@ -21,6 +21,7 @@ from .row_order import (
 )
 from .snapshot import (
     _clone,
+    _ordinary_children,
     _order_template_components,
     _pointer_parts,
     _template_updates_commute,
@@ -1551,6 +1552,23 @@ def _has_unsafe_row_id(
     return bool(unsafe)
 
 
+def _template_paths(nodes: dict[str, dict[str, Any]]) -> Iterator[str]:
+    # Row-relative reads are already covered by their enclosing collection.
+    ordinary: set[str] = set()
+    pending = ["root"]
+    while pending:
+        key = pending.pop()
+        if key in nodes and key not in ordinary:
+            ordinary.add(key)
+            pending.extend(_ordinary_children(nodes[key]))
+    for key, node in nodes.items():
+        children = node.get("children")
+        if isinstance(children, dict):
+            path = children["path"]
+            if key in ordinary or path.startswith("/"):
+                yield path
+
+
 def _path_overlap(paths: Iterator[str]) -> Callable[[str], bool]:
     def parts(path: str) -> tuple[str, ...]:
         return (
@@ -1650,10 +1668,9 @@ def _order_template_updates(
         # Replay instead of retaining a model per branch. Bound retries to
         # avoid factorial work on an unsatisfiable batch.
         affects_template = _path_overlap(
-            node["children"]["path"]
+            path
             for graph in (previous_nodes, delivered)
-            for node in graph.values()
-            if isinstance(node.get("children"), dict)
+            for path in _template_paths(graph)
         )
         initial_data, initial_update = data, update
         choices: list[int] = []

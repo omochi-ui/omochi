@@ -142,7 +142,7 @@
       { "id": "a", "component": "Text", "text": "A" }
     ]
   },
-  "templateBacktrack": { "path": "//a/rows/", "full": 9998, "half": 5000, "scalars": 5, "wholeModel": 9990 },
+  "templateBacktrack": { "sibling":{"key":"d","component":"List","props":{},"slots":[{"path":"/children","kind":"template","dataPath":"/d","nodes":[{"key":"nested","component":"List","props":{},"slots":[{"path":"/children","kind":"template","dataPath":".","nodes":[{"key":"last","component":"Text","props":{"text":"row"}}]}]}]}]}, "path": "//a/rows/", "full": 9998, "half": 5000, "scalars": 5, "wholeModel": 9990 },
   "templateTransition": { "outer": 100, "inner": 1, "maxChildren": 9999, "oldRow": "z", "newRow": "a" },
   "templateComponentOrdering": { "shrinks": 6000, "grows": 4500, "maxRelativeDepth": 125, "blockedPrefixes": ["001", "101", "110"], "unrelatedTexts": 11, "relativeText": {"path":"name"} },
   "templatePathKeyLengths": [

@@ -1527,7 +1527,7 @@ pub(crate) fn valid_common(node: &Value, catalog: &Value) -> bool {
         && component_expressions(node, basic, |value, action| calls(value, catalog, action))
 }
 
-fn ordinary_children(node: &Map<String, Value>) -> impl Iterator<Item = &str> {
+pub(crate) fn ordinary_children(node: &Map<String, Value>) -> impl Iterator<Item = &str> {
     ["child", "trigger", "content"]
         .into_iter()
         .filter_map(|key| node.get(key))

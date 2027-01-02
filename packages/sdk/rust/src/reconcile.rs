@@ -383,12 +383,27 @@ fn order_template_updates(
     let declaration_error = || Error::Declaration(result.to_string());
     // Replay prefixes instead of keeping a model per branch. Cap retries
     // to avoid factorial work on an unsatisfiable batch.
-    let affects_template = path_overlap(
-        nodes
-            .values()
-            .chain(previous_nodes.values())
-            .filter_map(|node| node["children"]["path"].as_str()),
-    );
+    // Row-relative reads are covered by the enclosing collection.
+    let mut paths = Vec::new();
+    for graph in [&nodes, &previous_nodes] {
+        let mut ordinary = BTreeSet::new();
+        let mut pending = vec!["root"];
+        while let Some(id) = pending.pop() {
+            if ordinary.insert(id)
+                && let Some(node) = graph.get(id).and_then(|n| n.as_object())
+            {
+                pending.extend(crate::snapshot::ordinary_children(node));
+            }
+        }
+        for (id, node) in graph {
+            if let Some(path) = node["children"]["path"].as_str()
+                && (ordinary.contains(id) || path.starts_with('/'))
+            {
+                paths.push(path);
+            }
+        }
+    }
+    let affects_template = path_overlap(paths.into_iter());
     let initial = data;
     let mut choices: Vec<usize> = Vec::new();
     let total = messages.len() - start + usize::from(component.is_some());

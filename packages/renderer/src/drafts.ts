@@ -482,7 +482,7 @@ function validInput(context: DataContext, editor: Binding) {
         Math.abs(tick - value) <=
         Math.min(
           Number.EPSILON * Math.max(Math.abs(min), Math.abs(props.max)) * 8,
-          ((props.max - min) / props.steps) * 1e-6,
+          (props.max - min) / props.steps / 16,
         )
       );
     }

@@ -10,6 +10,7 @@ import {
   validateTemplateDataUpdates,
   orderTemplateComponents,
   templateUpdatesCommute,
+  basicChildren,
   mergePath,
 } from '@omochi-ui/core/browser';
 import { MERGE_OBJECTS_CAPABILITY } from './expression.js';
@@ -1839,11 +1840,25 @@ function orderTemplateUpdates(
     // Replay prefixes instead of storing a model per branch. Bound retries
     // to avoid factorial work on an unsatisfiable batch.
     const paths: string[] = [];
-    for (const graph of [previousNodes, delivered])
-      for (const node of graph.values()) {
-        const path = (node.children as JsonObject | undefined)?.path;
-        if (typeof path === 'string') paths.push(path);
+    // Row-relative reads are covered by the enclosing collection.
+    for (const graph of [previousNodes, delivered]) {
+      const ordinary = new Set(['root']);
+      for (const id of ordinary) {
+        const node = graph.get(id);
+        if (node)
+          basicChildren(node, (child, path) => {
+            if (path === undefined) ordinary.add(child);
+          });
       }
+      for (const [id, node] of graph) {
+        const path = (node.children as JsonObject | undefined)?.path;
+        if (
+          typeof path === 'string' &&
+          (ordinary.has(id) || path.startsWith('/'))
+        )
+          paths.push(path);
+      }
+    }
     const affectsTemplate = pathOverlap(paths);
     const initialData = data,
       initialUpdate = update;

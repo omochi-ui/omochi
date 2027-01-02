@@ -929,12 +929,14 @@ test('render orders component prefixes and template capacity', () => {
               fixture('snapshot').templateBacktrack.path,
             ),
             b,
+            fixture('snapshot').templateBacktrack.sibling,
           ],
         },
       ],
     };
     declaration.data = {
       ...fields(0),
+      d: [],
       a: { rows: [] },
       b: [{ old: [], new: Array(full).fill(null) }],
     };
@@ -944,6 +946,7 @@ test('render orders component prefixes and template capacity', () => {
     b.slots[0]!.dataPath = '/b/0/new';
     declaration.data = {
       ...fields(1),
+      d: [],
       ...Object.fromEntries(
         Array.from({ length: scalars }, (_, i) => ['new' + i, 1]),
       ),
@@ -1641,6 +1644,54 @@ test('1.0 treats undefined optional properties as omitted without accepting null
   delete props.filterable;
   props.checks = [{ condition: { path: '/allowed' }, message: null }];
   assert.throws(() => reconciler.render(bad), /invalid check/);
+});
+
+test('only adopted Basic defaults are validated', () => {
+  const ui = new UI('main', BASIC_CATALOG);
+  const value = JSON.parse('"oops"');
+  assert.throws(
+    () => ui.slider('qty', 0, 10, { default: value }),
+    /invalid Slider value/,
+  );
+});
+test('raw custom button actions stay literal with a helper-like key', () => {
+  const { declaration, literalButton: root } = fixture('basic');
+  const messages = new Reconciler([], '1.0').render(
+    { ...declaration, root, catalogId: 'urn:custom' },
+    [
+      ['Button', 'action', 'literal'],
+      ['Button', 'child', 'child'],
+    ],
+  );
+  const update = messages[1]!.updateComponents as {
+    components: Record<string, JsonValue>[];
+  };
+  assert.deepEqual(update.components.at(-1)!.action, root.props.action);
+});
+test('slot masking only updates one occurrence of a shared tab', () => {
+  const { declaration } = fixture('basic');
+  const tab = { title: 'Tab', child: 'a' };
+  const root = {
+    key: 'root',
+    component: 'Tabs',
+    props: { tabs: [tab, tab] },
+    slots: [
+      {
+        path: '/tabs/0/child',
+        kind: 'single' as const,
+        nodes: [{ key: 'a', component: 'Text', props: { text: 'A' } }],
+      },
+    ],
+  };
+  const messages = new Reconciler([], '1.0').render({ ...declaration, root });
+  assert.deepEqual(
+    (messages[1] as any).updateComponents.components.at(-1).tabs,
+    [
+      { title: 'Tab', child: 'x61' },
+      { title: 'Tab', child: 'x61' },
+    ],
+  );
+  assert.equal(tab.child, 'a');
 });
 
 test('previous templates cannot supply undeclared static children', () => {

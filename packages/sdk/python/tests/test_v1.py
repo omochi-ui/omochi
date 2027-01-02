@@ -1130,13 +1130,23 @@ class WireTests(unittest.TestCase):
             "root",
             "Column",
             {},
-            [Slot("/children", "list", [rows("a", case["path"]), b])],
+            [
+                Slot(
+                    "/children",
+                    "list",
+                    [rows("a", case["path"]), b, node(case["sibling"])],
+                )
+            ],
         )
         d = Declaration(
             "main",
             STANDARD_CATALOG,
             root,
-            {"a": {"rows": []}, "b": [{"old": [], "new": [None] * case["full"]}]},
+            {
+                "d": [],
+                "a": {"rows": []},
+                "b": [{"old": [], "new": [None] * case["full"]}],
+            },
         )
         d.data.update({f"c{i}": 0 for i in range(case["scalars"])})
         r = Reconciler(version="1.0")
@@ -1145,6 +1155,7 @@ class WireTests(unittest.TestCase):
             snapshot.apply(message)
         b.slots[0].data_path = "/b/0/new"
         d.data = {
+            "d": [],
             **{f"c{i}": 1 for i in range(case["scalars"])},
             **{f"new{i}": 1 for i in range(case["scalars"])},
             "a": {
