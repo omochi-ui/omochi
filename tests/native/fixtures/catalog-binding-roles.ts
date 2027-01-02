@@ -36,7 +36,39 @@ const rule: V1CheckRule = {
   condition: Expr.reference<boolean>('/valid'),
   message: 'Check',
 };
-void [literalRule, textRule];
+const voidRule: PanelProps['rule'] = {
+  // @ts-expect-error A validation condition cannot return void.
+  condition: { call: 'validate', args: {}, returnType: 'void' },
+};
+const mergeRule: V1CheckRule = {
+  condition: {
+    call: 'omochiMergeObjects',
+    args: { objects: [{ valid: true }] },
+    returnType: 'object',
+  },
+};
+const catalogBinding: V1CheckRule = {
+  // @ts-expect-error Only a function call can carry a catalog ID.
+  condition: { path: '/valid', catalogId: 'urn:probe' },
+};
+const boundCall: V1CheckRule = {
+  // @ts-expect-error A function call cannot also specify a binding.
+  condition: { call: 'validate', args: {}, path: '/valid' },
+};
+const otherObjectRule: V1CheckRule = {
+  // @ts-expect-error The object return type belongs to omochiMergeObjects.
+  condition: { call: 'validate', args: {}, returnType: 'object' },
+};
+void [
+  literalRule,
+  textRule,
+  voidRule,
+  mergeRule,
+  catalogBinding,
+  boundCall,
+  otherObjectRule,
+];
+
 const pathAndCall = { path: '/name', call: 'now', args: {} };
 // @ts-expect-error Both expression branches are exclusive even in nested alternatives.
 const nestedMixed: PanelProps['details'] = pathAndCall;
@@ -103,6 +135,7 @@ second.component('Panel', {
   key: 'first',
   caption,
   label,
+  rule: { condition: { call: 'validate', args: {} } },
   name: { call: 'getText', args: { icon: 'Tea' }, returnType: 'string' },
   targets: false,
 });

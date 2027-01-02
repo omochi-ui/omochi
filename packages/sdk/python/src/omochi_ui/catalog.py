@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Any, Generic, Literal, NotRequired, Required, TypedDict, TypeVar
 
 from .expression import Expr
+from .references import ReadBinding
 
 DataBinding = TypedDict("DataBinding", {"path": str})
 FunctionCall = TypedDict(
@@ -15,23 +16,56 @@ DynamicBoolean = bool | DataBinding | FunctionCall
 DynamicStringList = list[str] | DataBinding | FunctionCall
 
 
-class _V1CheckCall(TypedDict):
+class Accessibility(TypedDict, total=False):
+    label: DynamicString
+    description: DynamicString
+    hidden: DynamicBoolean | ReadBinding[bool] | Expr[bool]
+    live: Literal["off", "polite", "assertive"]
+
+
+_CheckReturn = Literal["boolean", "validationResult", "any"]
+
+
+class _CheckCall(TypedDict):
     call: str
     args: dict[str, Any]
-    returnType: NotRequired[Literal["boolean", "validationResult", "any"]]
+    returnType: NotRequired[_CheckReturn]
+    catalogId: NotRequired[str]
 
 
-class _V1ValidationStatus(TypedDict):
+class _MergeCheckCall(TypedDict):
+    call: Literal["omochiMergeObjects"]
+    args: dict[str, Any]
+    returnType: Literal["object"]
+    catalogId: NotRequired[str]
+
+
+class _ValidationStatus(TypedDict):
     valid: bool
 
 
-class V1CheckRule(TypedDict, total=False):
-    condition: Required[DataBinding | Expr[bool | _V1ValidationStatus] | _V1CheckCall]
+class ValidationResult(_ValidationStatus, total=False):
+    message: str
+    code: str
+    severity: Literal["error", "warning", "info"]
+
+
+class CheckRule(TypedDict, total=False):
+    condition: Required[
+        DataBinding
+        | ReadBinding[bool | _ValidationStatus]
+        | Expr[bool | _ValidationStatus]
+        | _CheckCall
+        | _MergeCheckCall
+    ]
     message: str
 
 
+V1CheckRule = CheckRule
+
+
 class CommonProps(TypedDict, total=False):
-    accessibility: dict[str, DynamicString]
+    accessibility: Accessibility
     weight: float
 
 
@@ -53,8 +87,11 @@ class IconProps(CommonProps, total=False):
     name: Required[str | dict[str, str]]
 
 
-class MediaProps(CommonProps, total=False):
-    url: Required[DynamicString]
+class VideoProps(CommonProps):
+    url: DynamicString
+
+
+class MediaProps(VideoProps, total=False):
     description: DynamicString
 
 
@@ -96,31 +133,31 @@ class DividerProps(CommonProps, total=False):
     axis: Literal["horizontal", "vertical"]
 
 
-class ButtonProps(CommonProps, total=False):
+class CheckableOptions(CommonProps, total=False):
+    checks: list[CheckRule]
+    isValid: bool
+    validationErrors: list[str]
+
+
+class ButtonProps(CheckableOptions, total=False):
     child: Required[str]
     variant: Literal["default", "primary", "borderless"]
     action: dict[str, Any]
-    checks: list[dict[str, Any]]
-    isValid: bool
-    validationErrors: list[str]
 
 
-class TextFieldProps(CommonProps, total=False):
+class TextFieldProps(CheckableOptions, total=False):
     label: Required[DynamicString]
-    value: DynamicString
+    value: Required[DynamicString]
     variant: Literal["longText", "number", "shortText", "obscured"]
     validationRegexp: str
-    checks: list[dict[str, Any]]
-    isValid: bool
-    validationErrors: list[str]
 
 
-class CheckBoxProps(CommonProps, total=False):
+class CheckBoxProps(CheckableOptions, total=False):
     label: Required[DynamicString]
     value: Required[DynamicBoolean]
 
 
-class ChoicePickerProps(CommonProps, total=False):
+class ChoicePickerProps(CheckableOptions, total=False):
     label: DynamicString
     variant: Literal["multipleSelection", "mutuallyExclusive"]
     options: Required[list[dict[str, Any]]]
@@ -129,14 +166,14 @@ class ChoicePickerProps(CommonProps, total=False):
     filterable: bool
 
 
-class SliderProps(CommonProps, total=False):
+class SliderProps(CheckableOptions, total=False):
     label: DynamicString
     min: float
     max: Required[float]
     value: Required[DynamicNumber]
 
 
-class DateTimeInputProps(CommonProps, total=False):
+class DateTimeInputProps(CheckableOptions, total=False):
     value: Required[DynamicString]
     enableDate: bool
     enableTime: bool
@@ -180,25 +217,13 @@ class ListOptions(CommonProps, total=False):
     listStyle: Literal["ordered", "unordered", "none"]
 
 
-class ButtonOptions(CommonProps, total=False):
+class ButtonOptions(CheckableOptions, total=False):
     variant: Literal["default", "primary", "borderless"]
-    checks: list[dict[str, Any]]
-    isValid: bool
-    validationErrors: list[str]
 
 
-class TextFieldOptions(CommonProps, total=False):
+class TextFieldOptions(CheckableOptions, total=False):
     variant: Literal["longText", "number", "shortText", "obscured"]
     validationRegexp: str
-    checks: list[dict[str, Any]]
-    isValid: bool
-    validationErrors: list[str]
-
-
-class CheckableOptions(CommonProps, total=False):
-    checks: list[dict[str, Any]]
-    isValid: bool
-    validationErrors: list[str]
 
 
 class ChoicePickerOptions(CheckableOptions, total=False):

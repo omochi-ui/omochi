@@ -96,38 +96,134 @@
   ],
   "declarations": [
     {
-      "component": "List",
+      "component": "TextField",
+      "slots": [],
       "props": {
-        "children": {
-          "componentId": "missing",
-          "path": "/rows"
+        "label": "Name",
+        "value": false
+      }
+    },
+    {
+      "component": "CheckBox",
+      "slots": [],
+      "props": {
+        "label": "OK",
+        "value": "false"
+      }
+    },
+    {
+      "component": "DateTimeInput",
+      "slots": [],
+      "props": {
+        "value": 0
+      }
+    },
+    {
+      "component": "ChoicePicker",
+      "slots": [],
+      "props": {
+        "options": [
+          {
+            "label": "S",
+            "value": "s"
+          }
+        ],
+        "value": [
+          false
+        ]
+      }
+    },
+    {
+      "component": "Slider",
+      "slots": [],
+      "props": {
+        "max": 10,
+        "value": false
+      }
+    },
+    {
+      "props": {
+        "catalogId": "wrong"
+      }
+    },
+    {
+      "props": {
+        "accessibility": null
+      }
+    },
+    {
+      "component": "Slider",
+      "props": {
+        "max": 100,
+        "value": {
+          "call": "add",
+          "args": {
+            "value": {
+              "call": "@index",
+              "args": {},
+              "returnType": "number"
+            }
+          },
+          "returnType": "number"
         }
       },
       "slots": []
     },
     {
-      "component": "List",
-      "props": {},
-      "slots": [
-        {
-          "path": "/children",
-          "kind": "template",
-          "dataPath": "/rows",
-          "nodes": [
-            {
-              "key": "card",
-              "component": "Card",
-              "props": {
-                "child": "a"
-              }
-            }
-          ]
+      "component": "Slider",
+      "props": {
+        "max": 100,
+        "value": {
+          "call": "@index",
+          "args": {},
+          "returnType": "number"
         }
-      ]
+      },
+      "slots": []
+    },
+    {
+      "component": "Card",
+      "props": {
+        "child": ""
+      },
+      "slots": []
+    },
+    {
+      "data": {
+        "": {
+          "flag": 1
+        }
+      }
     },
     {
       "props": {
-        "catalogId": "wrong"
+        "accessibility": {
+          "live": [
+            "polite"
+          ]
+        }
+      }
+    },
+    {
+      "props": {
+        "checks": [
+          {
+            "condition": {
+              "path": "/allowed"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "component": "TextField",
+      "slots": [],
+      "props": {
+        "label": "Name",
+        "value": { "path": "/name" },
+        "checks": [
+          { "condition": { "call": "regex", "args": { "value": { "path": "/name" }, "pattern": "(a+)+" } } }
+        ]
       }
     },
     {
@@ -199,48 +295,44 @@
       }
     },
     {
-      "data": {
-        "": {
-          "flag": 1
+      "props": {
+        "accessibility": {
+          "label": false
         }
       }
     },
     {
-      "component": "Card",
       "props": {
-        "child": ""
-      },
-      "slots": []
+        "checks": [
+          {
+            "condition": false
+          }
+        ]
+      }
     },
     {
-      "component": "Slider",
-      "props": {
-        "max": 100,
-        "value": {
-          "call": "@index",
-          "args": {},
-          "returnType": "number"
-        }
-      },
-      "slots": []
+      "component": "DateTimeInput", "slots": [],
+      "props": { "value": "2026-01-01", "enableDate": { "path": "/x" } }
     },
     {
-      "component": "Slider",
+      "component": "ChoicePicker", "slots": [],
+      "props": { "value": ["s"], "options": [{ "label": "S", "value": "s" }], "filterable": { "path": "/x" } }
+    },
+    {
+      "component": "Slider", "slots": [],
+      "props": { "max": 10, "value": { "call": "getData", "args": {}, "returnType": "boolean" } }
+    },
+    {
+      "component": "ChoicePicker", "slots": [],
+      "props": { "options": [{ "label": "S", "value": "s" }], "value": { "call": "getData", "args": {}, "returnType": "boolean" } }
+    },
+    {
+      "component": "CheckBox", "slots": [],
       "props": {
-        "max": 100,
-        "value": {
-          "call": "add",
-          "args": {
-            "value": {
-              "call": "@index",
-              "args": {},
-              "returnType": "number"
-            }
-          },
-          "returnType": "number"
-        }
-      },
-      "slots": []
+        "label": "OK", "value": true,
+        "checks": [],
+        "@checks": []
+      }
     },
     {
       "component": "Column",
@@ -300,7 +392,493 @@
           ]
         }
       ]
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Input",
+        "value": "",
+        "validationRegexp": "a+"
+      },
+      "slots": []
+    },
+    {
+      "component": "Text",
+      "slots": [],
+      "props": {
+        "text": "Test",
+        "accessibility": {
+          "role": "button"
+        }
+      }
+    },
+    {
+      "component": "List",
+      "props": {
+        "children": {
+          "componentId": "missing",
+          "path": "/rows"
+        }
+      },
+      "slots": []
+    },
+    {
+      "component": "List",
+      "props": {},
+      "slots": [
+        {
+          "path": "/children",
+          "kind": "template",
+          "dataPath": "/rows",
+          "nodes": [
+            {
+              "key": "card",
+              "component": "Card",
+              "props": {
+                "child": "a"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "component": "CheckBox", "slots": [],
+      "props": {
+        "label": "OK", "value": true,
+        "checks": [{ "condition": { "call": "customFormatter", "args": { "value": "false" }, "returnType": "string" } }]
+      }
+    },
+    {
+      "component": "CheckBox", "slots": [],
+      "props": {
+        "label": "OK", "value": true,
+        "checks": [{ "condition": { "call": "omochiMergeObjects", "args": { "objects": [{ "call": "customFormatter", "args": { "value": "false" }, "returnType": "string" }] } } }]
+      }
+    },
+    {
+      "component": "CheckBox", "slots": [],
+      "props": {
+        "label": "OK", "value": true,
+        "checks": [{ "condition": { "call":"required", "args":{ "value": { "call":"omochiMergeObjects", "args":{ "objects":[{"call":"formatter","args":{},"returnType":"string"}] } } } } }]
+      }
+    },
+    {
+      "component": "CheckBox", "slots": [],
+      "props": {
+        "label": "OK", "value": true,
+        "checks": [{ "condition": { "call": "omochiMergeObjects", "args": { "objects": [{ "valid": { "call": "customFormatter", "args": { "value": "false" }, "returnType": "string" } }] } } }]
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "checks": [
+          {
+            "condition": {
+              "call": "formatString",
+              "args": {
+                "value": "false"
+              },
+              "returnType": "string"
+            }
+          }
+        ]
+      },
+      "slots": []
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "@checks": [
+          {
+            "condition": {
+              "call": "formatNumber",
+              "args": {
+                "value": 0
+              },
+              "returnType": "boolean"
+            }
+          }
+        ]
+      },
+      "slots": []
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "checks": [
+          {
+            "condition": {
+              "call": "formatCurrency",
+              "args": {
+                "value": 0,
+                "currency": "USD"
+              }
+            }
+          }
+        ]
+      },
+      "slots": []
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "checks": [
+          {
+            "condition": {
+              "call": "formatDate",
+              "args": {
+                "value": "2026-12-21",
+                "format": "yyyy"
+              }
+            }
+          }
+        ]
+      },
+      "slots": []
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "checks": [
+          {
+            "condition": {
+              "call": "pluralize",
+              "args": {
+                "value": 0,
+                "other": "false"
+              }
+            }
+          }
+        ]
+      },
+      "slots": []
+    },
+    {
+      "component": "List",
+      "props": {},
+      "slots": [
+        {
+          "path": "/children",
+          "kind": "template",
+          "dataPath": "/items",
+          "nodes": [
+            {
+              "key": "name",
+              "component": "TextField",
+              "props": {
+                "label": "Name",
+                "value": {
+                  "path": "/name"
+                },
+                "checks": [
+                  {
+                    "condition": {
+                      "call": "@index",
+                      "args": {}
+                    }
+                  }
+                ]
+              },
+              "slots": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "checks": [
+          {
+            "condition": {
+              "call": "openUrl",
+              "args": {
+                "url": "https://example.com"
+              },
+              "returnType": "void"
+            }
+          }
+        ]
+      },
+      "slots": []
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "checks": [
+          {
+            "condition": {
+              "call": "openUrl",
+              "args": {
+                "url": "https://example.com"
+              }
+            }
+          }
+        ]
+      },
+      "slots": []
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "checks": [
+          {
+            "condition": {
+              "call": "required",
+              "args": {
+                "value": "a"
+              },
+              "returnType": "void"
+            }
+          }
+        ]
+      },
+      "slots": []
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "checks": [
+          {
+            "condition": {
+              "call": "required",
+              "args": {
+                "value": {
+                  "call": "openUrl",
+                  "args": {
+                    "url": "https://example.com"
+                  },
+                  "returnType": "void"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "slots": []
+    },
+    {
+      "component": "Text",
+      "props": {
+        "text": "Heading",
+        "variant": "h2",
+        "metadata": {
+          "extensions": null
+        }
+      },
+      "slots": []
+    },
+    {
+      "component": "Text",
+      "props": {
+        "text": "Heading",
+        "variant": "h2",
+        "metadata": null
+      },
+      "slots": []
+    },
+    {
+      "component": "List",
+      "props": {
+        "listStyle": "ordered",
+        "metadata": {
+          "extensions": null
+        }
+      }
+    },
+    {
+      "component": "Text",
+      "props": {
+        "text": {
+          "call": "openUrl",
+          "args": {
+            "url": "https://example.com/"
+          }
+        }
+      },
+      "slots": []
+    },
+    {
+      "component": "Text",
+      "props": {
+        "text": {
+          "call": "launch",
+          "args": {},
+          "returnType": "void"
+        }
+      },
+      "slots": []
+    },
+    {
+      "component": "Text",
+      "props": {
+        "text": {
+          "call": "formatString",
+          "args": {
+            "value": {
+              "call": "openUrl",
+              "args": {
+                "url": "https://example.com/"
+              }
+            }
+          },
+          "returnType": "string"
+        }
+      },
+      "slots": []
+    },
+    {
+      "component": "Button",
+      "props": {
+        "action": {
+          "functionCall": {
+            "call": "openUrl",
+            "args": {
+              "url": {
+                "call": "openUrl",
+                "args": {
+                  "url": "https://example.com/"
+                }
+              }
+            },
+            "returnType": "void"
+          }
+        }
+      },
+      "slots": [
+        {
+          "path": "/child",
+          "kind": "single",
+          "nodes": [
+            {
+              "key": "ok",
+              "component": "Text",
+              "props": {
+                "text": "Open"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "isValid": true,
+        "validationErrors": [
+          "Invalid"
+        ]
+      },
+      "slots": []
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "isValid": "false"
+      },
+      "slots": []
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "isValid": false,
+        "validationErrors": [
+          42
+        ]
+      },
+      "slots": []
     }
+  ],
+  "patterns": [
+    "^\\{[a-z]+}$",
+    "a+(?:a+)",
+    "(?:a+)a+",
+    "((a|aa))+",
+    "(",
+    "^[\\d-\\s]+$",
+    "[\\w-z]",
+    "[a-\\S]",
+    "(a+)+",
+    "((a+))+",
+    "(a{1,})+",
+    "(?:a*){1,2}",
+    "(?i)abc",
+    "[]",
+    "[^]",
+    "\\Z",
+    "\\Afoo",
+    "\\u{41}",
+    "\\-",
+    "\\!",
+    "a++",
+    "a{65536}",
+    "(?<=x)y",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "^\\w+\\d+$",
+    "(a|aa)+",
+    "[a-z]*x?[a-d]+",
+    "(ab|ac)*",
+    "^[^\\x00-\\x7F]+\\s+[a-zA-Z]+$",
+    "^[^<>[\\]]+$",
+    "^[\\u3000]+[\\s]+$",
+    "^[^&&<>]+$",
+    "^[^\\uD83D\\uDE00]+$",
+    "^\\[[A-Z]+]$",
+    "^[a--b]+$",
+    "^\\d+-{0,1}\\d+$",
+    "^\\d+-{00,1}\\d+$",
+    "[a~~b]+~+",
+    "[a~b]+~+"
   ],
   "timestamps": [
     { "value": "2026-12-17T00:00:00+24:00", "valid": false },

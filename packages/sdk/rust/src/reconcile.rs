@@ -52,6 +52,20 @@ impl Reconciler {
         sites: &crate::CatalogSites,
     ) -> Result<Vec<Value>> {
         crate::ir::validate_declaration_surface_id(&declaration.surface_id)?;
+        let surface_id = declaration.surface_id.clone();
+        let wire = SurfaceWire(&surface_id, self.version);
+        if self.version == WireVersion::V1 {
+            if declaration.root.key != "root" {
+                return Err(Error::Declaration("expected root component".into()));
+            }
+            let scopes =
+                crate::v1::encode_tree(&mut declaration.root, &declaration.catalog_id, sites)?;
+            if scopes.values().any(|scope| scope.needs_merge) {
+                declaration
+                    .required_capabilities
+                    .insert(crate::MERGE_OBJECTS_CAPABILITY.into());
+            }
+        }
         let missing: Vec<_> = declaration
             .required_capabilities
             .difference(&self.capabilities)
@@ -59,14 +73,6 @@ impl Reconciler {
             .collect();
         if !missing.is_empty() {
             return Err(Error::Capability(missing.join(", ")));
-        }
-        let surface_id = declaration.surface_id.clone();
-        let wire = SurfaceWire(&surface_id, self.version);
-        if self.version == WireVersion::V1 {
-            if declaration.root.key != "root" {
-                return Err(Error::Declaration("expected root component".into()));
-            }
-            crate::v1::encode_tree(&mut declaration.root, &declaration.catalog_id, sites)?;
         }
         let (component_values, components) = flatten(&declaration.root)?;
         let mut previous = self.surfaces.get(&surface_id).cloned();

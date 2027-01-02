@@ -497,7 +497,9 @@ async fn shared_action_messages_preserve_input_precedence() {
             ctx.update(move |calls| calls.push(value)).await
         })
         .unwrap();
+        app.surface("main", |_, _| Ok(())).unwrap();
         let mut runtime = app.build();
+        runtime.render("main").await.unwrap();
         assert_eq!(
             runtime.handle(case["message"].clone()).await.unwrap(),
             Vec::<serde_json::Value>::new(),
@@ -904,31 +906,49 @@ fn merge_matches_shared_fixture_and_requires_capability() {
     let run = app
         .action::<Form, _, _>("run", |_, _| async { Ok(()) })
         .unwrap();
-    let mut ui = omochi_ui::Ui::new("main", omochi_ui::STANDARD_CATALOG);
-    let nested = ui.local("nested", Nested { count: 3 }).unwrap();
-    let call = run
-        .call(FormInput {
-            title: "x".into(),
-            nested: nested.value().into(),
-        })
-        .unwrap();
+    for catalog in [omochi_ui::STANDARD_CATALOG, "urn:test:catalog"] {
+        let mut ui = omochi_ui::Ui::new("main", catalog);
+        let nested = ui.local("nested", Nested { count: 3 }).unwrap();
+        let call = run
+            .call(FormInput {
+                title: "x".into(),
+                nested: nested.value().into(),
+            })
+            .unwrap();
 
-    ui.button("Run", call, Default::default()).unwrap();
-    let declaration = ui.build();
-    assert_eq!(
-        declaration.root.slots[0].nodes[0].props["action"]["event"]["context"]["input"],
-        fixture["merge"]["expression"]
-    );
-    assert!(
-        declaration
-            .required_capabilities
-            .contains(omochi_ui::MERGE_OBJECTS_CAPABILITY)
-    );
-    assert!(
-        omochi_ui::Reconciler::default()
-            .render(declaration)
-            .is_err()
-    );
+        ui.button("Run", call, Default::default()).unwrap();
+        let declaration = ui.build();
+        assert_eq!(
+            declaration.root.slots[0].nodes[0].props["action"]["event"]["context"]["input"],
+            fixture["merge"]["expression"]
+        );
+        assert!(
+            declaration
+                .required_capabilities
+                .contains(omochi_ui::MERGE_OBJECTS_CAPABILITY)
+        );
+        let messages = omochi_ui::Reconciler::with_version(
+            [omochi_ui::MERGE_OBJECTS_CAPABILITY.into()],
+            omochi_ui::WireVersion::V1,
+        )
+        .render(declaration.clone())
+        .unwrap();
+        let button = messages[1]["updateComponents"]["components"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|node| node["component"] == "Button")
+            .unwrap();
+        assert_eq!(
+            button["action"]["event"]["context"]["input"]["@call"],
+            "omochiMergeObjects"
+        );
+        assert!(
+            omochi_ui::Reconciler::default()
+                .render(declaration)
+                .is_err()
+        );
+    }
 }
 
 #[derive(Serialize, Deserialize, ActionInput)]

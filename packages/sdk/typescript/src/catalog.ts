@@ -1,13 +1,26 @@
-import type { JsonObject, JsonValue } from './types.js';
+import type { Expr } from './expression.js';
+import type { JsonObject, JsonPrimitive, JsonValue } from './types.js';
 
 export interface DataBinding {
   path: string;
+}
+// Read the result type of Expr and ModelBinding covariantly, keeping raw
+// paths untyped and writable ModelBinding inputs invariant.
+interface ReadBinding<T> extends DataBinding {
+  readonly __value?: (value: never) => T;
 }
 export interface FunctionCall {
   call: string;
   args: JsonObject;
   returnType:
-    'string' | 'number' | 'boolean' | 'array' | 'object' | 'any' | 'void';
+    | 'string'
+    | 'number'
+    | 'boolean'
+    | 'array'
+    | 'object'
+    | 'validationResult'
+    | 'any'
+    | 'void';
 }
 export type DynamicString = string | DataBinding | FunctionCall;
 export type DynamicNumber = number | DataBinding | FunctionCall;
@@ -22,23 +35,38 @@ export type DynamicValue =
   | DataBinding
   | FunctionCall;
 export interface Accessibility {
+  live?: 'polite' | 'assertive' | 'off';
+  hidden?: boolean | ReadBinding<boolean> | FunctionCall;
   label?: DynamicString;
   description?: DynamicString;
 }
-export interface V1CheckRule {
-  condition:
-    | (DataBinding & {
-        readonly __value?: (value: never) => boolean | { valid: boolean };
-      })
-    | (Omit<FunctionCall, 'returnType'> & {
-        returnType?: 'boolean' | 'validationResult' | 'any';
-      });
+export const checkResultHints = ['boolean', 'validationResult', 'any'] as const;
+type CheckArgument =
+  | JsonPrimitive
+  | Expr<unknown>
+  | DataBinding
+  | FunctionCall
+  | CheckArgument[]
+  | { [key: string]: CheckArgument };
+type CheckCall = Omit<FunctionCall, 'args' | 'returnType'> & {
+  args: { [key: string]: CheckArgument };
+  catalogId?: string;
+  path?: never;
+} & (
+    | { returnType?: (typeof checkResultHints)[number] }
+    | { call: 'omochiMergeObjects'; returnType: 'object' }
+  );
+type CheckBinding = ReadBinding<boolean | { valid: boolean }> & {
+  call?: never;
+  args?: never;
+  returnType?: never;
+  catalogId?: never;
+};
+export interface CheckRule {
+  condition: CheckBinding | CheckCall;
   message?: string;
 }
-export interface CheckRule {
-  condition: DynamicBoolean;
-  message: string;
-}
+export type V1CheckRule = CheckRule;
 export interface Checkable {
   checks?: CheckRule[];
   isValid?: boolean;
@@ -54,6 +82,7 @@ export type WireAction = EventAction | FunctionAction;
 
 export interface CommonProps {
   accessibility?: Accessibility;
+  metadata?: { extensions?: JsonObject };
   weight?: number;
 }
 export interface TextProps extends CommonProps {
@@ -180,7 +209,7 @@ export interface ButtonProps extends CommonProps, Checkable {
 }
 export interface TextFieldProps extends CommonProps, Checkable {
   label: DynamicString;
-  value?: DynamicString;
+  value: DynamicString;
   variant?: 'longText' | 'number' | 'shortText' | 'obscured';
   validationRegexp?: string;
 }

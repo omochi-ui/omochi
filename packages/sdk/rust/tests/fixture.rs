@@ -109,10 +109,14 @@ async fn client_reports_do_not_mask_handler_failures() {
     assert_eq!(runtime.read(|state| *state).await, 1);
 }
 fn runtime() -> Result<omochi_ui::Runtime<State>> {
+    runtime_for(omochi_ui::WireVersion::V0_9)
+}
+fn runtime_for(version: omochi_ui::WireVersion) -> Result<omochi_ui::Runtime<State>> {
     let mut app = App::new(State {
         temperature: 50.0,
         ..Default::default()
-    });
+    })
+    .with_version(version);
     let run = app.action::<RunInput, _, _>("run", |input, context| async move {
         context
             .update(|state| {
@@ -283,4 +287,38 @@ async fn get_surface_returns_full_snapshot_after_render() {
             .get("createSurface")
             .is_some()
     );
+}
+
+#[tokio::test]
+async fn v1_actions() {
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let actions: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/actions.json"
+    ))
+    .unwrap();
+    let mut runtime = runtime_for(omochi_ui::WireVersion::V1).unwrap();
+    assert_eq!(
+        Value::Array(runtime.surface("main").await.unwrap()),
+        basic["initialMessages"]
+    );
+    let mut invalid = actions[0].clone();
+    invalid["version"] = json!("v0.9");
+    assert!(runtime.handle(invalid).await.is_err());
+    let mut invalid = actions[0].clone();
+    invalid["action"]["unknown"] = json!(true);
+    assert!(runtime.handle(invalid).await.is_err());
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    runtime
+        .start_with(messages_transport(actions, sent.clone()))
+        .await
+        .unwrap();
+    let expected: Vec<_> = basic["initialMessages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(basic["afterActionMessages"].as_array().unwrap())
+        .cloned()
+        .collect();
+    assert_eq!(&sent.lock().unwrap()[1..], expected);
 }

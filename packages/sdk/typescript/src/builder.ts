@@ -1,8 +1,11 @@
+import { usesObjectMerge, validateInputLiteral } from './v1.js';
 import { validateSlot } from './wire.js';
 import {
   Expr,
-  usesObjectMerge,
   MERGE_OBJECTS_CAPABILITY,
+  localReference,
+  buttonContexts,
+  snapshotRoot,
 } from './expression.js';
 import type {
   AudioPlayerProps,
@@ -76,7 +79,6 @@ export class UI<Components extends ComponentMap = BasicComponentMap> {
   private readonly bindings = new WeakSet<object>();
   private readonly locals: Record<string, LocalDeclaration> = {};
   private readonly uncontrolledInputNames = new Set<string>();
-  private readonly requiredCapabilities = new Set<string>();
   private readonly keys = new Set<string>(['root']);
   private autoKey = 0;
 
@@ -286,6 +288,7 @@ export class UI<Components extends ComponentMap = BasicComponentMap> {
       } as unknown as JsonObject,
       key ?? `action:${actionName}`,
     );
+    buttonContexts.add(node);
     this.slot(node, '/child', 'single', (ui) =>
       ui.text(label, { key: `${node.key}:label` }),
     );
@@ -311,7 +314,11 @@ export class UI<Components extends ComponentMap = BasicComponentMap> {
     if (!bind) {
       this.uncontrolledInputNames.add(name);
       const inputs = this.data.inputs as JsonObject;
-      if (!Object.hasOwn(inputs, name)) setOwn(inputs, name, value);
+      if (!Object.hasOwn(inputs, name)) {
+        if (this.catalog.id === STANDARD_CATALOG)
+          validateInputLiteral(component, value);
+        setOwn(inputs, name, value);
+      }
     }
     this.append(
       component,
@@ -411,8 +418,7 @@ export class UI<Components extends ComponentMap = BasicComponentMap> {
   }
 
   build(): Declaration {
-    if (usesObjectMerge(this.root as unknown as JsonValue))
-      this.requiredCapabilities.add(MERGE_OBJECTS_CAPABILITY);
+    const root = snapshotRoot(this.root, this.bindings);
     const inputs = this.data.inputs as JsonObject;
     for (const name of Object.keys(inputs))
       if (!this.uncontrolledInputNames.has(name)) delete inputs[name];
@@ -420,10 +426,16 @@ export class UI<Components extends ComponentMap = BasicComponentMap> {
       irVersion: '2',
       surfaceId: this.surfaceId,
       catalogId: this.catalog.id,
-      root: this.root,
-      data: this.data,
+      root,
+      requiredCapabilities: usesObjectMerge(
+        root,
+        this.catalog.id,
+        this.catalog.wireSites,
+      )
+        ? [MERGE_OBJECTS_CAPABILITY]
+        : [],
+      data: clone(this.data),
       locals: clone(this.locals),
-      requiredCapabilities: [...this.requiredCapabilities].sort(),
     };
   }
 }
@@ -448,10 +460,13 @@ export class Local<T> {
       path: localPath(this.key, this.pointer),
     }) as ModelBinding<T>;
     this.bindings.add(binding);
-    return binding;
+    return localReference(binding, this.bindings);
   }
   value(): Expr<T> {
-    return Expr.reference<T>(localPath(this.key, this.pointer));
+    return localReference(
+      Expr.reference<T>(localPath(this.key, this.pointer)),
+      this.bindings,
+    );
   }
 }
 function localPath(key: string, path: string): string {

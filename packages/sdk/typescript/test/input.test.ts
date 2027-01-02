@@ -114,6 +114,7 @@ test('shared action messages preserve input precedence', async () => {
     app.action('run', schema.nullable(schema.string()), (value) => {
       calls.push(value);
     });
+    app.surface('main', () => {});
     assert.deepEqual(await app.build().handle(message), [], name);
     assert.deepEqual(calls, [input], name);
   }
@@ -125,6 +126,7 @@ test('action input presence follows own JSON properties', async () => {
   app.action('run', schema.nullable(schema.string()), (value) => {
     calls.push(value);
   });
+  app.surface('main', () => {});
   const runtime = app.build();
   // Undefined and inherited properties are absent from JSON messages.
   for (const context of [
@@ -132,12 +134,17 @@ test('action input presence follows own JSON properties', async () => {
     Object.create({ input: 'inherited' }),
   ]) {
     const message = JSON.parse(
-      JSON.stringify({ action: { name: 'run', context, input: 'legacy' } }),
+      JSON.stringify({
+        version: 'v0.9',
+        action: { surfaceId: 'main', name: 'run', context, input: 'legacy' },
+      }),
     );
     await runtime.handle(message);
   }
   await runtime.handle({
+    version: 'v0.9',
     action: {
+      surfaceId: 'main',
       name: 'run',
       context: Object.create({ input: 'inherited' }),
       input: 'legacy',
@@ -159,7 +166,7 @@ test('optional members stay optional through nullable and union', () => {
 });
 
 test('invalid action inputs do not terminate the receive loop', async () => {
-  const app = new App({});
+  const app = new App({}).surface('main', () => {});
   const calls: number[] = [];
   app.action('run', schema.number(), (n) => {
     calls.push(n);
@@ -169,8 +176,18 @@ test('invalid action inputs do not terminate the receive loop', async () => {
     capabilities: new Set(),
     async send() {},
     async *[Symbol.asyncIterator]() {
-      yield { action: { name: 'run', context: { input: 'invalid' } } };
-      yield { action: { name: 'run', context: { input: 42 } } };
+      yield {
+        version: 'v0.9',
+        action: {
+          surfaceId: 'main',
+          name: 'run',
+          context: { input: 'invalid' },
+        },
+      };
+      yield {
+        version: 'v0.9',
+        action: { surfaceId: 'main', name: 'run', context: { input: 42 } },
+      };
     },
   });
   assert.deepEqual(calls, [42]);
@@ -181,7 +198,7 @@ test('handler and transport failures still terminate the receive loop', async ()
     new Error('handler failed'),
     new ProtocolError('handler protocol error'),
   ]) {
-    const app = new App({});
+    const app = new App({}).surface('main', () => {});
     app.action('run', schema.number(), () => {
       throw error;
     });
@@ -190,7 +207,10 @@ test('handler and transport failures still terminate the receive loop', async ()
         capabilities: new Set(),
         async send() {},
         async *[Symbol.asyncIterator]() {
-          yield { action: { name: 'run', context: { input: 42 } } };
+          yield {
+            version: 'v0.9',
+            action: { surfaceId: 'main', name: 'run', context: { input: 42 } },
+          };
         },
       }),
       (e) => e === error,
@@ -311,6 +331,16 @@ test('object merges are typed and require an explicit renderer capability', asyn
     Expr.reference<{ count: number }>('/$local/nested'),
   );
   assert.deepEqual(run.call(input).input, fixture.merge.expression);
+  const { UI } = await import('../src/index.js');
+  const custom = new UI('main', {
+    id: 'urn:test:catalog',
+    name: 'Custom',
+    wireSites: [['Button', 'child', 'child']],
+  });
+  custom.button('Run', run.call(input));
+  const built = custom.build();
+  assert.deepEqual(built.requiredCapabilities, [MERGE_OBJECTS_CAPABILITY]);
+  assert.throws(() => new Reconciler([], '1.0').render(built), CapabilityError);
   // @ts-expect-error inferred merge output does not satisfy action input
   run.call(mergeObjects({ title: 'x' }, { count: 'wrong' }));
   app.surface('main', (ui) => ui.button('Run', run.call(input)));

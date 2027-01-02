@@ -1,0 +1,394 @@
+[
+  {
+    "root": {
+      "key": "root",
+      "component": "List",
+      "props": {
+        "listStyle": "ordered"
+      },
+      "slots": [
+        {
+          "path": "/children",
+          "kind": "template",
+          "dataPath": "/items",
+          "nodes": [
+            {
+              "key": "a",
+              "component": "Text",
+              "props": {
+                "text": {
+                  "path": "name"
+                },
+                "variant": "h2",
+                "accessibility": {
+                  "live": "polite",
+                  "hidden": false
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "expected": [
+      {
+        "id": "x61",
+        "component": "Text",
+        "text": {
+          "@path": "name"
+        },
+        "@metadata": {
+          "extensions": {
+            "omochiHeading": "h2"
+          }
+        },
+        "@accessibility": {
+          "live": "polite",
+          "hidden": false
+        }
+      },
+      {
+        "id": "root",
+        "component": "List",
+        "children": {
+          "componentId": "x61",
+          "path": "/items"
+        },
+        "@metadata": {
+          "extensions": {
+            "omochiListStyle": "ordered"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "checks": [
+          { "condition": { "call": "regex", "args": { "value": { "path": "/name" }, "pattern": "^[a-z]+$" } } },
+          {
+            "condition": {
+              "call": "required",
+              "args": {
+                "value": {
+                  "call": "formatString",
+                  "args": {
+                    "value": "false"
+                  },
+                  "returnType": "string"
+                }
+              },
+              "returnType": "validationResult"
+            }
+          },
+          {
+            "condition": {
+              "call": "not",
+              "args": {
+                "value": false
+              },
+              "returnType": "boolean"
+            }
+          }
+        ]
+      },
+      "slots": []
+    },
+    "expected": [
+      {
+        "component": "TextField",
+        "id": "root",
+        "value": {
+          "@path": "/name"
+        },
+        "label": "Name",
+        "@checks": [
+          { "condition": { "@call": "regex", "args": { "value": { "@path": "/name" }, "pattern": "^[a-z]+$" } } },
+          {
+            "condition": {
+              "@call": "required",
+              "args": {
+                "value": {
+                  "@call": "formatString",
+                  "args": {
+                    "value": "false"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "condition": {
+              "@call": "not",
+              "args": {
+                "value": false
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "validationRegexp": "^[a-z]+$"
+      }
+    },
+    "expected": [
+      {
+        "component": "TextField",
+        "id": "root",
+        "value": {
+          "@path": "/name"
+        },
+        "label": "Name",
+        "@checks": [
+          {
+            "condition": {
+              "@call": "regex",
+              "args": {
+                "pattern": "^[a-z]+$",
+                "value": {
+                  "@path": "/name"
+                }
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "patterns": [
+      "(a+){0,1}",
+      "^(\\+1 ){0,1}[0-9]{10}$",
+      "^[\\d\\s-]+$",
+      "^\\\\A[^0-9]+$",
+      "^[ぁ-ん]+$",
+      "^[ァ-ヶー]+$",
+      "^\\d+[a-z]+$",
+      "(cat|dog)+",
+      "^[ぁ-ん]+\\w+$",
+      "^[^<>\\[\\]]+$",
+      "^[ぁ-ん]+[\\dA-Z]+$",
+      "^\\w{1,512}$",
+      "^[^😀]+$",
+      "^\\[[A-Z]+\\]$",
+      "^[--0]+$",
+      "^[--]+$",
+      "^[^--0]+$",
+      "^.{1,32768}$",
+      "^[^\\b\\t\\n]+$",
+      "^\\{[a-z]+\\}$",
+      "[ab]+~+"
+    ]
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "CheckBox",
+      "props": {
+        "label": "OK",
+        "value": false
+      }
+    },
+    "expected": [
+      {
+        "component": "CheckBox",
+        "id": "root",
+        "label": "OK",
+        "value": false
+      }
+    ]
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "TextField",
+      "props": {
+        "label": "Value",
+        "value": {
+          "call": "formatString",
+          "args": {
+            "value": "OK"
+          }
+        }
+      }
+    },
+    "expected": [
+      {
+        "component": "TextField",
+        "id": "root",
+        "label": "Value",
+        "value": {
+          "args": {
+            "value": "OK"
+          },
+          "@call": "formatString"
+        }
+      }
+    ]
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "ChoicePicker",
+      "props": {
+        "options": [
+          {
+            "label": "S",
+            "value": "s"
+          }
+        ],
+        "value": [
+          "s"
+        ]
+      }
+    },
+    "expected": [
+      {
+        "component": "ChoicePicker",
+        "id": "root",
+        "options": [
+          {
+            "label": "S",
+            "value": "s"
+          }
+        ],
+        "value": [
+          "s"
+        ]
+      }
+    ]
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "isValid": false,
+        "validationErrors": [
+          "Invalid",
+          "Try again"
+        ]
+      },
+      "slots": []
+    },
+    "expected": [
+      {
+        "component": "TextField",
+        "id": "root",
+        "label": "Name",
+        "value": {
+          "@path": "/name"
+        },
+        "@checks": [
+          {
+            "condition": {
+              "@call": "not",
+              "args": {
+                "value": true
+              }
+            },
+            "message": "Invalid"
+          },
+          {
+            "condition": {
+              "@call": "not",
+              "args": {
+                "value": true
+              }
+            },
+            "message": "Try again"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "isValid": false,
+        "validationErrors": []
+      },
+      "slots": []
+    },
+    "expected": [
+      {
+        "component": "TextField",
+        "id": "root",
+        "label": "Name",
+        "value": {
+          "@path": "/name"
+        },
+        "@checks": [
+          {
+            "condition": {
+              "@call": "not",
+              "args": {
+                "value": true
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "isValid": true,
+        "validationErrors": []
+      },
+      "slots": []
+    },
+    "expected": [
+      {
+        "component": "TextField",
+        "id": "root",
+        "label": "Name",
+        "value": {
+          "@path": "/name"
+        },
+        "@checks": [
+          {
+            "condition": {
+              "@call": "not",
+              "args": {
+                "value": false
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+]

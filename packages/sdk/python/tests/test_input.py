@@ -331,6 +331,7 @@ class InputTests(unittest.IsolatedAsyncioTestCase):
                 def run(value: str | None, ctx):
                     calls.append(value)
 
+                app.surface("main")(lambda ui, state: None)
                 self.assertEqual(await app.build().handle(case["message"]), [])
                 self.assertEqual(calls, [case["input"]])
 

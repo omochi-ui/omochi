@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field, fields, is_dataclass
+from enum import IntEnum, StrEnum
 from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
 if TYPE_CHECKING:
@@ -37,8 +38,10 @@ class Composed(Expr[T_co]):
 
 def references(value: Any, ancestors: set[int] | None = None) -> tuple[Expr[Any], ...]:
     """Retain provenance until the declaration is attached to its Builder."""
-    from .references import DynamicLocal
+    from .references import DynamicLocal, ModelBinding
 
+    if isinstance(value, ModelBinding):
+        return (Expr(value.path, _schema=value._schema, _scope=value._scope),)
     if isinstance(value, DynamicLocal):
         value = value._local
     if isinstance(value, Composed):
@@ -96,6 +99,8 @@ def encode_input(value: Any, ancestors: set[int] | None = None) -> Any:
         if value._scope is not None:
             value._scope.check()
         return {"path": value.path}
+    if isinstance(value, (StrEnum, IntEnum)):
+        return value.value
     if value is None or type(value) in (str, bool, int):
         return value
     if type(value) is float and math.isfinite(value):
@@ -173,11 +178,3 @@ def merge_objects(result: Schema[T_co], *parts: SchemaValue[Any]) -> ObjectMerge
             if not field.optional and (name not in members or members[name].optional):
                 raise DeclarationError(f"missing merged field: {name}")
     return ObjectMerge("", tuple(parts), _schema=result)
-
-
-def uses_object_merge(value: Any) -> bool:
-    if isinstance(value, dict):
-        return value.get("call") == "omochiMergeObjects" or any(
-            uses_object_merge(v) for v in value.values()
-        )
-    return isinstance(value, list) and any(uses_object_merge(v) for v in value)

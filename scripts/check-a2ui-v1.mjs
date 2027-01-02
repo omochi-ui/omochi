@@ -79,6 +79,14 @@ function fixture(name) {
 const basic = fixture('basic');
 const snapshot = fixture('snapshot');
 for (const message of [
+  ...[
+    basic.expectedReferences,
+    basic.voidAction.expected,
+    ...fixture('catalog').map(({ expected }) => expected),
+  ].map((expected) => ({
+    version: '1.0',
+    updateComponents: { surfaceId: 'main', components: expected },
+  })),
   ...basic.initialMessages,
   ...basic.afterActionMessages,
   ...snapshot.messages,

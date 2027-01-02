@@ -129,7 +129,14 @@ test(
     // A schema error must not terminate the shared Python receive loop.
     child.stdin.write(
       JSON.stringify({
-        action: { name: 'run', context: { input: { temperature: 'invalid' } } },
+        version: 'v0.9',
+        action: {
+          name: 'run',
+          surfaceId: 'main',
+          sourceComponentId: 'action:run',
+          timestamp: new Date().toISOString(),
+          context: { input: { temperature: 'invalid' } },
+        },
       }) + '\n',
     );
     binders[0]!.snapshot.action();

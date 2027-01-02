@@ -81,3 +81,13 @@ fn valid_identifier(value: &str) -> bool {
         .is_some_and(|c| c == '_' || unicode_ident::is_xid_start(c))
         && chars.all(unicode_ident::is_xid_continue)
 }
+
+fn valid_metadata(value: &serde_json::Value) -> bool {
+    value.as_object().is_some_and(|o| {
+        o.iter().all(|(k, v)| {
+            k == "extensions"
+                && v.as_object()
+                    .is_some_and(|extensions| extensions.keys().all(|key| valid_identifier(key)))
+        })
+    })
+}

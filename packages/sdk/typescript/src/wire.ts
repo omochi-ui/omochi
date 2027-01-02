@@ -92,7 +92,7 @@ export function flatten(
   root: NodeIR,
   catalogId: string,
   sites?: WireSites,
-): Map<string, JsonObject> {
+) {
   const modern = version === '1.0';
   if (modern && root.key !== 'root')
     throw new DeclarationError('expected root component');
@@ -165,13 +165,16 @@ export function flatten(
       ...(modern
         ? v1.properties(
             props,
-            node.component,
+            node,
             catalogId === BASIC_CATALOG.id ? v1.BASIC_V1 : catalogId,
             scope,
             sites,
           )
         : props),
     };
+    if (modern && [BASIC_CATALOG.id, v1.BASIC_V1].includes(catalogId))
+      v1.basic(node.component, value);
+    if (modern) v1.validateChecks(value);
     for (const slot of node.slots ?? []) {
       validateSlot(slot);
       const ids = slot.nodes.map(visit);
@@ -203,5 +206,5 @@ export function flatten(
   };
   visit(root);
   if (modern) v1.validateIndexScopes(scopes);
-  return result;
+  return { components: result, scopes };
 }

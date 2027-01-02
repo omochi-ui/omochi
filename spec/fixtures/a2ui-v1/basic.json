@@ -189,6 +189,7 @@
     },
     "requiredCapabilities": []
   },
+  "literalButton":{"key":"root","component":"Button","props":{"action":{"event":{"name":"click","context":{"input":{"path":"/ordinary"}}}}},"slots":[{"path":"/child","kind":"single","nodes":[{"key":"root:label","component":"Text","props":{"text":"Go"}}]}]},
   "references": {
     "key": "root",
     "component": "Column",
@@ -224,7 +225,14 @@
                     "path": "literal"
                   }
                 }
-              }
+              },
+              "@checks": [
+                {
+                  "condition": {
+                    "path": "/allowed"
+                  }
+                }
+              ]
             }
           },
           {
@@ -289,7 +297,14 @@
             "path": "literal"
           }
         }
-      }
+      },
+      "@checks": [
+        {
+          "condition": {
+            "@path": "/allowed"
+          }
+        }
+      ]
     },
     {
       "id": "x64",
@@ -331,6 +346,17 @@
   ],
   "custom": {
     "invalidProps": [
+      { "@checks": [{ "condition": { "call": "formatRow", "args": {}, "returnType": "array" } }] },
+      { "action": { "event": { "name": "save", "context": {
+        "input": { "call": "omochiMergeObjects", "args": { "objects": [1, { "count": 1 }] } }
+      } } } },
+      {
+        "action": { "event": { "name": "save", "context": {
+          "input": { "call": "omochiMergeObjects", "args": { "objects": [
+            { "call": "getRecord", "args": {}, "returnType": "string" }, { "count": 1 }
+          ] } }
+        } } }
+      },
       {"binding": {"path":"/title","extra":"hello"}},
       {"nullableBinding": {"path":"/title","extra":"hello"}},
       {"wrapped": {"call":"lookup","args":{"query":{"path":"/title","extra":"hello"}}}},
@@ -361,7 +387,7 @@
       "metadata": "display",
       "@metadata": {
         "extensions": {
-          "sample": true
+          "sample": true, "source": {"call":"omochiMergeObjects"}, "literal": {"call":"omochiMergeObjects","args":{"objects":[]}}
         }
       },
       "@catalogId": "urn:test:catalog",
@@ -420,7 +446,7 @@
       "metadata": "display",
       "@metadata": {
         "extensions": {
-          "sample": true
+          "sample": true, "source": {"call":"omochiMergeObjects"}, "literal": {"call":"omochiMergeObjects","args":{"objects":[]}}
         }
       },
       "@catalogId": "urn:test:catalog",
@@ -455,5 +481,223 @@
         }
       ]
     }
+  },
+  "customTemplate": {
+    "root": {
+      "key": "root",
+      "component": "Gallery",
+      "props": {},
+      "slots": [
+        {
+          "path": "/children",
+          "kind": "template",
+          "dataPath": "/items",
+          "nodes": [
+            {
+              "key": "a",
+              "component": "Badge",
+              "props": {
+                "checks": [
+                  {
+                    "condition": {
+                      "call": "@index",
+                      "args": {},
+                      "returnType": "number"
+                    }
+                  }
+                ],
+                "@checks": [
+                  {
+                    "condition": {
+                      "call": "omochiMergeObjects",
+                      "args": {"objects":[{"valid":true}]}
+                    }
+                  },
+                  {
+                    "condition": {
+                      "call": "validRow",
+                      "args": {
+                        "source": {"call":"omochiMergeObjects","args":{"objects":[{"pos":{"call":"@index","args":{"offset":1}}}]}},
+                        "empty": {"call":"omochiMergeObjects","args":{"objects":[]}},
+                        "index": {
+                          "call": "@index",
+                          "args": {},
+                          "returnType": "number"
+                        }
+                      },
+                      "returnType": "boolean"
+                    }
+                  }
+                ],
+                "tap": {
+                  "functionCall": {
+                    "call": "launch",
+                    "args": {},
+                    "returnType": "void"
+                  }
+                },
+                "literal": {
+                  "call": "launch",
+                  "args": {},
+                  "returnType": "void"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "component": "Badge",
+      "id": "x61",
+      "checks": [
+        {
+          "condition": {
+            "@call": "@index",
+            "args": {}
+          }
+        }
+      ],
+      "@checks": [
+        {
+          "condition": {
+            "@call": "omochiMergeObjects",
+            "args": {"objects":[{"valid":true}]}
+          }
+        },
+        {
+          "condition": {
+            "@call": "validRow",
+            "args": {
+              "source": {"@call":"omochiMergeObjects","args":{"objects":[{"pos":{"@call":"@index","args":{"offset":1}}}]}},
+              "empty": {"@call":"omochiMergeObjects","args":{"objects":[]}},
+              "index": {
+                "@call": "@index",
+                "args": {}
+              }
+            }
+          }
+        }
+      ],
+      "tap": {
+        "functionCall": {
+          "@call": "launch",
+          "args": {}
+        }
+      },
+      "literal": {
+        "call": "launch",
+        "args": {},
+        "returnType": "void"
+      }
+    },
+    "invalidProps": [
+      {"label":{"call":"@index","args":{"offset":"oops"}}},
+      {"@checks":[{"condition":{"call":"omochiMergeObjects","args":{"objects":[]},"returnType":"object"}}]},
+      {"@checks":[{"condition":{"call":"omochiMergeObjects","args":{"objects":[{"meta":{"valid":true}},{"call":"omochiMergeObjects","args":{"objects":[]}}]}}}]},
+      {"label":{"call":"@index","args":{"other":1}}},
+      {"label":{"call":"omochiMergeObjects","args":{}}},
+      {"label":{"call":"omochiMergeObjects","args":{"objects":false}}},
+      {"label":{"call":"omochiMergeObjects","args":{"objects":[{"call":"@index","args":{}}]}}},
+      {
+        "@checks": [
+          {
+            "condition": {
+              "call": "@index",
+              "args": {},
+              "returnType": "number"
+            }
+          }
+        ]
+      },
+      {
+        "label": {
+          "call": "launch",
+          "args": {},
+          "returnType": "void"
+        }
+      },
+      {
+        "tap": {
+          "event": {
+            "name": "tap",
+            "context": {
+              "input": {
+                "call": "launch",
+                "args": {},
+                "returnType": "void"
+              }
+            }
+          }
+        }
+      },
+      {
+        "tap": {
+          "functionCall": {
+            "call": "launch",
+            "args": {
+              "nested": {
+                "call": "launch",
+                "args": {},
+                "returnType": "void"
+              }
+            },
+            "returnType": "void"
+          }
+        }
+      }
+    ]
+  },
+  "voidAction": {
+    "root": {
+      "key": "root",
+      "component": "Button",
+      "props": {
+        "action": {
+          "functionCall": {
+            "call": "openUrl",
+            "args": {
+              "url": "https://example.com"
+            },
+            "returnType": "void"
+          }
+        }
+      },
+      "slots": [
+        {
+          "path": "/child",
+          "kind": "single",
+          "nodes": [
+            {
+              "key": "ok",
+              "component": "Text",
+              "props": {
+                "text": "Open"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "expected": [
+      {
+        "id": "x6f6b",
+        "component": "Text",
+        "text": "Open"
+      },
+      {
+        "id": "root",
+        "component": "Button",
+        "child": "x6f6b",
+        "action": {
+          "functionCall": {
+            "@call": "openUrl",
+            "args": {
+              "url": "https://example.com"
+            }
+          }
+        }
+      }
+    ]
   }
 }

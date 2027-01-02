@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .errors import CapabilityError, DeclarationError
+from .expression import MERGE_OBJECTS_CAPABILITY
 from .ir import Declaration, validate_declaration_surface_id
 from .wire import (
     PROTOCOL_VERSION,
@@ -72,18 +73,22 @@ class Reconciler:
     def render(
         self, declaration: Declaration, sites: tuple[tuple[str, str, str], ...] = ()
     ) -> list[dict[str, Any]]:
+        surface_id = declaration.surface_id
+        validate_declaration_surface_id(surface_id)
+        wire = SurfaceWire(surface_id, self._version)
+        components, scopes = flatten(
+            self._version, declaration.root, declaration.catalog_id, sites
+        )
         missing = declaration.required_capabilities - self.capabilities
+        if MERGE_OBJECTS_CAPABILITY not in self.capabilities and any(
+            scope.needs_merge for scope in scopes.values()
+        ):
+            missing.add(MERGE_OBJECTS_CAPABILITY)
         if missing:
             raise CapabilityError(
                 f"renderer lacks required capabilities: {', '.join(sorted(missing))}"
             )
 
-        surface_id = declaration.surface_id
-        validate_declaration_surface_id(surface_id)
-        wire = SurfaceWire(surface_id, self._version)
-        components = flatten(
-            self._version, declaration.root, declaration.catalog_id, sites
-        )
         previous = self._surfaces.get(surface_id)
         messages: list[dict[str, Any]] = []
 

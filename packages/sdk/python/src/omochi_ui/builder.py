@@ -5,7 +5,7 @@ import json
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from copy import deepcopy
-from dataclasses import dataclass, is_dataclass
+from dataclasses import dataclass, is_dataclass, replace
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -15,6 +15,7 @@ from typing import (
     overload,
 )
 
+from . import v1
 from ._context import RenderScope
 from .catalog import (
     BASIC_CATALOG,
@@ -48,9 +49,15 @@ from .catalog import (
     TextFieldProps,
     TextOptions,
     TextProps,
+    VideoProps,
 )
 from .errors import DeclarationError, ProtocolError
-from .expression import MERGE_OBJECTS_CAPABILITY, Expr, encode_input, uses_object_merge
+from .expression import (
+    MERGE_OBJECTS_CAPABILITY,
+    Expr,
+    encode_input,
+    references,
+)
 from .ir import Declaration, Node, Slot, validate_declaration_surface_id
 from .references import DynamicLocal, Local, ModelBinding, same_type
 from .schema import from_type
@@ -62,7 +69,7 @@ I = TypeVar("I")
 E = TypeVar("E")
 EventInput = Mapping[str, object] | list[object] | tuple[object, ...] | DynamicLocal
 STANDARD_CATALOG = BASIC_CATALOG.id
-_MISSING = object()
+_MISSING: Any = object()
 
 
 def _escape_pointer(value: str) -> str:
@@ -103,7 +110,6 @@ class UI:
         }
         self._locals: dict[str, dict[str, Any]] = {}
         self._uncontrolled_inputs: set[str] = set()
-        self._required_capabilities: set[str] = set()
         self._render_scope = RenderScope()
         self._scope_path: tuple[str, ...] = ()
         self._scopes: set[tuple[str, ...]] = set()
@@ -187,6 +193,11 @@ class UI:
         self._keys.add(resolved)
         return resolved
 
+    def _check_references(self, refs: Sequence[Expr[Any]]) -> None:
+        for ref in refs:
+            if ref._scope is not None:
+                ref._scope.check(self._render_scope)
+
     def _append(self, component: str, props: dict[str, Any], key: str | None) -> Node:
         node = Node(key=self._key(key), component=component, props=props)
         self._targets[-1].append(node)
@@ -219,9 +230,13 @@ class UI:
     ) -> None: ...
     @overload
     def component(
+        self, /, component: Literal["Video"], *, key: str, **props: Unpack[VideoProps]
+    ) -> None: ...
+    @overload
+    def component(
         self,
         /,
-        component: Literal["Video", "AudioPlayer"],
+        component: Literal["AudioPlayer"],
         *,
         key: str,
         **props: Unpack[MediaProps],
@@ -490,9 +505,7 @@ class UI:
             raise DeclarationError("button requires an Action declaration")
         if call._owner is not None and call._owner is not self._render_scope.app:
             raise DeclarationError("Action belongs to a different App")
-        for ref in call._references:
-            if ref._scope is not None:
-                ref._scope.check(self._render_scope)
+        self._check_references(call._references)
         action_name = call.action
         button_key = key if key is not None else f"action:{action_name}"
         node = self._append(
@@ -508,6 +521,7 @@ class UI:
             },
             button_key,
         )
+        node._sites = (("Button", "action.event.context", "fields"),)
         self._slot(
             node,
             "/child",
@@ -533,6 +547,8 @@ class UI:
         if bind is None:
             name = self._scoped(name)
             self._uncontrolled_inputs.add(name)
+            if name not in self._data["inputs"] and self.catalog.id == STANDARD_CATALOG:
+                v1.validate_input_literal(component, default)
             self._data["inputs"].setdefault(name, default)
             path = f"/inputs/{_escape_pointer(name)}"
         else:
@@ -585,7 +601,7 @@ class UI:
         name: str,
         *,
         label: DynamicString,
-        default: Any = _MISSING,
+        default: str = _MISSING,
         bind: ModelBinding[str] | Local[str] | DynamicLocal | None = None,
         key: str | None = None,
         **props: Unpack[TextFieldOptions],
@@ -599,7 +615,7 @@ class UI:
         name: str,
         *,
         label: DynamicString,
-        default: Any = _MISSING,
+        default: bool = _MISSING,
         bind: ModelBinding[bool] | Local[bool] | DynamicLocal | None = None,
         key: str | None = None,
         **props: Unpack[CheckableOptions],
@@ -613,7 +629,7 @@ class UI:
         name: str,
         *,
         options: list[dict[str, Any]],
-        default: Any = _MISSING,
+        default: list[str] = _MISSING,
         bind: ModelBinding[list[str]] | Local[list[str]] | DynamicLocal | None = None,
         key: str | None = None,
         **props: Unpack[ChoicePickerOptions],
@@ -628,7 +644,7 @@ class UI:
         minimum: float,
         maximum: float,
         *,
-        default: Any = _MISSING,
+        default: float = _MISSING,
         bind: ModelBinding[float] | Local[float] | DynamicLocal | None = None,
         key: str | None = None,
         **props: Unpack[SliderOptions],
@@ -647,7 +663,7 @@ class UI:
         self,
         name: str,
         *,
-        default: Any = _MISSING,
+        default: str = _MISSING,
         bind: ModelBinding[str] | Local[str] | DynamicLocal | None = None,
         key: str | None = None,
         **props: Unpack[DateTimeInputOptions],
@@ -659,16 +675,48 @@ class UI:
         for name in list(self._data["inputs"]):
             if name not in self._uncontrolled_inputs:
                 del self._data["inputs"][name]
-        if uses_object_merge(self._root.to_dict()):
-            self._required_capabilities.add(MERGE_OBJECTS_CAPABILITY)
+        # Walk the layout iteratively. The depth of a property's JSON is
+        # independent of how many slots surround its component.
+        scope = v1.IndexScope()
+        catalog = (
+            v1.BASIC_V1 if self.catalog.id == STANDARD_CATALOG else self.catalog.id
+        )
+
+        def copy_node(node: Node) -> Node:
+            # Preserve provenance until the last read, then detach all
+            # expression arguments before the render scope closes.
+            self._check_references(references(node.props))
+            props = encode_input(node.props)
+            if not scope.needs_merge:
+                v1.properties(
+                    props,
+                    node.component,
+                    catalog,
+                    scope,
+                    node.wire_sites(self.catalog.wire_sites),
+                    capabilities_only=True,
+                )
+            return replace(node, props=props, slots=[])
+
+        root = copy_node(self._root)
+        pending = [(self._root, root)]
+        while pending:
+            source, target = pending.pop()
+            for slot in source.slots:
+                children = [copy_node(child) for child in slot.nodes]
+                target.slots.append(replace(slot, nodes=children))
+                pending.extend(zip(slot.nodes, children, strict=True))
+
         self._render_scope.active = False
         return Declaration(
             surface_id=self.surface_id,
             catalog_id=self.catalog.id,
-            root=self._root,
-            data=self._data,
+            root=root,
+            data=deepcopy(self._data),
             locals=self._locals,
-            required_capabilities=self._required_capabilities,
+            required_capabilities={MERGE_OBJECTS_CAPABILITY}
+            if scope.needs_merge
+            else set(),
         )
 
 

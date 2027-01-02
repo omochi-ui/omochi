@@ -76,7 +76,7 @@ def flatten(
     root: Node,
     catalog_id: str,
     sites: tuple[tuple[str, str, str], ...] = (),
-) -> dict[str, dict[str, Any]]:
+) -> tuple[dict[str, dict[str, Any]], dict[str, v1.IndexScope]]:
     modern = version == "1.0"
     if modern and root.key != "root":
         raise DeclarationError("expected root component")
@@ -147,12 +147,16 @@ def flatten(
                     node.component,
                     v1.BASIC_V1 if catalog_id == STANDARD_CATALOG else catalog_id,
                     scope,
-                    sites,
+                    node.wire_sites(sites),
                 )
                 if modern
                 else props
             ),
         }
+        if modern and catalog_id in (STANDARD_CATALOG, v1.BASIC_V1):
+            v1.basic(node.component, value)
+        if modern:
+            v1.validate_checks(value)
         for slot in node.slots:
             slot.validate()
             ids = [visit(child) for child in slot.nodes]
@@ -180,4 +184,4 @@ def flatten(
     visit(root)
     if modern:
         v1.validate_index_scopes(scopes)
-    return result
+    return result, scopes

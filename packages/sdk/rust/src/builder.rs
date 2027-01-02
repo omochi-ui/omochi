@@ -282,6 +282,7 @@ impl Ui {
             surface_id: surface_id.into(),
             catalog_id: catalog_id.into(),
             root: Node {
+ button_context:false,
                 key: "root".into(),
                 component: "Column".into(),
                 props: Map::new(),
@@ -374,6 +375,7 @@ impl Ui {
         key: Option<String>,
     ) -> Result<usize> {
         let node = Node {
+            button_context: false,
             key: self.resolve_key(key)?,
             component: component.into(),
             props,
@@ -558,6 +560,7 @@ impl Ui {
         let mut props = json!({ "action": { "event": { "name": action.action, "context": { "input": action.input } } } }).as_object().unwrap().clone();
         optional(&mut props, "variant", options.variant);
         self.target_mut().push(Node {
+            button_context: true,
             key,
             component: "Button".into(),
             props,
@@ -565,6 +568,7 @@ impl Ui {
                 path: "/child".into(),
                 kind: "single".into(),
                 nodes: vec![Node {
+                    button_context: false,
                     key: label_key,
                     component: "Text".into(),
                     props: json!({ "text": label.into() }).as_object().unwrap().clone(),
@@ -718,13 +722,7 @@ impl Ui {
 
     /// Preserve generated catalog conversions for [`crate::Reconciler::render_with_sites`].
     pub fn build_with_sites(mut self) -> (Declaration, crate::CatalogSites) {
-        let sites = std::mem::take(&mut self.sites);
-        (self.build(), sites)
-    }
-
-    /// Build plain IR v2. Use [`Self::build_with_sites`] for generated catalogs.
-    pub fn build(mut self) -> Declaration {
-        if crate::input::uses_object_merge(&serde_json::to_value(&self.root).expect("JSON node")) {
+        if crate::v1::uses_object_merge(&self.root, &self.catalog_id, &self.sites) {
             self.required_capabilities
                 .insert(crate::MERGE_OBJECTS_CAPABILITY.into());
         }
@@ -732,7 +730,7 @@ impl Ui {
             .as_object_mut()
             .unwrap()
             .retain(|name, _| self.uncontrolled_inputs.contains(name));
-        Declaration {
+        let declaration = Declaration {
             ir_version: "2".into(),
             surface_id: self.surface_id,
             catalog_id: self.catalog_id,
@@ -740,7 +738,13 @@ impl Ui {
             data: self.data,
             locals: self.locals,
             required_capabilities: self.required_capabilities,
-        }
+        };
+        (declaration, self.sites)
+    }
+
+    /// Build plain IR v2. Use [`Self::build_with_sites`] for generated catalogs.
+    pub fn build(self) -> Declaration {
+        self.build_with_sites().0
     }
 }
 
