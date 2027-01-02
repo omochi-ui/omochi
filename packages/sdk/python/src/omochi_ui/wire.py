@@ -89,7 +89,7 @@ def flatten(
         ]
         if modern and parts and parts[0] in {"id", "component", "@catalogId"}:
             raise DeclarationError("reserved slot")
-        if not pointer.startswith("/") or pointer == "/":
+        if not pointer.startswith("/"):
             raise DeclarationError("slot path must be a non-root JSON Pointer")
 
         def is_index(key: str) -> bool:
@@ -144,22 +144,13 @@ def flatten(
             ),
         }
         for slot in node.slots:
+            slot.validate()
             ids = [visit(child) for child in slot.nodes]
             if modern and slot.kind != "template":
                 scope.children.extend(ids)
             if slot.kind == "single":
-                if len(ids) != 1:
-                    raise DeclarationError(
-                        f"single slot {slot.path} must contain exactly one node"
-                    )
                 slot_value: Any = ids[0]
             elif slot.kind == "template":
-                if len(ids) != 1 or not slot.data_path:
-                    raise DeclarationError(
-                        f"template slot {slot.path} requires one node and data_path"
-                    )
-                if modern:
-                    scope.templates.append(ids[0])
                 slot_value = {"componentId": ids[0], "path": slot.data_path}
             else:
                 slot_value = ids

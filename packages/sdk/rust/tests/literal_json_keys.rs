@@ -109,7 +109,8 @@ fn slot_containers_and_cardinalities() {
         ));
         if let Some(expected) = case.get("expected") {
             assert_eq!(
-                &result.unwrap()[1]["updateComponents"]["components"][0]["items"],
+                &result.unwrap()[1]["updateComponents"]["components"][0]
+                    [case["path"].as_str().unwrap().split('/').nth(1).unwrap()],
                 expected
             );
         } else {
