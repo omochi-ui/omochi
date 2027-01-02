@@ -824,6 +824,15 @@ impl Hub {
                     .get_mut(&route)
                     .filter(|c| c.epoch == epoch)
                     .context("superseded service")?;
+                // Validate absent deletes before charging replay or notifying subscribers.
+                if let Some(id) = message
+                    .pointer("/deleteSurface/surfaceId")
+                    .and_then(Value::as_str)
+                    && !channel.scopes.contains_key(id)
+                {
+                    A2uiSnapshot::new().apply(&message)?;
+                    continue;
+                }
                 if let Err(error) = capacity::apply_retained(
                     &mut channel.snapshot,
                     &mut channel.snapshot_charge,

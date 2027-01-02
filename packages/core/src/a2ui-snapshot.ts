@@ -1533,9 +1533,19 @@ export function orderTemplateComponents<T extends Record<string, unknown>>(
       else candidate.delete(node.id as string);
     };
     let position = 0;
+    // Remaining definitions keep their original order. Memoize exhausted
+    // subsets, bounding each key independently of the incoming batch size.
+    const indices = new Map(remaining.map((node, index) => [node, index]));
+    const failed = new Set<string>();
     let probes = remaining.length + 10_000;
     while (remaining.length) {
-      if (position === remaining.length) {
+      const key =
+        remaining.length <= 64 &&
+        (position === 0 || position === remaining.length)
+          ? remaining.map((node) => indices.get(node)).join(',')
+          : undefined;
+      if (position === remaining.length || (key && failed.has(key))) {
+        if (key) failed.add(key);
         const last = accepted.pop();
         if (!last) throw cause;
         restore(last.node, last.previous);

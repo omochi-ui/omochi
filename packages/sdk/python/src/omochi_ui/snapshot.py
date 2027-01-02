@@ -1061,9 +1061,18 @@ def _order_template_components(
                 candidate[node["id"]] = previous
 
         position = 0
+        # Remaining order is stable. Bound the size of each memoized subset.
+        failed: set[tuple[str, ...]] = set()
         probes = len(remaining) + 10_000
         while remaining:
-            if position == len(remaining):
+            subset = (
+                tuple(item["id"] for item in remaining)
+                if len(remaining) <= 64 and position in (0, len(remaining))
+                else None
+            )
+            if position == len(remaining) or subset in failed:
+                if subset is not None:
+                    failed.add(subset)
                 if not accepted:
                     raise cause from None
                 node, previous, position = accepted.pop()
