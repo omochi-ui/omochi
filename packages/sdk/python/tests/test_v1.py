@@ -1019,6 +1019,47 @@ class WireTests(unittest.TestCase):
             snapshot.apply(message)
         self.assertEqual(reconciler.render(declaration), [])
 
+    def test_retry_independent_template_patch(self) -> None:
+        case = fixture("snapshot")["templateBacktrack"]
+
+        def rows(key: str, path: str) -> Node:
+            return Node(
+                key,
+                "List",
+                {},
+                [
+                    Slot(
+                        "/children",
+                        "template",
+                        [Node(key + "text", "Text", {"text": "row"})],
+                        path,
+                    )
+                ],
+            )
+
+        b = rows("b", "/b/0/old")
+        root = Node(
+            "root", "Column", {}, [Slot("/children", "list", [rows("a", "/a"), b])]
+        )
+        d = Declaration(
+            "main",
+            STANDARD_CATALOG,
+            root,
+            {"a": [], "b": [{"old": [], "new": [None] * case["full"]}]},
+        )
+        r = Reconciler(version="1.0")
+        snapshot = A2uiSnapshot()
+        for message in r.render(d):
+            snapshot.apply(message)
+        b.slots[0].data_path = "/b/0/new"
+        d.data = {
+            "a": [None] * case["half"],
+            "b": [{"old": [None] * case["half"], "new": []}],
+        }
+        for message in r.render(d):
+            snapshot.apply(message)
+        self.assertEqual(r.render(d), [])
+
     def test_render_orders_component_prefixes_and_template_capacity(self) -> None:
         case = fixture("snapshot")["templateTransition"]
         leaf = Node("leaf", "Text", {"text": "row"})
