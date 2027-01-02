@@ -1805,9 +1805,18 @@ pub(crate) fn order_template_components(
     let mut unchanged = Vec::new();
     for (index, node) in updates.iter().enumerate() {
         let prior = nodes.get(node["id"].as_str().unwrap());
-        if let Some(prior) = prior
-            && same_traversal(prior, node)?
-        {
+        // Missing definitions already count as one occurrence.
+        // A leaf without relative bindings cannot change that traversal.
+        let neutral = if let Some(prior) = prior {
+            same_traversal(prior, node)?
+        } else {
+            ordinary_children(node.as_object().unwrap())
+                .next()
+                .is_none()
+                && !node["children"].is_object()
+                && relative_binding_depth(node)? == 0
+        };
+        if neutral {
             unchanged.push(index);
         } else {
             remaining.push(index);

@@ -1514,9 +1514,12 @@ export function orderTemplateComponents<T extends Record<string, unknown>>(
     const unchanged: T[] = [];
     for (const node of updates) {
       const previous = nodes.get(node.id as string);
-      (previous && sameTraversal(previous, node) ? unchanged : remaining).push(
-        node,
-      );
+      // A missing definition already counts as one occurrence. Defining
+      // a leaf without relative bindings leaves traversal unchanged.
+      const neutral = previous
+        ? sameTraversal(previous, node)
+        : edges(node).length === 0 && relativeBindingDepth(node) === 0;
+      (neutral ? unchanged : remaining).push(node);
     }
     remaining.reverse();
     const accepted: { node: T; previous?: T; position: number }[] = [];

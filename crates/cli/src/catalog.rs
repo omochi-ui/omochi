@@ -2462,6 +2462,35 @@ mod tests {
     }
 
     #[test]
+    fn patterned_call_arguments_cannot_become_global_validators() {
+        let call = |name: Value, arg: &str| {
+            json!({"allOf":[common_ref("FunctionCall"),
+                {"properties":{"@call":name,"args":{"type":"object","properties": {
+                    arg:common_ref("DataBinding")
+                }}}}
+            ]})
+        };
+        let named = call(json!({"enum":["getIcon"]}), "icon");
+        for name in [json!({"pattern":"^getText"}), json!({"type":"string"})] {
+            let unrelated = call(name.clone(), "title");
+            let choice = json!({"oneOf":[named, unrelated]});
+            let error = Property::analyze("content".into(), choice, false, false)
+                .err()
+                .expect("a branch-local validator needs a selector");
+            assert!(
+                error
+                    .to_string()
+                    .contains("cannot select argument conversion"),
+                "{error:#}"
+            );
+            let shared = call(name, "icon");
+            let choice = json!({"oneOf":[named, shared]});
+            let property = Property::analyze("content".into(), choice, false, false).unwrap();
+            assert_eq!(property.sites["content.args.icon"], "binding");
+        }
+    }
+
+    #[test]
     fn named_call_cannot_hide_a_child_conversion() {
         let call = json!({"allOf": [
             common_ref("FunctionCall"),

@@ -859,8 +859,9 @@ fn component_order_revisits_a_prefix_without_a_continuation() {
             ]
         })
     };
-    let tree = |bit| {
-        let children: Vec<_> = (0..texts)
+    let tree = |bit, add_text| {
+        let count = if add_text && bit == 0 { 0 } else { texts };
+        let children: Vec<_> = (0..count)
             .map(|i| json!({"key":format!("text{i}"),"component":"Text","props":{"text":format!("{bit}")}}))
             .chain([list("a", format!("a{bit}"), list("c", format!("c{bit}"),
                 json!({"key":"leaf","component":"Text","props":{"text":"row"}})))])
@@ -871,34 +872,36 @@ fn component_order_revisits_a_prefix_without_a_continuation() {
         serde_json::from_value(list("root", format!("/b{bit}"), column)).unwrap()
     };
     declaration.data = model;
-    declaration.root = tree(0);
-    let mut r = Reconciler::with_version([], WireVersion::V1);
-    let mut snapshot = omochi_ui::A2uiSnapshot::new();
-    for message in r.render(declaration.clone()).unwrap() {
-        snapshot.apply(&message).unwrap();
-    }
-    declaration.root = tree(1);
-    let batch = r.render(declaration.clone()).unwrap();
-    let updates = batch[0]["updateComponents"]["components"]
-        .as_array()
-        .unwrap();
-    let paths: Vec<_> = updates
-        .iter()
-        .filter_map(|node| node["children"]["path"].as_str())
-        .collect();
-    assert_eq!(paths, ["a1", "c1", "/b1"]);
-    assert_eq!(
-        updates.iter().filter(|node| node["text"] == "1").count() as u64,
-        texts
-    );
-    for node in updates {
-        snapshot
-            .apply(&json!({
-                "version":"1.0", "updateComponents":{"surfaceId":"main","components":[node]}
-            }))
+    for add_text in [false, true] {
+        declaration.root = tree(0, add_text);
+        let mut r = Reconciler::with_version([], WireVersion::V1);
+        let mut snapshot = omochi_ui::A2uiSnapshot::new();
+        for message in r.render(declaration.clone()).unwrap() {
+            snapshot.apply(&message).unwrap();
+        }
+        declaration.root = tree(1, add_text);
+        let batch = r.render(declaration.clone()).unwrap();
+        let updates = batch[0]["updateComponents"]["components"]
+            .as_array()
             .unwrap();
+        let paths: Vec<_> = updates
+            .iter()
+            .filter_map(|node| node["children"]["path"].as_str())
+            .collect();
+        assert_eq!(paths, ["a1", "c1", "/b1"]);
+        assert_eq!(
+            updates.iter().filter(|node| node["text"] == "1").count() as u64,
+            texts
+        );
+        for node in updates {
+            snapshot
+                .apply(&json!({
+                    "version":"1.0", "updateComponents":{"surfaceId":"main","components":[node]}
+                }))
+                .unwrap();
+        }
+        assert!(r.render(declaration.clone()).unwrap().is_empty());
     }
-    assert!(r.render(declaration).unwrap().is_empty());
 }
 
 #[test]
@@ -1335,19 +1338,30 @@ fn draft_delivery() {
             .contains("edited row identity changed")
     );
     assert!(standalone.render(old_field).unwrap().is_empty());
-    let intermediate = declaration(&vacancies["namedWriter"], &vacancies["named"]);
-    standalone.render(intermediate.clone()).unwrap();
+    let history = &vacancies["retainedMapHistory"];
+    let screen = |step: &Value| {
+        declaration(
+            &vacancies[step[0].as_str().unwrap()],
+            &vacancies[step[1].as_str().unwrap()],
+        )
+    };
+    let prefix = history["history"].as_array().unwrap();
+    for step in prefix {
+        standalone.render(screen(step)).unwrap();
+    }
     assert!(
         standalone
-            .render(declaration(
-                &vacancies["standaloneWriter"],
-                &vacancies["namedFilled"]
-            ))
+            .render(screen(&history["next"]))
             .unwrap_err()
             .to_string()
-            .contains("edited row identity changed")
+            .contains(history["error"].as_str().unwrap())
     );
-    assert!(standalone.render(intermediate).unwrap().is_empty());
+    assert!(
+        standalone
+            .render(screen(prefix.last().unwrap()))
+            .unwrap()
+            .is_empty()
+    );
     for unsafe_order in [true, false] {
         let mut runtime = Reconciler::with_version([], WireVersion::V1);
         let root = &cases["views"]["nested"]["root"];

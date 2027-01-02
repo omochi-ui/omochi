@@ -1059,7 +1059,7 @@ test('component scheduling revisits a prefix with no safe continuation', () => {
       },
     ],
   });
-  const tree = (n: number) =>
+  const tree = (n: number, addText: boolean) =>
     list('root', '/b' + n, {
       key: 'column',
       component: 'Column',
@@ -1069,11 +1069,14 @@ test('component scheduling revisits a prefix with no safe continuation', () => {
           path: '/children',
           kind: 'list',
           nodes: [
-            ...Array.from({ length: unrelatedTexts }, (_, index) => ({
-              key: 'text' + index,
-              component: 'Text',
-              props: { text: String(n) },
-            })),
+            ...Array.from(
+              { length: addText && n === 0 ? 0 : unrelatedTexts },
+              (_, index) => ({
+                key: 'text' + index,
+                component: 'Text',
+                props: { text: String(n) },
+              }),
+            ),
             list(
               'a',
               'a' + n,
@@ -1087,30 +1090,32 @@ test('component scheduling revisits a prefix with no safe continuation', () => {
         },
       ],
     });
-  const r = new Reconciler([], '1.0');
-  const snapshot = new A2uiSnapshot();
-  declaration.root = tree(0);
-  for (const message of r.render(declaration)) snapshot.apply(message);
-  declaration.root = tree(1);
-  const [batch] = r.render(declaration);
-  const updates = (batch!.updateComponents as JsonObject)
-    .components as JsonObject[];
-  assert.deepEqual(
-    updates
-      .filter((node) => node.component === 'List')
-      .map((node) => (node.children as JsonObject).path),
-    ['a1', 'c1', '/b1'],
-  );
-  assert.equal(
-    updates.filter((node) => node.text === '1').length,
-    unrelatedTexts,
-  );
-  for (const node of updates)
-    snapshot.apply({
-      version: '1.0',
-      updateComponents: { surfaceId: 'main', components: [node] },
-    });
-  assert.deepEqual(r.render(declaration), []);
+  for (const addText of [false, true]) {
+    const r = new Reconciler([], '1.0');
+    const snapshot = new A2uiSnapshot();
+    declaration.root = tree(0, addText);
+    for (const message of r.render(declaration)) snapshot.apply(message);
+    declaration.root = tree(1, addText);
+    const [batch] = r.render(declaration);
+    const updates = (batch!.updateComponents as JsonObject)
+      .components as JsonObject[];
+    assert.deepEqual(
+      updates
+        .filter((node) => node.component === 'List')
+        .map((node) => (node.children as JsonObject).path),
+      ['a1', 'c1', '/b1'],
+    );
+    assert.equal(
+      updates.filter((node) => node.text === '1').length,
+      unrelatedTexts,
+    );
+    for (const node of updates)
+      snapshot.apply({
+        version: '1.0',
+        updateComponents: { surfaceId: 'main', components: [node] },
+      });
+    assert.deepEqual(r.render(declaration), []);
+  }
 });
 
 test('1.0 snapshot replay, atomic rejection and generation reuse', () => {
@@ -1729,15 +1734,18 @@ test('drafts survive loading screens and each intermediate row update', () => {
     /edited row identity changed/,
   );
   assert.deepEqual(standalone.render(oldField), []);
-  standalone.render({ ...oldField, root: vacancies.namedWriter });
+  const history = vacancies.retainedMapHistory;
+  const screen = ([root, data]: [string, string]) => ({
+    ...form,
+    root: vacancies[root],
+    data: vacancies[data],
+  });
+  for (const step of history.history) standalone.render(screen(step));
   assert.throws(
-    () => standalone.render({ ...oldField, data: vacancies.namedFilled }),
-    /edited row identity changed/,
+    () => standalone.render(screen(history.next)),
+    rejects(history.error),
   );
-  assert.deepEqual(
-    standalone.render({ ...oldField, root: vacancies.namedWriter }),
-    [],
-  );
+  assert.deepEqual(standalone.render(screen(history.history.at(-1))), []);
   for (const unsafe of [true, false]) {
     const runtime = new Reconciler([], '1.0');
     const before = {
