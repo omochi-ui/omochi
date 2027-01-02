@@ -138,6 +138,18 @@
       ]
     }
   ],
+  "slotCases": [
+    {"path":"/items/0/child","props":{},"expected":[{"child":[]}]},
+    {"path":"/items/+0/child","props":{},"expected":{"+0":{"child":[]}}},
+    {"path":"/items/٠/child","props":{},"expected":{"٠":{"child":[]}}},
+    {"path":"/items/0/child","props":{"items":{}},"expected":{"0":{"child":[]}}},
+    {"path":"/items/child","props":{"items":null},"expected":{"child":[]}},
+    {"path":"/items/-1/child","props":{"items":[{}]}},
+    {"path":"/items/child","props":{"items":1}},
+    {"path":"/items","props":{},"kind":"single","count":0},
+    {"path":"/items","props":{},"kind":"single","count":2},
+    {"path":"/items","props":{},"kind":"template","count":1}
+  ],
   "flatten": {
     "root": {
       "key": "root",
