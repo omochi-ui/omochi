@@ -36,6 +36,7 @@ export {
   validateTemplatePaths,
   orderTemplateComponents,
   templateUpdatesCommute,
+  basicChildren,
   mergePath,
   validateTemplateDataUpdates,
   type V1Message,

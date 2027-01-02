@@ -889,12 +889,14 @@ test('render orders component prefixes and template capacity', () => {
               fixture('snapshot').templateBacktrack.path,
             ),
             b,
+            fixture('snapshot').templateBacktrack.sibling,
           ],
         },
       ],
     };
     declaration.data = {
       ...fields(0),
+      d: [],
       a: { rows: [] },
       b: [{ old: [], new: Array(full).fill(null) }],
     };
@@ -904,6 +906,7 @@ test('render orders component prefixes and template capacity', () => {
     b.slots[0]!.dataPath = '/b/0/new';
     declaration.data = {
       ...fields(1),
+      d: [],
       ...Object.fromEntries(
         Array.from({ length: scalars }, (_, i) => ['new' + i, 1]),
       ),
