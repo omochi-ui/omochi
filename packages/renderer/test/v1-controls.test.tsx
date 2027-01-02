@@ -3299,8 +3299,12 @@ for (const mode of ['scalar', 'partial', 'named']) {
     if (named) {
       await change(0, 'X');
       await change(1, 'memo');
-      view.update('/choices/A/id', 'X');
-      await view.submit('memo');
+      for (let repeat = 0; repeat < 2; repeat++) {
+        view.update('/choices/A/id', 'X');
+        await view.submit('memo');
+      }
+      view.update('/choices/A/id', 'Y');
+      await view.submit('original');
       return;
     }
     await change(0, partial ? 'B2' : 'Blue');
@@ -3317,3 +3321,28 @@ for (const mode of ['scalar', 'partial', 'named']) {
     await view.submit(partial ? '3' : 'original');
   });
 }
+
+for (const memo of [false, true])
+  test(`a scalar row keeps its own replacement (prior memo: ${memo})`, async (t) => {
+    const view = fieldView(
+      'original',
+      { ...rawInput('/$local/book'), id: 'when' },
+      { choices: ['Red'] },
+    );
+    t.after(view.dispose);
+    view.replace([
+      { id: 'root', component: 'Column', children: ['choices', 'save'] },
+      template('choices', 'row', '/choices'),
+      { id: 'row', component: 'Column', children: ['when', 'choice'] },
+      { ...rawInput('/choices/0'), id: 'choice' },
+    ]);
+    await view.settle();
+    if (memo) await view.type('for Red');
+    flushSync(() => {
+      const input = view.container.querySelectorAll('input')[1]!;
+      input.value = 'Blue';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(view.model.get('/choices/0')).toBe('Blue');
+    await view.submit('original');
+  });

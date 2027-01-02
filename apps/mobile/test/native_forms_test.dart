@@ -3331,6 +3331,46 @@ void _ownershipTests() {
     );
   }
 
+  test('an obsolete map path cannot prevent restoring a separate memo', () {
+    final fields = <Json>[
+      {
+        'id': 'root',
+        'component': 'Column',
+        'children': ['name', 'memo'],
+      },
+      {...component('field'), 'id': 'memo'},
+      {
+        ...component('field'),
+        'id': 'name',
+        'value': {'@path': '/items/A/name'},
+      },
+    ];
+    data['items'] = {
+      'A': {'name': 'initial'},
+    };
+    client.onMessage(_create(fields, data: data));
+    final surface = hub.contextForSurface(counterId);
+    final drafts = FormDrafts();
+    for (final (id, path) in [
+      ('name', '/items/A/name'),
+      ('memo', '/selection'),
+    ]) {
+      drafts.edit(
+        counterId,
+        surface,
+        surface.componentsModel.get(id)!,
+        path,
+        '/',
+        'draft',
+      );
+    }
+    drafts.retract(counterId, surface);
+    surface.dataModel.set('/', {...data, 'items': []});
+    expect(drafts.skipped(counterId, surface), ['/items/A/name']);
+    drafts.decide(counterId, surface, restore: true);
+    expect(surface.dataModel.get('/selection'), 'draft');
+  });
+
   test('restore checks expansion after a temporary ID hides a shrink', () {
     final fields = <Json>[
       {

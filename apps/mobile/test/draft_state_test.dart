@@ -255,6 +255,12 @@ void main() {
     final plan = memo.state.server(live, {'path': '/items/A/id', 'value': 'X'});
     expect(plan.data['selection'], 'memo');
     expect(plan.state.changes['/selection']!.dependencies, isEmpty);
+    live.set('/', plan.data);
+    final repeated = plan.state.server(live, {
+      'path': '/items/A/id',
+      'value': 'X',
+    });
+    expect(repeated.data['selection'], 'memo');
   });
 
   for (final vacant in [true, false]) {
@@ -290,7 +296,7 @@ void main() {
       final memo = selection.state.edit(live, '/memo', 'after', source);
       final result = state.restore(
         Map.of(memo.state.changes)..remove('/groups/0/name'),
-        previousWrites: memo.state.visibleWrites,
+        displayedRows: memo.state.displayedRows(live, ['/selection', '/memo']),
       );
       expect(result.data['selection'], 'original');
       expect(result.data['memo'], 'after');
