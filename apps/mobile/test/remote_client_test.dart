@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omochi_mobile/src/models.dart';
@@ -77,13 +78,27 @@ class Transport implements RemoteTransport {
   }
 
   @override
-  Future<Json> rpc(Json value) async => {'kind': 'result', 'value': null};
+  Future<Json> rpc(Json value) async => {
+    'kind': 'ok',
+    if (supportsMedia) 'media': true,
+  };
+  bool supportsMedia = false;
+  final resources = <String>[];
+  bool Function()? isExpired;
   @override
-  GatewayImageRequest image(
+  GatewayImageRequest resource(
     String lease,
     String uri,
-    bool Function() expired,
-  ) => throw UnimplementedError();
+    bool Function() expired, {
+    required bool media,
+  }) {
+    resources.add('$media/$lease/$uri');
+    isExpired = expired;
+    return GatewayImageRequest(
+      Future.value(Uint8List.fromList([1, 2, 3])),
+      () {},
+    );
+  }
 }
 
 class Repository implements RemoteRepository {
@@ -157,6 +172,33 @@ RemoteClient client(Repository repository, {void Function(Json)? onMessage}) =>
     );
 
 void main() {
+  for (final supported in [true, false]) {
+    testWidgets(
+      'remote media availability is scoped to the current lease ($supported)',
+      (tester) async {
+        final transport = Transport()..supportsMedia = supported;
+        final remote = client(Repository(transport));
+        await remote.start();
+        transport.frame();
+        await tester.pump();
+        final surface = remote.surfaceFor('service/main')!;
+        expect(surface is GatewayMediaSurface, supported);
+        expect(transport.resources, isEmpty);
+        if (surface is GatewayMediaSurface) {
+          expect(await surface.media('video').bytes, [1, 2, 3]);
+          expect(transport.resources, ['true/lease/video']);
+          expect(transport.isExpired!(), isFalse);
+        }
+        await remote.close();
+        await tester.pump(Duration.zero);
+        if (surface is GatewayMediaSurface) {
+          expect(transport.isExpired!(), isTrue);
+          expect(() => surface.media('video'), throwsA(isA<BridgeException>()));
+        }
+      },
+    );
+  }
+
   testWidgets('close awaits pending acquisition and identity shutdown', (
     tester,
   ) async {

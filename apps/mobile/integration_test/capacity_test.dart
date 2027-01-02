@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:genui/genui.dart';
+import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:http/io_client.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:omochi_mobile/src/hub_session.dart';
@@ -68,9 +68,9 @@ void main() {
               child: Column(
                 children: [
                   for (final id in hub.surfaceIds)
-                    Surface(
-                      key: ValueKey(hub.contextForSurface(id).surfaceId),
-                      surfaceContext: hub.contextForSurface(id),
+                    A2uiSurface(
+                      key: ValueKey(hub.contextForSurface(id).id),
+                      surface: hub.contextForSurface(id),
                     ),
                 ],
               ),

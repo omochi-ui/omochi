@@ -113,8 +113,31 @@ libgstreamer-plugins-base1.0-dev`. Distribute all of
 GStreamer, and an unlocked Secret Service keyring such as GNOME Keyring or
 KWallet. There is no plaintext fallback when protected storage is unavailable.
 GApplication delivers invitation URLs to the existing window through a single
-instance. Linux Video playback is unsupported because GenUI's video plugin
-has no Linux implementation.
+instance.
+
+For in-app AudioPlayer and Video controls install libmpv 2 on Linux
+(`libmpv.so.2`) or ship the matching `libmpv-2.dll` beside the Windows app.
+Desktop builds include the renderer FFI. Press Play to load an audio or video
+resource through the embedded Hub. Pause and resume preserve playback position.
+Both the embedded Hub and compatible remote Hubs accept scoped Omochi
+resources and public HTTPS on port 443, with an audio or video MIME type
+and an 8 MiB limit. A remote Hub must advertise media on the authenticated
+ping and publish the URI on the current Surface. Otherwise the connection
+cannot play the clip. No media URL is handed to the decoder.
+Android, iOS and macOS use the platform player with a temporary copy of
+the scoped clip in the app cache (WAV, MP3, AAC, MP4/M4A, WebM, Ogg or FLAC,
+subject to platform codec support). It is removed on close or suspension.
+Posters load as scoped images and never block playback. Animated images
+decode one frame at a time while visible. Under memory pressure, the first
+frame remains available even when there is no space for a second frame.
+
+To check the native player, set `OMOCHI_RENDERER_LIBRARY` to the absolute path
+of the bundled `libomochi_renderer_ffi.so` or `omochi_renderer_ffi.dll`,
+`OMOCHI_TEST_WAV` to a 3-second PCM WAV file, and `OMOCHI_TEST_WEBM` to a
+3-second WebM file with VP9 video and Opus audio. Run
+`flutter test test/desktop_player_test.dart` to verify decoding and position
+across a pause. Also play both clips in the application on each desktop OS
+to check audible sound and video output.
 
 After extracting the bundle to a permanent location, run the bundled registration
 script if you want browsers to open `omochi://` links. This changes the current
@@ -160,12 +183,17 @@ has no custom QR scanner; use the existing CLI QR → web → app flow.
   the device's registration; revoke access at the Gateway with its `trust forget`.
 - Suspension stops communication and subscriptions. Resume obtains fresh snapshots
   and action handles. Actions with unknown delivery outcomes are not replayed.
+- In 1.0, Text stays plain unless it contains Markdown image syntax or sets `@metadata.extensions.omochiMarkdown` to true.
 - Standard Image and Markdown raster images use the shared resolver. It supports
   public HTTPS:443 and authorized Omochi resources, with no direct-network fallback.
 - Limits are 2 Gateways / 8 services, 4 megapixels per image, 32 MiB of retained
   pixels, and 2 concurrent image loads. These are not a total RSS limit.
 
-The embedded Hub does not provide dashboard editing. The web scaffold is unsupported.
+With the embedded Hub, open **Boards** in the toolbar to create a board,
+add available surfaces, arrange or remove panels, and save the layout.
+Layouts are private to this device and Hub identity. They store panel titles
+and references, never form data, credentials or remote grants. Sharing and
+owner controls are available only on remote Hubs. The web scaffold is unsupported.
 
 The native catalog's Column scrolls content beyond the viewport and assigns
 finite heights to weighted children and implicit flex. Nested Columns and Modals

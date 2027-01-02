@@ -16,7 +16,7 @@ class BoardEditor extends StatefulWidget {
     required this.board,
     this.create = false,
   });
-  final BoardsRepository repository;
+  final BoardStorage repository;
   final HubSession session;
   final RemoteBoard board;
   final bool create;
@@ -118,14 +118,20 @@ class _BoardEditorState extends State<BoardEditor> {
         title: Text(messagesFor(context).remoteChooseSurface),
         children: [
           for (final id in widget.session.surfaceIds)
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(context, id),
-              child: Text(id),
-            ),
+            if (!widget.session.peerUnavailable(id))
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, id),
+                child: Text(id),
+              ),
         ],
       ),
     );
-    if (id != null && mounted) controller.addPanel(id);
+    if (id != null &&
+        mounted &&
+        widget.session.surfaceIds.contains(id) &&
+        !widget.session.peerUnavailable(id)) {
+      controller.addPanel(id);
+    }
   }
 
   String dimensionLabel(PanelDimension dimension) => switch (dimension) {

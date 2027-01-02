@@ -684,6 +684,33 @@ for (const embedded of [true, false]) {
     ]);
   });
 }
+
+const controls = JSON.parse(
+  readFileSync(
+    new URL(
+      '../../../spec/fixtures/a2ui-v1/draft-ownership.json',
+      import.meta.url,
+    ),
+    'utf8',
+  ),
+);
+
+for (const tick of controls.sliderTicks) {
+  for (const key of ['valid', 'invalid']) {
+    test(`slider tick ${tick[key]} at minimum ${tick.min} is ${key}`, async (t) => {
+      const { min, max, steps, ...values } = tick;
+      const view = fieldView(values[key], {
+        component: 'Slider',
+        min,
+        max,
+        steps,
+      });
+      t.after(view.dispose);
+      await view.settle();
+      await view.submit(values[key], key === 'invalid');
+    });
+  }
+}
 test('a slider draft must fit its new range at submit time', async (t) => {
   const slider = { component: 'Slider', min: 0, max: 100 };
   const view = fieldView(10, slider);
@@ -2301,12 +2328,13 @@ test('a number edited through a text alias must be complete', async (t) => {
     { id: 'root', component: 'Column', children: ['when', 'alias', 'save'] },
     rawInput(),
   ]);
-  for (const invalid of ['1e', '+12', ' 12 ']) {
+  const numeric = controls.numericInput;
+  for (const invalid of numeric.invalid) {
     await view.type(invalid);
     await view.submit(invalid, true);
   }
-  await view.type('1e2');
-  await view.submit('1e2');
+  await view.type(numeric.valid);
+  await view.submit(numeric.valid);
 });
 
 for (const hidden of [false, true]) {

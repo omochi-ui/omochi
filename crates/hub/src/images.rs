@@ -135,7 +135,7 @@ impl Https for PinnedHttps {
                 .get(url.clone())
                 .header(
                     "Accept",
-                    "image/png,image/jpeg,image/webp,image/gif,image/bmp",
+                    "image/png,image/jpeg,image/webp,image/gif,image/bmp,audio/*,video/*",
                 )
                 .header("Accept-Encoding", "gzip, deflate, br")
                 .send()
@@ -211,12 +211,13 @@ impl Default for ImageResolver {
     }
 }
 impl ImageResolver {
-    pub(crate) async fn fetch(
+    pub(crate) async fn fetch<T: Send + 'static>(
         &self,
         handle: &SurfaceHandle,
         uri: &str,
         cancel: CancellationToken,
-    ) -> Result<ImageData> {
+        decode: fn(Vec<u8>, &str) -> Result<T>,
+    ) -> Result<T> {
         if uri.len() > 16 * 1024 {
             return Err(ImageError::InvalidUri);
         }
@@ -265,7 +266,7 @@ impl ImageResolver {
             });
             group.tracker.spawn(async move {
                 let _permit = permit;
-                resolver.fetch_inner(&handle, &uri, cancel).await
+                resolver.fetch_inner(&handle, &uri, cancel, decode).await
             })
         };
         drop(stdio);
@@ -309,19 +310,20 @@ impl ImageResolver {
         Ok(())
     }
 
-    async fn fetch_inner(
+    async fn fetch_inner<T>(
         &self,
         handle: &SurfaceHandle,
         uri: &str,
         cancel: CancellationToken,
-    ) -> Result<ImageData> {
+        decode: fn(Vec<u8>, &str) -> Result<T>,
+    ) -> Result<T> {
         let result = tokio::select! {
             biased;
             _ = cancel.cancelled() => return Err(ImageError::Cancelled),
             _ = handle.cancelled() => return Err(ImageError::Unavailable),
             result = tokio::time::timeout(IMAGE_TIMEOUT, async {
-                if let Some(id) = uri.strip_prefix("omochi://resources/") { read_resource(handle, id).await }
-                else { self.public_image(uri).await }
+                if let Some(id) = uri.strip_prefix("omochi://resources/") { read_resource(handle, id, decode).await }
+                else { self.public_asset(uri, decode).await }
             }) => result.map_err(|_| ImageError::Timeout)??,
         };
         handle
@@ -334,7 +336,16 @@ impl ImageResolver {
         Ok(result)
     }
 
+    #[cfg(test)]
     async fn public_image(&self, uri: &str) -> Result<ImageData> {
+        self.public_asset(uri, validate_image).await
+    }
+
+    async fn public_asset<T>(
+        &self,
+        uri: &str,
+        decode: fn(Vec<u8>, &str) -> Result<T>,
+    ) -> Result<T> {
         if uri.len() > 16 * 1024 {
             return Err(ImageError::InvalidUri);
         }
@@ -371,7 +382,7 @@ impl ImageResolver {
                 return Err(ImageError::Network);
             }
             let mime = response.mime.clone();
-            return validate_image(read_body(response).await?, &mime);
+            return decode(read_body(response).await?, &mime);
         }
         Err(ImageError::RedirectLimit)
     }
@@ -466,7 +477,11 @@ async fn read_body(response: HttpResponse) -> Result<Vec<u8>> {
     Ok(result)
 }
 
-async fn read_resource(handle: &SurfaceHandle, id: &str) -> Result<ImageData> {
+async fn read_resource<T>(
+    handle: &SurfaceHandle,
+    id: &str,
+    decode: fn(Vec<u8>, &str) -> Result<T>,
+) -> Result<T> {
     if id.len() != 32
         || !id
             .bytes()
@@ -508,7 +523,31 @@ async fn read_resource(handle: &SurfaceHandle, id: &str) -> Result<ImageData> {
         }
         bytes.extend_from_slice(&chunk);
     }
-    validate_image(bytes, mime)
+    decode(bytes, mime)
+}
+
+#[derive(Debug)]
+pub struct MediaData {
+    pub bytes: Vec<u8>,
+    pub mime: String,
+}
+
+/// Only hand explicitly declared audio or video to the desktop decoder.
+/// No URI, redirects or credentials are forwarded to the playback backend.
+pub fn validate_media(bytes: Vec<u8>, mime: &str) -> Result<MediaData> {
+    let mime = mime
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    if bytes.is_empty()
+        || bytes.len() > MAX_IMAGE_BYTES
+        || !(mime.starts_with("audio/") || mime.starts_with("video/"))
+    {
+        return Err(ImageError::InvalidImage);
+    }
+    Ok(MediaData { bytes, mime })
 }
 
 pub fn validate_image(bytes: Vec<u8>, mime: &str) -> Result<ImageData> {
@@ -633,6 +672,44 @@ pub(crate) mod tests {
             },
             https,
         )
+    }
+
+    #[cfg(feature = "browser")]
+    pub(crate) fn media_resolver() -> ImageResolver {
+        scripted(vec![response(vec![1, 2, 3], "audio/wav", "")], vec![]).0
+    }
+    #[tokio::test]
+    async fn desktop_media_uses_scoped_limits_and_requires_declared_media() {
+        let (resolver, network) = scripted(
+            vec![
+                response(vec![1, 2, 3], "audio/wav", ""),
+                response(vec![4], "text/plain", ""),
+            ],
+            vec![],
+        );
+        assert!(
+            resolver
+                .public_asset("https://127.0.0.1/video", validate_media)
+                .await
+                .is_err()
+        );
+        assert!(network.requests.lock().unwrap().is_empty());
+        assert_eq!(
+            resolver
+                .public_asset("https://example.com/clip", validate_media)
+                .await
+                .unwrap()
+                .bytes,
+            [1, 2, 3]
+        );
+        assert!(
+            resolver
+                .public_asset("https://example.com/bad", validate_media)
+                .await
+                .is_err()
+        );
+        assert!(validate_media(vec![0; MAX_IMAGE_BYTES + 1], "video/webm").is_err());
+        assert!(validate_media(vec![1], "video/webm; codecs=vp9").is_ok());
     }
 
     #[test]

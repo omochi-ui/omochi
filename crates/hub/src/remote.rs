@@ -153,7 +153,7 @@ impl Hub {
                     hub.peer_names
                         .lock()
                         .await
-                        .insert(id.clone(), peer.peer.name.clone());
+                        .insert(id.clone(), crate::PeerName::new(&peer.peer.name));
                     status
                         .lock()
                         .await
@@ -177,7 +177,7 @@ impl Hub {
                 hub.peer_names
                     .lock()
                     .await
-                    .insert(id.clone(), peer.peer.name.clone());
+                    .insert(id.clone(), crate::PeerName::new(&peer.peer.name));
                 let stop = hub.stop.child_token();
                 let token = stop.clone();
                 let hub = hub.clone();

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:genui/genui.dart';
+import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:omochi_mobile/src/hub_session.dart';
 import 'package:omochi_mobile/src/models.dart';
 
@@ -235,7 +235,7 @@ void main() {
               children: [
                 for (final id in ['a', 'b'])
                   Expanded(
-                    child: Surface(surfaceContext: hub.contextForSurface(id)),
+                    child: A2uiSurface(surface: hub.contextForSurface(id)),
                   ),
               ],
             ),

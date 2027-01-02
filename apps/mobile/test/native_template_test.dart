@@ -1,13 +1,12 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' show TextField;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:genui/genui.dart';
 import 'package:omochi_mobile/src/models.dart';
 
 import 'native_layout_test.dart' show LayoutFixture;
 import 'support/renderer_fixture.dart';
 
 void main() {
-  for (final axis in ['Column', 'Row']) {
+  for (final axis in ['Column', 'Row', 'List']) {
     for (final key in <String?>['a/b', 'a~b', 'a~1b', 'a~/b', null]) {
       testWidgets(
         '$axis template preserves bindings and edits for ${key ?? 'list index'}',
@@ -64,10 +63,7 @@ void main() {
           await tester.pumpAndSettle();
           final edited = {...row, 'value': 'Edited'};
           expect(
-            fixture.hub
-                .contextForSurface(counterId)
-                .dataModel
-                .getValue<Object?>(DataPath('/rows')),
+            fixture.hub.contextForSurface(counterId).dataModel.get('/rows'),
             rows(edited),
           );
           await tester.tap(find.text('Select row'));

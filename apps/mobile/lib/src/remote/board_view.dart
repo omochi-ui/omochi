@@ -17,7 +17,7 @@ class BoardView extends StatefulWidget {
   });
   final RemoteBoard board;
   final HubSession session;
-  final BoardsRepository repository;
+  final BoardStorage repository;
   @override
   State<BoardView> createState() => _BoardViewState();
 }

@@ -1,6 +1,7 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide TextField;
+import 'package:material_ui/material_ui.dart' show TextField;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:genui/genui.dart';
+import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:omochi_mobile/src/hub_session.dart';
 import 'package:omochi_mobile/src/models.dart';
 
@@ -61,9 +62,9 @@ class LayoutFixture {
                 height: height,
                 child: ListenableBuilder(
                   listenable: hub,
-                  builder: (_, _) => Surface(
-                    key: ValueKey(hub.contextForSurface(counterId).surfaceId),
-                    surfaceContext: hub.contextForSurface(counterId),
+                  builder: (_, _) => A2uiSurface(
+                    key: ValueKey(hub.contextForSurface(counterId).id),
+                    surface: hub.contextForSurface(counterId),
                   ),
                 ),
               ),

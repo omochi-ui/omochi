@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:genui/genui.dart';
+import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:omochi_mobile/src/app.dart';
 import 'package:omochi_mobile/src/hub_session.dart';
 import 'package:omochi_mobile/src/messages.dart';
@@ -289,7 +289,7 @@ void main() {
     final oldClick = tester
         .widget<ButtonStyleButton>(
           find.descendant(
-            of: find.byType(Surface),
+            of: find.byType(A2uiSurface),
             matching: find.byWidgetPredicate((w) => w is ButtonStyleButton),
           ),
         )
@@ -334,8 +334,8 @@ void main() {
     });
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(tester.getSize(find.byType(Surface)).height, greaterThan(0));
-    expect(tester.getSize(find.byType(Surface)).height.isFinite, isTrue);
+    expect(tester.getSize(find.byType(A2uiSurface)).height, greaterThan(0));
+    expect(tester.getSize(find.byType(A2uiSurface)).height.isFinite, isTrue);
     await tester.binding.setSurfaceSize(const Size(400, 700));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpAndSettle();
@@ -390,9 +390,9 @@ void main() {
             body: Center(
               child: ListenableBuilder(
                 listenable: hub,
-                builder: (_, _) => Surface(
-                  key: ValueKey(hub.contextForSurface(counterId).surfaceId),
-                  surfaceContext: hub.contextForSurface(counterId),
+                builder: (_, _) => A2uiSurface(
+                  key: ValueKey(hub.contextForSurface(counterId).id),
+                  surface: hub.contextForSurface(counterId),
                 ),
               ),
             ),

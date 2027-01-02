@@ -35,6 +35,7 @@ class RemoteClient extends HubClient {
   bool _disposed = false, _closed = false, _suspended = false;
   final Map<String, _RemoteSurface> _surfaces = {};
   RemoteWelcome? welcome;
+  bool _supportsMedia = false;
   RemoteConnectionState state = RemoteConnectionState.disconnected;
   @override
   String? get identity => null;
@@ -120,6 +121,11 @@ class RemoteClient extends HubClient {
     _emit();
     final value = await _connection.connect(source, invitation: invitation);
     if (_closed || _suspended || epoch != _epoch) return;
+    // Probe on an authenticated RPC stream. Keep the strict welcome wire
+    // format compatible with existing owners and shared boards.
+    final capabilities = await _connection.rpc({'op': 'ping'});
+    if (_closed || _suspended || epoch != _epoch) return;
+    _supportsMedia = capabilities['media'] == true;
     welcome = value;
     services = value.services;
     state = RemoteConnectionState.connected;
@@ -244,7 +250,9 @@ class RemoteClient extends HubClient {
           if (message.containsKey('deleteSurface')) {
             _surfaces.remove(id);
           } else {
-            _surfaces[id] = _RemoteSurface(this, id, frame.lease!, epoch);
+            _surfaces[id] = _supportsMedia
+                ? _RemoteMediaSurface(this, id, frame.lease!, epoch)
+                : _RemoteSurface(this, id, frame.lease!, epoch);
           }
           try {
             onMessage(message); // ACK only after synchronous application.
@@ -355,15 +363,25 @@ class _RemoteSurface implements GatewaySurface {
   }
 
   @override
-  GatewayImageRequest image(String uri) {
+  GatewayImageRequest image(String uri) => _resource(uri, media: false);
+
+  GatewayImageRequest _resource(String uri, {required bool media}) {
     check();
-    return client._connection.image(
+    return client._connection.resource(
       lease,
       uri,
       () =>
           client._closed ||
           epoch != client._epoch ||
           client._surfaces[surfaceId]?.lease != lease,
+      media: media,
     );
   }
+}
+
+class _RemoteMediaSurface extends _RemoteSurface
+    implements GatewayMediaSurface {
+  _RemoteMediaSurface(super.client, super.surfaceId, super.lease, super.epoch);
+  @override
+  GatewayImageRequest media(String uri) => _resource(uri, media: true);
 }

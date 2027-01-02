@@ -2,6 +2,8 @@
   {"name":"same position","before":[{"id":"X"}],"after":[{"id":"X"}],"expected":"draft"},
   {"name":"index to key","before":[{"id":"X"}],"after":{"0":{"id":"X"}},"expected":"initial"},
   {"name":"key to index","before":{"0":{"id":"X"}},"after":[{"id":"X"}],"expected":"initial"},
+  {"name":"named null row child","before":{"A":null},"path":"/groups/A/n","after":1,"expected":"draft"},
+  {"name":"named null row id","before":{"A":null},"path":"/groups/A/id","after":"A","expected":"draft"},
   {"name":"first named ID next to a surviving row","before":{"A":null,"B":{}},"path":"/groups/A/id","after":"A","expected":"draft"},
   {"name":"array vacancy becomes a named row","before":[null],"after":{"0":null},"expected":"initial"},
   {"name":"populated slot","before":[null],"after":[{}],"expected":"initial"},

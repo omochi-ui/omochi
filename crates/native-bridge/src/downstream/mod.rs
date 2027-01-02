@@ -64,7 +64,7 @@ impl Client {
         let image_request = matches!(
             &request,
             Command::Rpc {
-                value: Rpc::Image { .. }
+                value: Rpc::Image { .. } | Rpc::Media { .. }
             }
         );
         let result = tokio::select! {
@@ -131,8 +131,8 @@ impl Client {
                     .clone()
                     .ok_or(Fault::SourceUnavailable)?;
                 active.state.lock().await.authorize(&value)?;
-                if matches!(value, Rpc::Image { .. }) {
-                    active.image(value).await
+                if value.resource_lease().is_some() {
+                    active.resource(value).await
                 } else {
                     active.rpc(value).await
                 }

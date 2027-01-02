@@ -23,7 +23,12 @@ abstract interface class RemoteTransport {
   Future<RemoteWelcome> connect(RemoteSource source, {String? invitation});
   Future<RemoteFrame> next({String? ack});
   Future<Json> rpc(Json value);
-  GatewayImageRequest image(String lease, String uri, bool Function() expired);
+  GatewayImageRequest resource(
+    String lease,
+    String uri,
+    bool Function() expired, {
+    required bool media,
+  });
   Future<void> disconnect();
   Future<void> close();
 }
@@ -156,13 +161,18 @@ class _NativeRemoteTransport implements RemoteTransport {
   }
 
   @override
-  GatewayImageRequest image(String lease, String uri, bool Function() expired) {
+  GatewayImageRequest resource(
+    String lease,
+    String uri,
+    bool Function() expired, {
+    required bool media,
+  }) {
     var cancelled = false;
     final call = bridge.call({
       'op': 'remote',
       'request': {
         'method': 'rpc',
-        'value': {'op': 'image', 'lease': lease, 'uri': uri},
+        'value': {'op': media ? 'media' : 'image', 'lease': lease, 'uri': uri},
       },
     });
     final Future<Uint8List> result = call.result.then(

@@ -193,7 +193,7 @@ impl SessionState {
             Rpc::Ping {} => Ok(()),
             Rpc::Control { .. } if self.mode == Mode::Owner => Ok(()),
             Rpc::Layout { .. } if self.permissions.edit_layout => Ok(()),
-            Rpc::Action { lease, .. } | Rpc::Image { lease, .. } => {
+            Rpc::Action { lease, .. } | Rpc::Image { lease, .. } | Rpc::Media { lease, .. } => {
                 if !self.leases.values().any(|v| v == lease) {
                     return Err(Fault::ScopeExpired);
                 }
