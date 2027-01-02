@@ -1,5 +1,6 @@
 {
-  "sliderTick":{"min":100,"max":101,"steps":10,"valid":100.1,"invalid":100.15},
+  "sliderTicks":[{"min":100,"max":101,"steps":10,"valid":100.1,"invalid":100.15},
+    {"min":1000000000000000,"max":1000000000000002,"steps":1,"valid":1000000000000002,"invalid":1000000000000001}],
   "numericInput": {"invalid":["1e","+12"," 12 "],"valid":"1e2"},
   "surface": {
     "components": [

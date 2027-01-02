@@ -664,7 +664,11 @@ test('an evaluated literal does not read an unrelated invalid slider', async (t)
     },
   ]);
   await view.settle();
-  await view.submit('Cancel');
+  view.container.querySelector('button')!.click();
+  await Promise.resolve();
+  expect(view.sent).toMatchObject([
+    { action: { context: { input: 'Cancel' } } },
+  ]);
 });
 
 const controls = JSON.parse(
@@ -677,21 +681,22 @@ const controls = JSON.parse(
   ),
 );
 
-for (const key of ['valid', 'invalid']) {
-  test(`slider tick at a nonzero minimum is ${key}`, async (t) => {
-    const { min, max, steps, ...values } = controls.sliderTick;
-    const view = fieldView(values[key], {
-      component: 'Slider',
-      min,
-      max,
-      steps,
+for (const tick of controls.sliderTicks) {
+  for (const key of ['valid', 'invalid']) {
+    test(`slider tick at minimum ${tick.min} is ${key}`, async (t) => {
+      const { min, max, steps, ...values } = tick;
+      const view = fieldView(values[key], {
+        component: 'Slider',
+        min,
+        max,
+        steps,
+      });
+      t.after(view.dispose);
+      await view.settle();
+      await view.submit(values[key], key === 'invalid');
     });
-    t.after(view.dispose);
-    await view.settle();
-    await view.submit(values[key], key === 'invalid');
-  });
+  }
 }
-
 test('a slider draft must fit its new range at submit time', async (t) => {
   const slider = { component: 'Slider', min: 0, max: 100 };
   const view = fieldView(10, slider);

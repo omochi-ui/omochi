@@ -1266,7 +1266,9 @@ class FormDrafts {
         if (!position.isFinite) return false;
         final tick = lower + position.round() / steps * (upper - lower);
         final scale = lower.abs() > upper.abs() ? lower.abs() : upper.abs();
-        return (value - tick).abs() <= 1.7763568394002505e-15 * scale;
+        final error = (value - tick).abs();
+        return error <= 1.7763568394002505e-15 * scale &&
+            error <= (upper - lower) / steps * 1e-6;
       }
       if (!resolvedBounds(props, min, max)) {
         return false;
