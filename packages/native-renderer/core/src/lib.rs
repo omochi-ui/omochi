@@ -230,7 +230,7 @@ impl Panel {
                     confirmed,
                     snapshot.data_model(id).unwrap_or(&empty),
                     body,
-                    s.mounted_rows(),
+                    &s.displayed_owners(),
                     s.local_ownerships(),
                 )?;
                 let changed = reset.revokes_identity;
@@ -253,7 +253,7 @@ impl Panel {
                 &old.drafts,
                 None,
                 &mut reset,
-                old.mounted_rows(),
+                &old.displayed_owners(),
             )?);
         }
         let removed = invalidation.removed_map_key.as_deref();
@@ -528,12 +528,13 @@ impl PanelHandle {
                     &s.drafts,
                     Some(path),
                     &mut reset,
-                    s.mounted_rows(),
+                    &s.displayed_owners(),
                 )?;
-                s.retain_local(&mut local, &drafts, confirmed, &reset, record);
+
                 if !views.is_empty() || s.revokes_callbacks(&reset) {
                     generation = state.next_generation;
                 }
+                s.retain_local(&mut local, &drafts, confirmed, &reset, record);
                 reset.extend(views);
             }
         } else {
@@ -542,7 +543,11 @@ impl PanelHandle {
                 tree::LocalEdit {
                     component: id.clone(),
                     value,
-                    ownership: drafts.ownership(confirmed, s.input_scopes(key)),
+                    ownership: drafts.ownership(
+                        confirmed,
+                        &drafts.compose(confirmed.clone())?,
+                        s.input_scopes(key),
+                    ),
                 },
             );
         }

@@ -254,7 +254,7 @@ impl Surface {
                 &previous.drafts,
                 None,
                 reset,
-                previous.mounted_rows(),
+                &previous.displayed_owners(),
             )?;
             previous.retain_local(
                 &mut self.local,
@@ -295,6 +295,18 @@ impl Surface {
                             .rsplit_once('/')
                             .is_some_and(|(parent, _)| parent == rows))
             })
+    }
+
+    pub fn displayed_owners(&self) -> crate::drafts::DisplayedOwners<'_> {
+        crate::drafts::DisplayedOwners {
+            rows: self.mounted_rows().collect(),
+            targets: self
+                .mounts
+                .targets
+                .values()
+                .filter_map(|target| target.path.as_deref())
+                .collect(),
+        }
     }
 
     pub fn mounted_rows(&self) -> impl Iterator<Item = &str> + Clone {
@@ -688,7 +700,16 @@ impl Builder<'_> {
         {
             node.props["accessibility"]["live"] = live.clone();
         }
-        if let Some(edit) = self.local.get(&key) {
+        if let Some(edit) = self.local.get(&key)
+            && !self.drafts.hidden_owner(
+                None,
+                &edit.ownership,
+                std::iter::once(scope)
+                    .chain(enclosing_templates(&self.templates, &key).map(|t| t.scope.as_str())),
+                self.confirmed.unwrap_or(&Value::Null),
+                |path| self.model.and_then(|model| model.pointer(path)),
+            )
+        {
             node.props["value"] = edit.value.clone();
         }
         for field in ["url", "posterUrl"] {

@@ -237,8 +237,11 @@ ID. For anonymous rows preserve siblings across leaf patches. If an
 update makes two anonymous records identical, invalidate edits on both.
 Check for collisions in the confirmed model and after recomposing the
 displayed model. This includes drafts that become visible or are withdrawn
-after a write, a template rebind, or a partial reconnect restore. Always use
-the full confirmed row to check a reconnect. A map key identifies its
+after a write, a template rebind, or a partial reconnect restore. Compare
+the displayed owners before and after each transition. A scalar row belongs
+to its displayed value. Capture temporary IDs only while visible, and
+cancel unfinished interactions if any enclosing record on the input path
+changes identity. On reconnect also check the full confirmed row. A map key identifies its
 row. A child write that populates a null map value preserves that key's
 owner, including a hidden template registered from the row. A child write
 that fills a vacant array position retires the prior row's external

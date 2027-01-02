@@ -166,6 +166,12 @@ impl RecordChange {
     }
 }
 
+#[derive(Default)]
+pub(super) struct DisplayedOwners<'a> {
+    pub rows: Vec<&'a str>,
+    pub targets: Vec<&'a str>,
+}
+
 impl Ownership {
     pub fn replaced_record<'a>(&self, record: Option<&'a RecordChange>) -> Option<&'a str> {
         record
@@ -200,12 +206,14 @@ impl Ownership {
         &self,
         target: &str,
         mut scopes: impl Iterator<Item = &'a str>,
-        path: &str,
+        dependency: Option<&str>,
         affected: &str,
         reset: &BTreeSet<String>,
     ) -> bool {
         let replaced = |key: &str| covers(affected, key) || invalidated(reset, key);
-        self.local_ids.contains(path) || replaced(target) || scopes.any(replaced)
+        dependency.is_some_and(|path| self.local_ids.contains(path))
+            || replaced(target)
+            || scopes.any(replaced)
     }
 }
 
@@ -541,6 +549,7 @@ impl Drafts {
                 .unwrap_or_else(|| {
                     self.field_ownership(
                         confirmed,
+                        model.unwrap_or(confirmed),
                         &binding.scope,
                         &binding.templates,
                         &binding.path,
@@ -631,13 +640,30 @@ impl Drafts {
         confirmed: &Value,
         displayed: impl Fn(&str) -> Option<&'a Value>,
     ) -> bool {
+        self.hidden_owner(
+            Some(key),
+            &edit.ownership,
+            edit.scopes(),
+            confirmed,
+            displayed,
+        )
+    }
+
+    pub fn hidden_owner<'a, 'b>(
+        &self,
+        key: Option<&str>,
+        owner: &Ownership,
+        scopes: impl Iterator<Item = &'b str>,
+        confirmed: &Value,
+        displayed: impl Fn(&str) -> Option<&'a Value>,
+    ) -> bool {
         let loses_record = |record: &str, owns_row: bool| {
             let identity = format!("{record}/id");
             let latest = id(displayed(&identity));
-            if covers(key, &identity) {
+            if key.is_some_and(|key| covers(key, &identity)) {
                 return false;
             }
-            if edit.ownership.local_ids.contains(&identity) {
+            if owner.local_ids.contains(&identity) {
                 return !optional_equal(id(self.current(confirmed, &identity)), latest);
             }
             if optional_equal(id(confirmed.pointer(&identity)), latest) {
@@ -653,12 +679,12 @@ impl Drafts {
                 return false;
             }
             RecordChange::at(confirmed, &identity, latest.is_some())
-                .is_some_and(|change| !change.keeps_map(|path| edit.ownership.maps.contains(path)))
+                .is_some_and(|change| !change.keeps_map(|path| owner.maps.contains(path)))
         };
-        edit.scopes()
+        scopes
             .flat_map(prefixes)
             .any(|record| loses_record(record, true))
-            || prefixes(key).any(|record| loses_record(record, false))
+            || key.is_some_and(|key| prefixes(key).any(|record| loses_record(record, false)))
     }
 
     pub fn compose(&self, confirmed: Value) -> Result<Value, String> {
@@ -807,11 +833,16 @@ impl Drafts {
     fn field_ownership(
         &self,
         confirmed: &Value,
+        displayed: &Value,
         scope: &str,
         templates: &[Template],
         path: &str,
     ) -> Ownership {
-        let mut ownership = self.ownership(confirmed, owning_rows(scope, templates).chain([path]));
+        let mut ownership = self.ownership(
+            confirmed,
+            displayed,
+            owning_rows(scope, templates).chain([path]),
+        );
         ownership.local_ids.remove(path);
         ownership
     }
@@ -819,6 +850,7 @@ impl Drafts {
     pub fn ownership<'a>(
         &self,
         confirmed: &Value,
+        displayed: &Value,
         owners: impl Iterator<Item = &'a str>,
     ) -> Ownership {
         let mut ownership = Ownership::default();
@@ -842,10 +874,7 @@ impl Drafts {
                     ownership.maps.insert(record.to_owned());
                 } else if self.record_id(record) {
                     let path = format!("{record}/id");
-                    if !optional_equal(
-                        id(confirmed.pointer(&path)),
-                        id(self.current(confirmed, &path)),
-                    ) {
+                    if !optional_equal(id(confirmed.pointer(&path)), id(displayed.pointer(&path))) {
                         ownership.local_ids.insert(path);
                     }
                 }
@@ -1054,6 +1083,7 @@ impl Drafts {
         &mut self,
         confirmed: &Value,
         displayed: &Value,
+        mounted: &DisplayedOwners<'_>,
         writes: impl IntoIterator<Item = &'a str>,
         maps: &BTreeSet<&'a str>,
         own_write: Option<&str>,
@@ -1068,23 +1098,23 @@ impl Drafts {
                     .map(str::to_owned)
             })
             .collect();
-        let ids: BTreeSet<_> = writes
+        // A whole collection can mask every descendant ID. Inspect the
+        // records on the actual input paths, including standalone bindings.
+        let ids: BTreeSet<_> = mounted
+            .targets
             .iter()
-            .filter_map(|path| {
-                if path.ends_with("/id") {
-                    return Some((*path).to_owned());
-                }
-                // A draft for the whole record can hide its confirmed ID.
-                let identity = format!("{path}/id");
-                (id(displayed.pointer(&identity)).is_some()
-                    || id(confirmed.pointer(&identity)).is_some())
-                .then_some(identity)
-            })
+            .chain(&mounted.rows)
+            .flat_map(|path| prefixes(path))
+            .filter(|record| self.record_id(record))
+            .map(|record| format!("{record}/id"))
+            .chain(
+                writes
+                    .iter()
+                    .filter(|path| path.ends_with("/id"))
+                    .map(|path| path.to_string()),
+            )
             .collect();
         let mut view_records = BTreeSet::new();
-        if arrays.is_empty() && ids.is_empty() {
-            return Ok(view_records);
-        }
         loop {
             let projected = self.compose(confirmed.clone())?;
             for path in &ids {
@@ -1104,10 +1134,30 @@ impl Drafts {
                 arrays.iter().map(String::as_str),
                 maps,
             );
-            if ambiguous.is_empty() {
+            // An edit may stay in the draft set while its value disappears
+            // or returns. Scalar rows are owned by their displayed value.
+            let replaced: BTreeSet<_> = self
+                .owner_rows()
+                .chain(mounted.rows.iter().copied())
+                .filter(|row| {
+                    displayed.pointer(row).is_some_and(|old| !old.is_null())
+                        && replaced_row_value(displayed.pointer(row), projected.pointer(row))
+                })
+                .map(str::to_owned)
+                .collect();
+            if ambiguous.is_empty() && replaced.is_empty() {
                 break;
             }
             let count = self.edits.len();
+            // A provider outside the replaced row still owns its write.
+            self.edits.retain(|key, edit| {
+                own_write == Some(key.as_str())
+                    || !edit.scopes().any(|row| invalidated(&replaced, row))
+            });
+            self.rules
+                .retain(|binding, _| !binding.scopes().any(|row| invalidated(&replaced, row)));
+            self.retire_collection_owners(&replaced);
+            reset.extend(replaced);
             self.retire_ambiguous_rows(&ambiguous, own_write);
             reset.extend(ambiguous);
             if self.edits.len() == count {
@@ -1117,14 +1167,14 @@ impl Drafts {
         Ok(view_records)
     }
 
-    pub fn settle_owners<'a>(
+    pub fn settle_owners(
         &mut self,
         confirmed: &Value,
         prior_confirmed: &Value,
         prior: &Self,
         own_write: Option<&str>,
         reset: &mut BTreeSet<String>,
-        mounted: impl Iterator<Item = &'a str> + Clone,
+        mounted: &DisplayedOwners<'_>,
     ) -> Result<BTreeSet<String>, String> {
         let displayed = prior.compose(prior_confirmed.clone())?;
         let maps: BTreeSet<_> = prior
@@ -1134,11 +1184,12 @@ impl Drafts {
             .collect();
         let mut views = BTreeSet::new();
         loop {
-            self.prune_scopes(confirmed, prior, reset, mounted.clone())?;
+            self.prune_scopes(confirmed, prior, reset, mounted.rows.iter().copied())?;
             let count = self.edits.len();
             views.extend(self.reconcile_projection(
                 confirmed,
                 &displayed,
+                mounted,
                 prior.edits.keys().map(String::as_str).chain(own_write),
                 &maps,
                 own_write,
@@ -1213,7 +1264,7 @@ impl Drafts {
             visible = overlay_model(self.compose(confirmed.clone())?, [(path.as_str(), value)])
                 .map_err(|e| e.to_string())?;
         }
-        let ownership = self.field_ownership(confirmed, scope, &templates, &path);
+        let ownership = self.field_ownership(confirmed, &before, scope, &templates, &path);
         let edit = Edit {
             value: value.clone(),
             scope: scope.to_owned(),
@@ -1279,7 +1330,7 @@ impl Drafts {
         before: &Value,
         after: &Value,
         body: &Value,
-        mounted: impl Iterator<Item = &'a str> + Clone,
+        mounted: &DisplayedOwners<'_>,
         local: impl Iterator<Item = &'a Ownership>,
     ) -> Result<(Self, Invalidation), String> {
         let path = absolute("", body["path"].as_str().unwrap_or("/"));
@@ -1370,7 +1421,7 @@ impl Drafts {
         });
         if path.is_empty() {
             if !self.edits.is_empty() {
-                next.prune_scopes(after, self, &mut reset, mounted)?;
+                next.prune_scopes(after, self, &mut reset, mounted.rows.iter().copied())?;
             }
             return Ok((
                 next,
@@ -1386,7 +1437,9 @@ impl Drafts {
             Some(self.compose(before.clone())?)
         };
         let local_rows = mounted
-            .clone()
+            .rows
+            .iter()
+            .copied()
             .filter(|row| replaces_confirmed_row(row))
             .map(str::to_owned)
             .collect();
@@ -1484,18 +1537,32 @@ impl Drafts {
                 }
             }
         }
+        let dependency = |owner: &Ownership| {
+            let confirmed_first_id = changed_record.is_some_and(|change| {
+                change.first_named_row
+                    && change.keeps_map(|key| owner.maps.contains(key))
+                    && optional_equal(id(live.pointer(&path)), id(after.pointer(&path)))
+            });
+            (!confirmed_first_id).then_some(path.as_str())
+        };
         for (key, edit) in &self.edits {
             let affected = edit.ownership.affected(&path, changed_record);
-            if edit
+            if edit.ownership.invalidated(
+                key,
+                edit.scopes(),
+                dependency(&edit.ownership),
+                affected,
+                &reset,
+            ) || edit
                 .ownership
-                .invalidated(key, edit.scopes(), &path, affected, &reset)
-                || edit
-                    .ownership
-                    .external_to_filled_row(key, &filled_vacancies)
+                .external_to_filled_row(key, &filled_vacancies)
             {
                 continue;
             }
             let mut edit = edit.clone();
+            if dependency(&edit.ownership).is_none() {
+                edit.ownership.local_ids.remove(&path);
+            }
             let confirmed = after.pointer(key);
             // Apply the patch to each edited ancestor separately. Copying
             // from the displayed model here would also confirm child drafts.
@@ -1561,7 +1628,13 @@ impl Drafts {
             let ownership = &rule.ownership;
             let affected = ownership.affected(&path, changed_record);
             if next.touches(&binding.path)
-                && !ownership.invalidated(&binding.path, binding.scopes(), &path, affected, &reset)
+                && !ownership.invalidated(
+                    &binding.path,
+                    binding.scopes(),
+                    dependency(ownership),
+                    affected,
+                    &reset,
+                )
                 && !ownership.external_to_filled_row(&binding.path, &filled_vacancies)
             {
                 next.rules.insert(binding.clone(), rule.clone());
@@ -1573,7 +1646,7 @@ impl Drafts {
         });
         loop {
             if next.edits.len() < pruned_at {
-                next.prune_scopes(after, self, &mut reset, mounted.clone())?;
+                next.prune_scopes(after, self, &mut reset, mounted.rows.iter().copied())?;
                 pruned_at = next.edits.len();
             }
             // An ID can reactivate an edit at another target without
@@ -1589,6 +1662,7 @@ impl Drafts {
             view_records.extend(next.reconcile_projection(
                 after,
                 &live,
+                mounted,
                 std::iter::once(path.as_str()).chain(writes),
                 &edited_maps,
                 None,
@@ -1684,7 +1758,7 @@ mod tests {
                 &before,
                 &after,
                 &json!({"path":"/id","value":1.0}),
-                std::iter::empty(),
+                &DisplayedOwners::default(),
                 std::iter::empty(),
             )
             .unwrap();
@@ -1720,7 +1794,7 @@ mod tests {
                 &before,
                 &before,
                 &json!({"path":"/items/1/id","value":null}),
-                std::iter::empty(),
+                &DisplayedOwners::default(),
                 std::iter::empty(),
             )
             .unwrap();
@@ -1747,7 +1821,7 @@ mod tests {
                 &before,
                 &before,
                 &json!({"path":"/a/0/name","value":null}),
-                std::iter::empty(),
+                &DisplayedOwners::default(),
                 std::iter::empty(),
             )
             .unwrap();
@@ -1786,7 +1860,10 @@ mod tests {
                     &before,
                     &after,
                     &json!({"path":"/groups/0/id","value":"B"}),
-                    ["/choices/0"].into_iter(),
+                    &DisplayedOwners {
+                        rows: vec!["/choices/0"],
+                        ..Default::default()
+                    },
                     std::iter::empty(),
                 )
                 .unwrap();

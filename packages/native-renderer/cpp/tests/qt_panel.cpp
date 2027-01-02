@@ -113,7 +113,7 @@ static void check_deleted_row_cancels_checkbox_press() {
 }
 
 static void check_restored_id_cancels_checkbox_press(bool indirect,
-                                                     bool whole_row) {
+                                                     bool whole_row, bool collection = false) {
   omochi::Panel panel;
   panel.apply(R"({
     "version":"1.0","createSurface":{"surfaceId":"main",
@@ -134,7 +134,12 @@ static void check_restored_id_cancels_checkbox_press(bool indirect,
       {"id":"root","component":"Column","children":["orders","flag","save"]}
     ]}})");
   }
-  if (whole_row) {
+  if (collection) {
+    panel.apply(
+        R"({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
+      {"id":"identity","component":"TextField","label":"ID","value":{"@path":"/groups"}}
+    ]}})");
+  } else if (whole_row) {
     panel.apply(
         R"({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
       {"id":"identity","component":"TextField","label":"ID","value":{"@path":"/groups/0"}}
@@ -391,6 +396,7 @@ int main(int argc, char **argv) {
     check_restored_id_cancels_checkbox_press(false, false);
     check_restored_id_cancels_checkbox_press(true, false);
     check_restored_id_cancels_checkbox_press(true, true);
+    check_restored_id_cancels_checkbox_press(true, false, true);
     check_slider_steps();
     check_daily_time_limit();
     check_date_confirmation();

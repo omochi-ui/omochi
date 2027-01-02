@@ -1796,7 +1796,7 @@ fn rolling_back_an_id_from_another_list_discards_only_its_dependents() {
     panel.edit("main", "name", json!("for B")).unwrap();
     panel.edit("main", "late", json!("for B")).unwrap();
     panel.apply(&patch("/orders/0/progress", json!(1))).unwrap();
-    assert_eq!(locals(&panel), json!(["for A", "for B"]));
+    assert_eq!(locals(&panel), json!(["initial", "for B"]));
     assert_eq!(
         save(&panel),
         json!({"group":{"id":"B","name":"for B"},"note":"original"})
@@ -2598,5 +2598,56 @@ fn reactivating_a_draft_rechecks_its_visible_siblings() {
         if sibling == "D" {
             assert_eq!(action(&panel)["groups"], json!([{"name":"C"},{"name":"D"}]));
         }
+    }
+}
+
+#[test]
+fn displayed_rows_own_edits_when_a_provider_is_hidden_or_restored() {
+    for (initial, target, temporary) in [
+        (json!(["Red"]), "/choices/0", "Blue"),
+        (json!([{"id":"A"}]), "/choices/0/id", "B"),
+        (json!({"A":null}), "/choices/A/id", "X"),
+    ] {
+        let mut panel = Panel::default();
+        panel.apply(&json!({"version":"1.0","createSurface":{
+            "surfaceId":"main","catalogId":BASIC_CATALOG,
+            "dataModel":{"choices":initial,"flags":[{"id":"X"}],"boxes":[{}],"selection":"original"},
+            "components":[
+                {"id":"root","component":"Column","children":["flags","choices","boxes","save"]},
+                {"id":"flags","component":"List","children":{"path":"/flags","componentId":"provider"}},
+                {"id":"boxes","component":"List","children":{"path":"/boxes","componentId":"identity"}},
+                {"id":"identity","component":"TextField","label":"ID","value":{"@path":"/flags/0/id"}},
+                {"id":"choices","component":"List","children":{"path":"/choices","componentId":"row"}},
+                {"id":"row","component":"Column","children":if initial.is_object(){json!(["provider","field"])}else{json!(["field"])}},
+                {"id":"provider","component":"TextField","label":"First","value":{"@path":target}},
+                {"id":"field","component":"TextField","label":"Selection","value":{"@path":"/selection"}},
+                {"id":"save","component":"Button","child":"label","action":{"event":{"name":"save","context":{
+                    "input":{"@path":"/selection"},"choices":{"@path":"/choices"}}}}},
+                {"id":"label","component":"Text","text":"Save"}
+            ]
+        }})).unwrap();
+        let action = |p: &Panel| p.action("main", "save").unwrap()["action"]["context"].clone();
+        if initial.is_object() {
+            let key = panel.tree("main").unwrap().children[1].children[0].children[0]
+                .key
+                .clone();
+            panel.edit_instance("main", &key, json!(temporary)).unwrap();
+            panel.edit("main", "field", json!("memo")).unwrap();
+            panel.apply(&patch(target, json!(temporary))).unwrap();
+            assert_eq!(action(&panel)["input"], "memo");
+            continue;
+        }
+        panel.edit("main", "provider", json!(temporary)).unwrap();
+        if initial[0].is_string() {
+            panel.edit("main", "field", json!("for Blue")).unwrap();
+        }
+        panel.edit("main", "identity", json!("Y")).unwrap();
+        assert_eq!(action(&panel)["choices"], initial);
+        assert_eq!(action(&panel)["input"], "original");
+        panel.edit("main", "field", json!("draft")).unwrap();
+        assert_eq!(action(&panel)["input"], "draft");
+        panel.apply(&patch("/flags/0/id", json!("X"))).unwrap();
+        assert_eq!(action(&panel)["input"], "original");
+        assert_ne!(action(&panel)["choices"], initial);
     }
 }
