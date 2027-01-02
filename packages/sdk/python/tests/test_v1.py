@@ -1599,7 +1599,10 @@ class WireTests(unittest.TestCase):
             standalone.render(screen(step))
         with self.assertRaisesRegex(DeclarationError, history["error"]):
             standalone.render(screen(history["next"]))
+        with self.assertRaisesRegex(DeclarationError, history["error"]):
+            standalone.render(screen(history["display"]))
         self.assertEqual(standalone.render(screen(history["history"][-1])), [])
+        standalone.render(screen(history["static"]))
 
         for unsafe in (True, False):
             runtime = Reconciler(version="1.0")

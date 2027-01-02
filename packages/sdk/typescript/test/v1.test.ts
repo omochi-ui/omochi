@@ -1744,7 +1744,12 @@ test('drafts survive loading screens and each intermediate row update', () => {
     () => standalone.render(screen(history.next)),
     rejects(history.error),
   );
+  assert.throws(
+    () => standalone.render(screen(history.display)),
+    rejects(history.error),
+  );
   assert.deepEqual(standalone.render(screen(history.history.at(-1))), []);
+  standalone.render(screen(history.static));
   for (const unsafe of [true, false]) {
     const runtime = new Reconciler([], '1.0');
     const before = {

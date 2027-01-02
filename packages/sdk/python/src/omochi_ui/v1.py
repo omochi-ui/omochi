@@ -1332,7 +1332,10 @@ def properties(
                         }
                     scope.hinted_checks.append(projected)
             on_press = (
-                (catalog == BASIC_V1 and site == "Button.action.event.context.*")
+                (
+                    catalog == BASIC_V1
+                    and site in ("Text.text", "Button.action.event.context.*")
+                )
                 or action
                 or in_action(".event.userMessage")
             )

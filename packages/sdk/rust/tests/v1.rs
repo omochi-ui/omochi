@@ -1361,6 +1361,14 @@ fn draft_delivery() {
             .unwrap()
             .is_empty()
     );
+    assert!(
+        standalone
+            .render(screen(&history["display"]))
+            .unwrap_err()
+            .to_string()
+            .contains(history["error"].as_str().unwrap())
+    );
+    standalone.render(screen(&history["static"])).unwrap();
     for unsafe_order in [true, false] {
         let mut runtime = Reconciler::with_version([], WireVersion::V1);
         let root = &cases["views"]["nested"]["root"];

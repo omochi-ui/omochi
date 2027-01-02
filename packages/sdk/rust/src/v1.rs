@@ -599,7 +599,8 @@ fn encode(
         let encoded = expression(
             value,
             scope,
-            (catalog == BASIC_V1 && site == "Button.action.event.context.*")
+            (catalog == BASIC_V1
+                && matches!(site.as_str(), "Text.text" | "Button.action.event.context.*"))
                 || action
                 || in_action(".event.userMessage"),
         );
