@@ -129,7 +129,9 @@ export function flatten(
         throw new DeclarationError('invalid slot parent');
       const next: JsonObject | JsonValue[] =
         existing !== null && typeof existing === 'object'
-          ? existing
+          ? Array.isArray(existing)
+            ? [...existing]
+            : { ...existing }
           : isIndex(nextPart)
             ? []
             : {};
@@ -168,8 +170,15 @@ export function flatten(
     for (const slot of node.slots ?? []) {
       validateSlot(slot);
       const ids = slot.nodes.map(visit);
-      if (modern && slot.kind !== 'template')
-        for (const id of ids) scope.children.push(id);
+      if (modern) {
+        const template =
+          slot.kind === 'template' ||
+          (slot.path === '/children/componentId' &&
+            ['List', 'Column', 'Row'].includes(node.component) &&
+            [BASIC_CATALOG.id, v1.BASIC_V1].includes(catalogId));
+        const edges = template ? scope.templates : scope.children;
+        for (const id of ids) edges.push(id);
+      }
       if (slot.kind === 'single') {
         setPointer(value, slot.path, ids[0]!);
       } else if (slot.kind === 'template') {

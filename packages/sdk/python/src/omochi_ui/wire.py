@@ -115,6 +115,8 @@ def flatten(
                 current[key] = value
             elif current[key] is None:
                 current[key] = [] if is_index(parts[index + 1]) else {}
+            elif isinstance(current[key], (list, dict)):
+                current[key] = current[key].copy()
             current = current[key]
 
     scopes: dict[str, v1.IndexScope] = {}
@@ -146,8 +148,13 @@ def flatten(
         for slot in node.slots:
             slot.validate()
             ids = [visit(child) for child in slot.nodes]
-            if modern and slot.kind != "template":
-                scope.children.extend(ids)
+            if modern:
+                template = slot.kind == "template" or (
+                    slot.path == "/children/componentId"
+                    and node.component in ("List", "Column", "Row")
+                    and catalog_id in (STANDARD_CATALOG, v1.BASIC_V1)
+                )
+                (scope.templates if template else scope.children).extend(ids)
             if slot.kind == "single":
                 slot_value: Any = ids[0]
             elif slot.kind == "template":
