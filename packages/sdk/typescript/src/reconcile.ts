@@ -453,12 +453,7 @@ function inputPaths(
       const local = prefix === '/$local' || prefix.startsWith('/$local/');
       const rows =
         prefix === '/$local'
-          ? Object.fromEntries(
-              Object.entries(locals).map(([key, local]) => [
-                key,
-                local.initial,
-              ]),
-            )
+          ? locals
           : local
             ? localValue(locals, prefix)
             : lookup(data, prefix);
@@ -473,7 +468,7 @@ function inputPaths(
           const row = prefix + '/' + i;
           mount(edge, row);
         }
-      } else if (object(rows)) {
+      } else if (rows && typeof rows === 'object') {
         for (const key of Object.keys(rows)) {
           if (!key) continue;
           const segment = key.replaceAll('~', '~0').replaceAll('/', '~1');
