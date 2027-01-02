@@ -648,6 +648,25 @@ test('missing selected plural bindings block only the affected click', async (t)
   );
 });
 
+test('an evaluated literal does not read an unrelated invalid slider', async (t) => {
+  const view = fieldView(101, { component: 'Slider', max: 100 });
+  t.after(view.dispose);
+  const input = {
+    '@call': 'formatString',
+    args: { value: { '@call': 'formatString', args: { value: 'Cancel' } } },
+  };
+  view.replace([
+    {
+      id: 'save',
+      component: 'Button',
+      child: 'label',
+      action: { event: { name: 'save', context: { input } } },
+    },
+  ]);
+  await view.settle();
+  await view.submit('Cancel');
+});
+
 test('a slider draft must fit its new range at submit time', async (t) => {
   const slider = { component: 'Slider', min: 0, max: 100 };
   const view = fieldView(10, slider);
