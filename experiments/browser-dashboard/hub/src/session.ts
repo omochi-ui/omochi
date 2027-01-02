@@ -1053,6 +1053,15 @@ class BrowserSession implements LiveSession {
     bytes: number,
   ): void {
     if (!this.active(run)) throw cancelled();
+    // Keep validation on the snapshot path even for an absent delete.
+    // It consumes neither a render slot nor a delivery reservation.
+    if (
+      'deleteSurface' in message &&
+      run.snapshot!.version(surfaceId(message)) === undefined
+    ) {
+      run.snapshot!.apply(message);
+      return;
+    }
     if (
       this.renderCount >= LIMITS.renderQueueCount ||
       bytes > this.renderBytes.availableBytes
