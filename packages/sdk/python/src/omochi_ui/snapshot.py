@@ -1040,17 +1040,23 @@ def _order_template_components(
         # Prefer parents first, but revisit a choice if the remaining
         # independent definitions cannot be applied within the limit.
         remaining: list[dict[str, Any]] = []
-        unchanged: list[dict[str, Any]] = []
+        deferred: list[dict[str, Any]] = []
         for node in updates:
             previous = nodes.get(node["id"])
-            # A missing definition already counts as one occurrence.
-            # A leaf without relative bindings cannot change that traversal.
-            neutral = (
-                same_traversal(previous, node)
-                if previous is not None
-                else edges(node) == (None,) and _relative_binding_depth(node) == 0
+            # A leaf with no decrease in required depth can only tighten
+            # validation. Its strictest prefix is the final model.
+            defer = (previous is not None and same_traversal(previous, node)) or (
+                edges(node) == (None,)
+                and (
+                    previous is None
+                    or (
+                        edges(previous) == (None,)
+                        and _relative_binding_depth(previous)
+                        <= _relative_binding_depth(node)
+                    )
+                )
             )
-            (unchanged if neutral else remaining).append(node)
+            (deferred if defer else remaining).append(node)
         remaining.reverse()
         accepted: list[tuple[dict[str, Any], dict[str, Any] | None, int]] = []
 
@@ -1081,7 +1087,7 @@ def _order_template_components(
                 position += 1
                 continue
             if not probes:
-                raise cause from None
+                raise ValueError("component ordering search limit exceeded") from None
             probes -= 1
             node = remaining[position]
             key = node["id"]
@@ -1095,7 +1101,9 @@ def _order_template_components(
                 continue
             accepted.append((remaining.pop(position), previous, position))
             position = 0
-        return [node for node, _, _ in accepted] + unchanged
+        candidate.update((node["id"], node) for node in deferred)
+        _validate_template_paths(candidate, data)
+        return [node for node, _, _ in accepted] + deferred
 
 
 def _validate_basic_tree(
