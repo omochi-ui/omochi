@@ -184,7 +184,7 @@ test('slot containers and cardinalities match shared IR', () => {
     else
       assert.deepEqual(
         (render()[1]!.updateComponents as { components: JsonObject[] })
-          .components[0]!.items,
+          .components[0]![c.path.split('/')[1]!],
         c.expected,
       );
   }

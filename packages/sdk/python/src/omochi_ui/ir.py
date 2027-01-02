@@ -18,6 +18,20 @@ class Slot:
     nodes: list[Node] = field(default_factory=list)
     data_path: str | None = None
 
+    def validate(self) -> None:
+        if self.kind == "list":
+            return
+        if self.kind not in ("single", "template"):
+            raise DeclarationError(f"unknown slot kind {self.kind}")
+        if len(self.nodes) != 1:
+            raise DeclarationError(
+                f"{self.kind} slot {self.path} requires exactly one child"
+            )
+        if self.kind == "template" and not (
+            isinstance(self.data_path, str) and self.data_path
+        ):
+            raise DeclarationError(f"template slot {self.path} requires data_path")
+
     def to_dict(self) -> dict[str, Any]:
         value: dict[str, Any] = {
             "path": self.path,

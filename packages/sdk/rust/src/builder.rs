@@ -282,6 +282,7 @@ impl Ui {
             surface_id: surface_id.into(),
             catalog_id: catalog_id.into(),
             root: Node {
+ button_context:false,
                 key: "root".into(),
                 component: "Column".into(),
                 props: Map::new(),
@@ -374,6 +375,7 @@ impl Ui {
         key: Option<String>,
     ) -> Result<usize> {
         let node = Node {
+            button_context: false,
             key: self.resolve_key(key)?,
             component: component.into(),
             props,
@@ -558,6 +560,7 @@ impl Ui {
         let mut props = json!({ "action": { "event": { "name": action.action, "context": { "input": action.input } } } }).as_object().unwrap().clone();
         optional(&mut props, "variant", options.variant);
         self.target_mut().push(Node {
+            button_context: true,
             key,
             component: "Button".into(),
             props,
@@ -565,6 +568,7 @@ impl Ui {
                 path: "/child".into(),
                 kind: "single".into(),
                 nodes: vec![Node {
+                    button_context: false,
                     key: label_key,
                     component: "Text".into(),
                     props: json!({ "text": label.into() }).as_object().unwrap().clone(),
