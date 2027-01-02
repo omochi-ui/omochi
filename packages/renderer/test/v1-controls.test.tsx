@@ -3250,8 +3250,9 @@ test('a partial clock blocks Save until completed or invalidated by its owner', 
   expect(view.field('time').value).toBe('14:20');
   await view.submit('2026-12-21T14:20:35Z');
 });
-for (const mode of ['scalar', 'partial', 'named']) {
+for (const mode of ['scalar', 'partial', 'named', 'vacant']) {
   test(`compare displayed owners on projection changes (${mode})`, async (t) => {
+    const vacant = mode === 'vacant';
     const named = mode === 'named';
     const partial = mode === 'partial';
     const view = fieldView(
@@ -3264,7 +3265,13 @@ for (const mode of ['scalar', 'partial', 'named']) {
       {
         groups: [{ id: 'A' }],
         flags: [{ id: 'X' }],
-        choices: named ? { A: null } : partial ? [{ id: 'B' }] : ['Red'],
+        choices: vacant
+          ? [null]
+          : named
+            ? { A: null }
+            : partial
+              ? [{ id: 'B' }]
+              : ['Red'],
         boxes: [{}],
       },
     );
@@ -3282,7 +3289,15 @@ for (const mode of ['scalar', 'partial', 'named']) {
       template('choices', named ? 'row' : 'when', '/choices'),
       { id: 'row', component: 'Column', children: ['first', 'when'] },
       {
-        ...rawInput(named ? 'id' : partial ? '/choices/0/id' : '/choices/0'),
+        ...rawInput(
+          vacant
+            ? '/choices/0/name'
+            : named
+              ? 'id'
+              : partial
+                ? '/choices/0/id'
+                : '/choices/0',
+        ),
         id: 'first',
       },
       { ...rawInput('/groups/0/id'), id: 'identity' },
@@ -3308,15 +3323,17 @@ for (const mode of ['scalar', 'partial', 'named']) {
       return;
     }
     await change(0, partial ? 'B2' : 'Blue');
-    if (!partial) await change(2, 'for Blue');
+    if (!partial && !vacant) await change(2, 'for Blue');
     await change(1, 'A2');
-    expect(view.model.get('/choices/0')).toEqual(partial ? { id: 'B' } : 'Red');
+    expect(view.model.get('/choices/0')).toEqual(
+      vacant ? null : partial ? { id: 'B' } : 'Red',
+    );
     if (!partial) await view.submit('original');
     await change(2, partial ? '' : 'for Red', partial);
     view.replace([template('flags', 'identity', '/boxes')]);
     await view.settle();
     expect(view.model.get('/choices/0')).toEqual(
-      partial ? { id: 'B2' } : 'Blue',
+      vacant ? { name: 'Blue' } : partial ? { id: 'B2' } : 'Blue',
     );
     await view.submit(partial ? '3' : 'original');
   });
@@ -3346,3 +3363,72 @@ for (const memo of [false, true])
     expect(view.model.get('/choices/0')).toBe('Blue');
     await view.submit('original');
   });
+
+for (const mode of ['self', 'collection']) {
+  test(`temporary identity restores the original row owner (${mode})`, async (t) => {
+    const self = mode === 'self';
+    const view = fieldView(
+      'original',
+      { ...rawInput('/$local/book'), id: 'when' },
+      {
+        groups: [{ id: 'A', choices: ['Red'] }],
+        flags: [{ id: 'X' }],
+        items: { '0': 'A', id: 'X' },
+      },
+    );
+    t.after(view.dispose);
+    view.replace([
+      {
+        id: 'root',
+        component: 'Column',
+        children: ['groups', 'flags', ...(self ? [] : ['items']), 'save'],
+      },
+      template('groups', self ? 'inner' : 'pick', '/groups'),
+      template('inner', 'choice', 'choices'),
+      template('items', 'when', '/items'),
+      { ...rawInput('/groups/0/choices/0'), id: 'choice' },
+      {
+        id: 'pick',
+        component: 'ChoicePicker',
+        variant: 'mutuallyExclusive',
+        options: choices('A', 'B'),
+        value: { '@path': '/items' },
+      },
+      template('flags', 'identity', '/flags'),
+      { ...rawInput('/groups/0/id'), id: 'identity' },
+    ]);
+    const enter = async (i: number, value: string) => {
+      await view.settle();
+      flushSync(() => {
+        const field =
+          view.container.querySelectorAll<HTMLInputElement>('input[type=text]')[
+            i
+          ]!;
+        field.value = value;
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await view.settle();
+    };
+    await view.settle();
+    if (self) {
+      await enter(0, 'Blue');
+      expect(view.model.get('/groups/0/choices/0')).toBe('Blue');
+      await enter(1, 'B');
+      expect(view.model.get('/groups/0/choices/0')).toBe('Red');
+      await enter(1, 'A');
+      expect(view.model.get('/groups/0/choices/0')).toBe('Blue');
+    } else {
+      flushSync(() =>
+        view.container
+          .querySelector<HTMLInputElement>('input[type=radio]')!
+          .click(),
+      );
+      await enter(1, 'memo');
+      expect(view.model.get('/items')).toEqual(['A']);
+      await view.submit('memo');
+      await enter(0, 'B');
+      expect(view.model.get('/items/0')).toBe('A');
+      await view.submit('original');
+    }
+  });
+}

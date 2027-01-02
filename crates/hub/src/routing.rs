@@ -24,6 +24,7 @@ pub fn prefix(route: &str, mut message: Value) -> Result<Value> {
             let id = body
                 .get("surfaceId")
                 .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
                 .context("missing surface ID")?;
             body["surfaceId"] = format!("{route}/{id}").into();
             return Ok(message);
@@ -96,6 +97,14 @@ mod version_tests {
     fn mixed_services_keep_their_version_and_action_namespace() {
         let legacy = format!("{}~one", "a".repeat(64));
         let current = format!("{}~two", "a".repeat(64));
+        for op in [
+            "createSurface",
+            "deleteSurface",
+            "updateComponents",
+            "updateDataModel",
+        ] {
+            assert!(prefix(&current, json!({"version":"1.0", op: {"surfaceId":""}})).is_err());
+        }
         let mut state = A2uiSnapshot::new();
         let fixture: Value =
             serde_json::from_str(include_str!("../../../spec/fixtures/a2ui-v1/basic.json"))
