@@ -195,6 +195,15 @@ class _WallTimeInputState extends State<WallTimeInput> {
         );
         if (time == null || !watch.current()) return;
       }
+      final currentOwner = widget.node.context!;
+      final props = currentOwner.componentModel.properties;
+      if (!resolvedBounds(
+        props,
+        currentOwner.dataContext.resolveDynamicValue(props['min']),
+        currentOwner.dataContext.resolveDynamicValue(props['max']),
+      )) {
+        return;
+      }
       final value = _clock.combine(day, time?.hour ?? 0, time?.minute ?? 0);
       if (value != null) widget.props.writable('value')?.set(value);
     } on core.A2uiDataError catch (error) {

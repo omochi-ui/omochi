@@ -676,8 +676,10 @@ class FormDrafts {
     return signature.length <= 65536 ? signature : null;
   }
 
-  String? _options(core.ComponentModel component) {
-    final options = component.properties['options'];
+  bool _matchesOptions(String? saved, core.ComponentModel component) =>
+      saved != null && saved == _options(component.properties['options']);
+
+  String? _options(Object? options) {
     if (options is! List ||
         options.any(
           (o) => o is! Map || o['value'] is! String || o['label'] is! String,
@@ -711,7 +713,7 @@ class FormDrafts {
         _active[id] ?? _LiveForm(_form(surface), DraftState(model.get('/')));
     final target = canonicalPointer(path);
     final picker = component.type == 'ChoicePicker';
-    final options = picker ? _options(component) : null;
+    final options = picker ? _options(component.properties['options']) : null;
     final plan = active.state.edit(
       model,
       path,
@@ -1035,8 +1037,7 @@ class FormDrafts {
         continue;
       }
       if (component.type == 'ChoicePicker') {
-        if (change.source.options == null ||
-            _options(component) != change.source.options) {
+        if (!_matchesOptions(change.source.options, component)) {
           continue;
         }
       }
@@ -1053,10 +1054,7 @@ class FormDrafts {
       }
       if (saved.rule.type == 'ChoicePicker' &&
           field.type == 'ChoicePicker' &&
-          !sameValue(
-            saved.rule.properties['options'],
-            field.properties['options'],
-          )) {
+          !_matchesOptions(_options(saved.rule.properties['options']), field)) {
         unavailable.add(saved.path);
         return false;
       }
@@ -1268,7 +1266,7 @@ class FormDrafts {
         final scale = lower.abs() > upper.abs() ? lower.abs() : upper.abs();
         final error = (value - tick).abs();
         return error <= 1.7763568394002505e-15 * scale &&
-            error <= (upper - lower) / steps * 1e-6;
+            error <= (upper - lower) / steps / 16;
       }
       if (!resolvedBounds(props, min, max)) {
         return false;

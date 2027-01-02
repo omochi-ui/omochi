@@ -3834,8 +3834,10 @@ void _ownershipTests() {
   });
 
   for (final alias in [false, true]) {
-    for (final changed in [false, true]) {
-      testWidgets('picker options on reconnect alias=$alias changed=$changed', (
+    for (final change in ['same', 'changed', 'dynamic']) {
+      final changed = change != 'same';
+      final dynamicLabel = change == 'dynamic';
+      testWidgets('picker options on reconnect alias=$alias change=$change', (
         tester,
       ) async {
         control(
@@ -3844,10 +3846,17 @@ void _ownershipTests() {
             'component': 'ChoicePicker',
             'variant': 'mutuallyExclusive',
             'options': [
-              for (final v in ['a', 'b']) {'label': v, 'value': v},
+              for (final v in ['a', 'b'])
+                {
+                  'label': dynamicLabel && v == 'b'
+                      ? {'@path': '/choiceName'}
+                      : v,
+                  'value': v,
+                },
             ],
           },
         );
+        data['choiceName'] = 'Second';
         component('root')['children'] = ['field', 'alias', 'note', 'save'];
         data['note'] = '';
         for (final id in ['alias', 'note']) {
@@ -3862,14 +3871,18 @@ void _ownershipTests() {
         if (alias) {
           await edit(tester, value: 'b');
         } else {
-          await tester.tap(find.text('b'));
+          await tester.tap(find.text(dynamicLabel ? 'Second' : 'b'));
           await tester.pumpAndSettle();
         }
         await edit(tester, index: 1, value: 'memo');
         await tester.pumpWidget(const SizedBox());
         client.onRetract(channelOf(counterId));
         client.scope = TestScope('second');
-        if (changed) component('field')['options'][1]['label'] = 'Changed';
+        if (dynamicLabel) {
+          data['choiceName'] = 'Different';
+        } else if (changed) {
+          component('field')['options'][1]['label'] = 'Changed';
+        }
         client.onMessage(_create(components, data: data));
         expect(hub.canRestore(counterId), true);
         hub.reviewInput(counterId, restore: true);
@@ -3897,6 +3910,13 @@ void _ownershipTests() {
     update('/upper', '2100-01-01');
     await tester.pumpAndSettle();
     expect(enabled(), true);
+    await tester.tap(find.byIcon(modern.Icons.calendar_today));
+    await tester.pumpAndSettle();
+    update('/upper', null);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(hub.contextForSurface(counterId).dataModel.get('/selection'), '');
   });
 
   for (final tick in fixture['sliderTicks']) {
