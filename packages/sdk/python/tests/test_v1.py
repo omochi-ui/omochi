@@ -1584,11 +1584,18 @@ class WireTests(unittest.TestCase):
                 )
             )
         self.assertEqual(standalone.render(old_field), [])
-        intermediate = replace(old_field, root=node(cases["namedWriter"]))
-        standalone.render(intermediate)
-        with self.assertRaisesRegex(DeclarationError, "edited row identity changed"):
-            standalone.render(replace(old_field, data=cases["namedFilled"]))
-        self.assertEqual(standalone.render(intermediate), [])
+        history = cases["retainedMapHistory"]
+
+        def screen(step: list[str]) -> Declaration:
+            view, data = step
+            return replace(old_field, root=node(cases[view]), data=cases[data])
+
+        for step in history["history"]:
+            standalone.render(screen(step))
+        with self.assertRaisesRegex(DeclarationError, history["error"]):
+            standalone.render(screen(history["next"]))
+        self.assertEqual(standalone.render(screen(history["history"][-1])), [])
+
         for unsafe in (True, False):
             runtime = Reconciler(version="1.0")
             before = Declaration(

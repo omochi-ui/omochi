@@ -1728,15 +1728,18 @@ test('drafts survive loading screens and each intermediate row update', () => {
     /edited row identity changed/,
   );
   assert.deepEqual(standalone.render(oldField), []);
-  standalone.render({ ...oldField, root: vacancies.namedWriter });
+  const history = vacancies.retainedMapHistory;
+  const screen = ([root, data]: [string, string]) => ({
+    ...form,
+    root: vacancies[root],
+    data: vacancies[data],
+  });
+  for (const step of history.history) standalone.render(screen(step));
   assert.throws(
-    () => standalone.render({ ...oldField, data: vacancies.namedFilled }),
-    /edited row identity changed/,
+    () => standalone.render(screen(history.next)),
+    rejects(history.error),
   );
-  assert.deepEqual(
-    standalone.render({ ...oldField, root: vacancies.namedWriter }),
-    [],
-  );
+  assert.deepEqual(standalone.render(screen(history.history.at(-1))), []);
   for (const unsafe of [true, false]) {
     const runtime = new Reconciler([], '1.0');
     const before = {

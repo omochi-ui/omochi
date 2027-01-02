@@ -48,6 +48,11 @@
         {"key":"editor","component":"TextField","props":{"label":"Name","value":{"path":"name"}}}
       ]}
     ]},
+    "retainedMapHistory": {
+      "history": [["standaloneWriter","named"], ["namedWriter","named"]],
+      "next": ["standaloneWriter","namedFilled"],
+      "error": "edited row identity changed"
+    },
     "nestedNamedBefore": {"rows":[{"items":{"A":null}},{"items":{"A":{"id":"A"}}}]},
     "nestedNamedUnsafe": {"rows":[{"items":{"A":{"id":"A","caption":"note"}}},{"items":{"A":{"id":"A"}}}]},
     "nestedNamedSafeBefore": {"rows":[{"items":{"A":null}},{"items":{"A":{"id":"B"}}}]},

@@ -1334,19 +1334,30 @@ fn draft_delivery() {
             .contains("edited row identity changed")
     );
     assert!(standalone.render(old_field).unwrap().is_empty());
-    let intermediate = declaration(&vacancies["namedWriter"], &vacancies["named"]);
-    standalone.render(intermediate.clone()).unwrap();
+    let history = &vacancies["retainedMapHistory"];
+    let screen = |step: &Value| {
+        declaration(
+            &vacancies[step[0].as_str().unwrap()],
+            &vacancies[step[1].as_str().unwrap()],
+        )
+    };
+    let prefix = history["history"].as_array().unwrap();
+    for step in prefix {
+        standalone.render(screen(step)).unwrap();
+    }
     assert!(
         standalone
-            .render(declaration(
-                &vacancies["standaloneWriter"],
-                &vacancies["namedFilled"]
-            ))
+            .render(screen(&history["next"]))
             .unwrap_err()
             .to_string()
-            .contains("edited row identity changed")
+            .contains(history["error"].as_str().unwrap())
     );
-    assert!(standalone.render(intermediate).unwrap().is_empty());
+    assert!(
+        standalone
+            .render(screen(prefix.last().unwrap()))
+            .unwrap()
+            .is_empty()
+    );
     for unsafe_order in [true, false] {
         let mut runtime = Reconciler::with_version([], WireVersion::V1);
         let root = &cases["views"]["nested"]["root"];
