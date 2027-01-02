@@ -418,7 +418,7 @@ function constrained({ type, properties }: Rule) {
 // last input's restrictions, including paths to dynamic date bounds.
 function saveRule({ type, properties }: Rule) {
   const props = Object.fromEntries(
-    ['variant', 'options', 'min', 'max', 'enableDate', 'enableTime']
+    ['variant', 'options', 'min', 'max', 'steps', 'enableDate', 'enableTime']
       .filter((key) => properties[key] !== undefined)
       .map((key) => [key, properties[key]]),
   );
@@ -470,12 +470,17 @@ function validInput(context: DataContext, editor: Binding) {
           /^-?(?:\d+|\d*\.\d+)(?:e[+-]?\d+)?$/i.test(value) &&
           Number.isFinite(Number(value)))
       );
-    case 'Slider':
+    case 'Slider': {
+      const min = props.min ?? 0;
+      if (typeof value !== 'number' || value < min || value > props.max)
+        return false;
+      if (!props.steps || props.max === min) return true;
+      const position = ((value - min) * props.steps) / (props.max - min);
       return (
-        typeof value === 'number' &&
-        value >= (props.min ?? 0) &&
-        value <= props.max
+        Math.abs(position - Math.round(position)) <=
+        Number.EPSILON * Math.max(1, props.steps) * 8
       );
+    }
     case 'ChoicePicker': {
       const options = choiceValues(props.options);
       return (
