@@ -152,7 +152,7 @@ export function flatten(
       ...(modern
         ? v1.properties(
             props,
-            node.component,
+            node,
             catalogId === BASIC_CATALOG.id ? v1.BASIC_V1 : catalogId,
             scope,
             sites,
