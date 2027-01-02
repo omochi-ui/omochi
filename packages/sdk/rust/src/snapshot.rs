@@ -1771,8 +1771,20 @@ pub(crate) fn order_template_components(
         return Ok(());
     };
     let mut candidate = nodes.clone();
-    let mut remaining: Vec<_> = (0..updates.len()).rev().collect();
-    let mut accepted: Vec<(usize, Option<&Value>, usize)> = Vec::with_capacity(updates.len());
+    let mut remaining = Vec::new();
+    let mut unchanged = Vec::new();
+    for (index, node) in updates.iter().enumerate() {
+        let prior = nodes.get(node["id"].as_str().unwrap());
+        if let Some(prior) = prior
+            && same_traversal(prior, node)?
+        {
+            unchanged.push(index);
+        } else {
+            remaining.push(index);
+        }
+    }
+    remaining.reverse();
+    let mut accepted: Vec<(usize, Option<&Value>, usize)> = Vec::with_capacity(remaining.len());
     let restore = |candidate: &mut HashMap<_, _>, index: usize, previous| {
         let id = updates[index]["id"].as_str().unwrap();
         if let Some(previous) = previous {
@@ -1784,7 +1796,7 @@ pub(crate) fn order_template_components(
     // Prefer parent-first order. If a legal choice leaves no safe
     // continuation, undo it and try the next independent definition.
     let mut position = 0;
-    let mut probes = updates.len() + 10_000;
+    let mut probes = remaining.len() + 10_000;
     while !remaining.is_empty() {
         if position == remaining.len() {
             let Some((index, previous, prior_position)) = accepted.pop() else {
@@ -1803,9 +1815,7 @@ pub(crate) fn order_template_components(
         let node = &updates[index];
         let id = node["id"].as_str().unwrap();
         let previous = candidate.insert(id, node);
-        if previous.is_some_and(|old| same_traversal(old, node).unwrap_or(false))
-            || validate_template_paths(&candidate, data).is_ok()
-        {
+        if validate_template_paths(&candidate, data).is_ok() {
             accepted.push((index, previous, position));
             remaining.remove(position);
             position = 0;
@@ -1814,7 +1824,11 @@ pub(crate) fn order_template_components(
             position += 1;
         }
     }
-    let ordered: Vec<_> = accepted.into_iter().map(|(index, _, _)| index).collect();
+    let ordered: Vec<_> = accepted
+        .into_iter()
+        .map(|(index, _, _)| index)
+        .chain(unchanged)
+        .collect();
     let mut original: Vec<_> = updates.iter_mut().map(std::mem::take).collect();
     for (slot, index) in updates.iter_mut().zip(ordered) {
         *slot = std::mem::take(&mut original[index]);

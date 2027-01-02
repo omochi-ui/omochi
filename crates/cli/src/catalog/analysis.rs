@@ -105,6 +105,7 @@ impl WireType {
             (Self::Record(members), Property(key)) => members
                 .iter()
                 .find_map(|(name, member)| (*name == key).then_some(*member)),
+            (Self::Call, Property("@call")) => Some(Self::Text),
             (Self::Call | Self::Dynamic(_), Property("args")) => Some(Self::Fields),
             (Self::Fields, Property(_) | Extra(_)) | (Self::DynamicValue, _) => {
                 Some(Self::DynamicValue)
@@ -832,29 +833,40 @@ impl<'a> Constraints<'a> {
         intersect_names(direct.into_iter().chain(alternatives))
     }
 
-    fn disjoint_call_branches(
-        alternatives: &[Branch<'a>],
-        kinds: Kinds,
-        inherited_call: bool,
-    ) -> Option<Vec<BTreeSet<&'a str>>> {
-        let mut used = BTreeSet::new();
-        alternatives
-            .iter()
-            .filter(|(_, branch)| branch.kinds() & kinds != 0)
-            .map(|(_, branch)| {
-                let names = branch.branch_call_names(kinds, inherited_call)?;
-                names.iter().all(|name| used.insert(*name)).then_some(names)
-            })
-            .collect()
-    }
-
     pub(super) fn named_call_branches(
         alternatives: &[Branch<'a>],
         kinds: Kinds,
         inherited_call: bool,
     ) -> Option<Vec<BTreeSet<&'a str>>> {
-        let names = Self::disjoint_call_branches(alternatives, kinds, inherited_call)?;
-        (names.iter().filter(|names| !names.is_empty()).count() > 1).then_some(names)
+        let mut used = BTreeSet::new();
+        let mut call_branches = 0;
+        let mut selectors = Vec::new();
+        for (_, branch) in alternatives
+            .iter()
+            .filter(|(_, branch)| branch.kinds() & kinds != 0)
+        {
+            let names = branch.branch_call_names(kinds, inherited_call);
+            if names.as_ref().is_none_or(|names| !names.is_empty()) {
+                call_branches += 1;
+            }
+            // A catch-all or patterned call does not give its siblings a
+            // common argument shape. Keep each finite branch's selector.
+            let names = names.unwrap_or_default();
+            if names.iter().any(|name| !used.insert(*name)) {
+                return None;
+            }
+            selectors.push(names);
+        }
+        (!used.is_empty() && call_branches > 1).then_some(selectors)
+    }
+
+    pub(super) fn preserves_expression_literals(&self, inherited: Kinds) -> bool {
+        let kinds = self.kinds() & inherited;
+        kinds & OBJECT == 0
+            && (kinds & ARRAY == 0
+                || self
+                    .child(Position::Item)
+                    .preserves_expression_literals(ALL))
     }
 
     fn expression(&self, inherited: Kinds) -> Option<Expression> {
@@ -1083,7 +1095,9 @@ impl Type {
     const UNKNOWN: Self = Self::Named(["unknown", "Any", "Value"]);
 
     pub(super) fn analyze(schema: &Value, scope: &Constraints<'_>) -> Result<Self> {
-        let normalized = normalize_conjunction(schema.clone(), None);
+        let inherited_string =
+            (scope.kinds() == STRING && schema.get("pattern").is_some()).then_some("string");
+        let normalized = normalize_conjunction(schema.clone(), inherited_string);
         let value = Self::parse(&normalized, scope)?;
         // Even a single surviving reference can admit both a binding and a
         // call. Keep ordinary JSON objects (e.g. DynamicValue) unrestricted.
