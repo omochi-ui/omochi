@@ -391,8 +391,7 @@ impl<'a> Constraints<'a> {
             } else {
                 None
             };
-            let mut common_arguments: Option<Sites> = None;
-            let mut open_arguments = Vec::new();
+            let mut call_rules = Vec::new();
             for (index, (schema, branch)) in branches
                 .iter()
                 .filter(|(_, branch)| branch.kinds() & kinds != 0)
@@ -425,7 +424,11 @@ impl<'a> Constraints<'a> {
                 }
                 // Exact names are the only runtime argument selectors. An
                 // open call can publish just rules common to its alternatives.
-                if named.is_some() {
+                if selected_calls.is_none()
+                    && (self.direct_call()
+                        || branch.direct_call()
+                        || branch.expression(kinds) == Some(Expression::Call))
+                {
                     let calls = branch.branch_call_names(kinds, self.direct_call());
                     if calls.as_ref().is_none_or(|names| !names.is_empty()) {
                         let arguments: Sites = sites
@@ -436,16 +439,17 @@ impl<'a> Constraints<'a> {
                             })
                             .map(|(site, role)| (site.clone(), *role))
                             .collect();
-                        if calls.is_none() {
-                            open_arguments
-                                .extend(arguments.iter().map(|(site, role)| (site.clone(), *role)));
-                        }
-                        match &mut common_arguments {
-                            Some(common) => {
-                                common.retain(|site, role| arguments.get(site) == Some(role))
-                            }
-                            None => common_arguments = Some(arguments),
-                        }
+                        let constraints = Self::new(&child_constraints(
+                            &branch.layers,
+                            Position::Property("@call"),
+                        ));
+                        let patterns = constraints
+                            .layers
+                            .iter()
+                            .filter_map(|layer| layer["pattern"].as_str())
+                            .map(regex::Regex::new)
+                            .collect::<std::result::Result<Vec<_>, _>>()?;
+                        call_rules.push((calls, patterns, arguments));
                     }
                 }
                 let record = out.get(path) == Some(&"expression")
@@ -492,11 +496,23 @@ impl<'a> Constraints<'a> {
                         .or_insert(role);
                 }
             }
-            for (site, role) in open_arguments {
-                if out.get(&site) != Some(&role)
-                    && common_arguments.as_ref().and_then(|args| args.get(&site)) != Some(&role)
-                {
-                    bail!("{site}: cannot select argument conversion for an open function name");
+            // A global rule must hold for every call. A selected rule
+            // must also hold for open alternatives admitting that name.
+            for (names, _, rules) in &call_rules {
+                for (site, role) in rules {
+                    if call_rules.iter().any(|(other, patterns, args)| {
+                        let overlaps = names.as_ref().is_none_or(|names| {
+                            names.iter().any(|name| {
+                                other.as_ref().is_none_or(|set| set.contains(name))
+                                    && patterns.iter().all(|pattern| pattern.is_match(name))
+                            })
+                        });
+                        overlaps && args.get(site) != Some(role)
+                    }) {
+                        bail!(
+                            "{site}: cannot select argument conversion for an open function name"
+                        );
+                    }
                 }
             }
             for (site, role) in merged {
