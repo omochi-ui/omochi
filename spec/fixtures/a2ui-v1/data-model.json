@@ -1574,6 +1574,8 @@
       }
     ]
   },
+  {"name":"NEXT LINE is not interpolation whitespace","binding":"/profile/name","afterRoot":{"key":"root","component":"Button","props":{"action":{"event":{"name":"save","context":{"input":{"call":"formatString","args":{"value":"${\u0085/total}"}}}}}},"slots":[{"kind":"single","path":"/child","nodes":[{"key":"ok","component":"Text","props":{"text":"Save"}}]}]},"before":{"profile":{"name":"Alice"}},"edit":{"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/profile/name","value":"Bob"}},"rejected":{"profile":{"name":"Alice","optional":null}},"after":{"profile":{"name":"Alice","optional":"Added"}},"messages":[{"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"x6f6b","component":"Text","text":"Save"},{"id":"root","component":"Button","child":"x6f6b","action":{"event":{"name":"save","context":{"input":{"@call":"formatString","args":{"value":"${\u0085/total}"}}}}}}]}},{"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/profile/optional","value":"Added"}}],"expectedKey":"profile","expectedInputs":{"name":"Bob","optional":"Added"}},
+  {"name":"interpolated formatter reads the edited field","binding":"/profile/name","afterRoot":{"key":"root","component":"Button","props":{"action":{"event":{"name":"save","context":{"input":{"call":"formatString","args":{"value":"${formatNumber(value:/profile/name)}"}}}}}},"slots":[{"kind":"single","path":"/child","nodes":[{"key":"ok","component":"Text","props":{"text":"Save"}}]}]},"before":{"profile":{"name":"Alice"}},"edit":{"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/profile/name","value":"Bob"}},"rejected":{"profile":{"name":"Alice","optional":null}},"after":{"profile":{"name":"Alice","optional":"Added"}},"messages":[{"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"x6f6b","component":"Text","text":"Save"},{"id":"root","component":"Button","child":"x6f6b","action":{"event":{"name":"save","context":{"input":{"@call":"formatString","args":{"value":"${formatNumber(value:/profile/name)}"}}}}}}]}},{"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/profile/optional","value":"Added"}}],"expectedKey":"profile","expectedInputs":{"name":"Bob","optional":"Added"}},
   {
     "name": "confirm interpolated context",
     "binding": "/profile/name",
@@ -2343,7 +2345,7 @@
               "input": {
                 "call": "formatString",
                 "args": {
-                  "value": "\\${/profile/name} says ${formatNumber(value:/total)} ${/total} ${/other} ${/नाम} ${/Café} ${/\u0558}"
+                  "value": "\\${/profile/name} says ${formatNumber(value:/total)} ${ /total} ${\ufeff/total} ${/other} ${/नाम} ${/Café} ${/\u0558}"
                 }
               }
             }
@@ -2402,7 +2404,7 @@
                     "input": {
                       "@call": "formatString",
                       "args": {
-                        "value": "\\${/profile/name} says ${formatNumber(value:/total)} ${/total} ${/other} ${/नाम} ${/Café} ${/\u0558}"
+                        "value": "\\${/profile/name} says ${formatNumber(value:/total)} ${ /total} ${\ufeff/total} ${/other} ${/नाम} ${/Café} ${/\u0558}"
                       }
                     }
                   }

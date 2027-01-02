@@ -24,6 +24,10 @@ def component_id(key: str) -> str:
     return key if key == "root" else "x" + key.encode().hex()
 
 
+# ECMAScript whitespace, matching the renderer's expression parser.
+_TEMPLATE_SPACE = "\t\n\v\f\r \xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+
+
 def _format_paths(value: Any) -> list[str]:
     # Computed templates and unsupported call syntax can read any draft.
     if not isinstance(value, str):
@@ -33,7 +37,7 @@ def _format_paths(value: Any) -> list[str]:
         token, end, _ = part.partition("}")
         if not end:
             return ["/"]
-        path = token.strip()
+        path = token.strip(_TEMPLATE_SPACE)
         if path.endswith(")"):
             name, _, args = path[:-1].partition("(")
             if name == "formatString" or _extension(name):
@@ -41,9 +45,9 @@ def _format_paths(value: Any) -> list[str]:
             arguments = args.split(",")
             for arg in arguments:
                 key, _, binding = arg.partition(":")
-                if not IDENTIFIER.fullmatch(key.strip()):
+                if not IDENTIFIER.fullmatch(key.strip(_TEMPLATE_SPACE)):
                     return ["/"]
-                paths.append(binding.strip())
+                paths.append(binding.strip(_TEMPLATE_SPACE))
             continue
         paths.append(path)
     for path in paths:

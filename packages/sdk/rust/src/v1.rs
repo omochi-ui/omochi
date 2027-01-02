@@ -27,6 +27,8 @@ fn is_call(obj: &JsonObject) -> bool {
 
 // A computed template or an embedded call can read any draft.
 fn format_paths(value: &Value) -> Vec<String> {
+    // Match ECMAScript whitespace, including BOM but excluding NEXT LINE.
+    let space = |c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace());
     let Some(template) = value.as_str() else {
         return vec!["/".into()];
     };
@@ -35,7 +37,7 @@ fn format_paths(value: &Value) -> Vec<String> {
         let Some((token, _)) = part.split_once('}') else {
             return vec!["/".into()];
         };
-        let path = token.trim();
+        let path = token.trim_matches(space);
         // Computed templates and unsupported argument syntax read the root.
         if let Some(call) = path.strip_suffix(')') {
             let Some((name, args)) = call.split_once('(') else {
@@ -48,11 +50,10 @@ fn format_paths(value: &Value) -> Vec<String> {
                 let Some((key, binding)) = arg.split_once(':') else {
                     return vec!["/".into()];
                 };
-                if key.trim().is_empty() || !key.trim().chars().all(unicode_ident::is_xid_continue)
-                {
+                if !crate::valid_identifier(key.trim_matches(space)) {
                     return vec!["/".into()];
                 }
-                paths.push(binding.trim().to_owned());
+                paths.push(binding.trim_matches(space).to_owned());
             }
         } else {
             paths.push(path.to_owned());
@@ -143,6 +144,7 @@ fn expression(value: &Value, scope: &mut IndexScope, on_press: bool) -> Value {
 
 #[derive(Clone, Default)]
 pub(crate) struct IndexScope {
+    button_context: bool,
     pub(crate) needs_merge: bool,
     capabilities_only: bool,
     uses_index: bool,
@@ -503,6 +505,22 @@ fn check_bindings(
     Ok(())
 }
 
+// Plain IR v2 has no private node metadata. Ui::button emits a single
+// Text label slot with a key derived from its parent, even for custom catalogs.
+fn button_context(node: &Node) -> bool {
+    let [slot] = node.slots.as_slice() else {
+        return false;
+    };
+    let [label] = slot.nodes.as_slice() else {
+        return false;
+    };
+    node.component == "Button"
+        && slot.kind == "single"
+        && slot.path == "/child"
+        && label.component == "Text"
+        && label.key.strip_suffix(":label") == Some(&node.key)
+}
+
 fn encode(
     path: &str,
     value: &mut Value,
@@ -516,10 +534,7 @@ fn encode(
         .find(|(field, _)| *field == path)
         .map(|(_, kind)| *kind)
         .or_else(|| {
-            (catalog != BASIC_V1
-                && roles.is_empty()
-                && component == "Button"
-                && path == "action.event.context")
+            (catalog != BASIC_V1 && scope.button_context && path == "action.event.context")
                 .then_some("fields")
         });
     if kind == Some("fields") {
@@ -743,6 +758,7 @@ pub(crate) fn uses_object_merge(root: &Node, catalog: &str, sites: &CatalogSites
     };
     let mut pending = vec![root];
     while let Some(node) = pending.pop() {
+        scope.button_context = button_context(node);
         let roles = field_roles(catalog, &node.component, sites);
         for (name, value) in &node.props {
             encode(
@@ -1076,7 +1092,10 @@ fn visit(
         }
         crate::wire::set_pointer(&mut node.props, &slot.path, Value::Null)?;
     }
-    let mut scope = IndexScope::default();
+    let mut scope = IndexScope {
+        button_context: button_context(node),
+        ..Default::default()
+    };
     node.props = properties(&node.props, &node.component, catalog, sites, &mut scope)?;
     if catalog == BASIC_V1 {
         basic(&node.component, &mut node.props)?;

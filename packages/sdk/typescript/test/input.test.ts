@@ -354,7 +354,11 @@ test('object merges are typed and require an explicit renderer capability', asyn
   );
   assert.deepEqual(run.call(input).input, fixture.merge.expression);
   const { UI } = await import('../src/index.js');
-  const custom = new UI('main', { id: 'urn:test:catalog', name: 'Custom' });
+  const custom = new UI('main', {
+    id: 'urn:test:catalog',
+    name: 'Custom',
+    wireSites: [['Button', 'child', 'child']],
+  });
   custom.button('Run', run.call(input));
   const built = custom.build();
   assert.deepEqual(built.requiredCapabilities, [MERGE_OBJECTS_CAPABILITY]);

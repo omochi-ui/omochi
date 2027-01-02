@@ -139,7 +139,7 @@ export function flatten(root: NodeIR, catalogId: string, sites?: WireSites) {
     const value: JsonObject = {
       id,
       component: node.component,
-      ...v1.properties(props, node.component, catalogId, scope, sites),
+      ...v1.properties(props, node, catalogId, scope, sites),
     };
     if (BASIC_CATALOG.id === catalogId) v1.basic(node.component, value);
     v1.validateChecks(value);

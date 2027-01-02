@@ -438,7 +438,7 @@ export function usesObjectMerge(
   const pending = [node];
   while (pending.length) {
     const current = pending.pop()!;
-    properties(current.props, current.component, catalog, scope, sites, true);
+    properties(current.props, current, catalog, scope, sites, true);
     if (scope.needsMerge) return true;
     for (const slot of current.slots ?? []) pending.push(...slot.nodes);
   }
@@ -447,18 +447,30 @@ export function usesObjectMerge(
 
 export function properties(
   props: JsonObject,
-  component: string,
+  node: NodeIR,
   catalog: string,
   scope: IndexScope,
   sites: WireSites = [],
   capabilitiesOnly = false,
 ): JsonObject {
+  const { component } = node;
   const custom = new Map<string, string>();
   if (catalog !== BASIC_V1) {
     for (const [name, field, kind] of sites)
       if (name === component) custom.set(field, kind);
-    // UI.button supplies an Action even without generated catalog metadata.
-    if (component === 'Button' && !custom.size)
+    // IR v2 carries no builder metadata. UI.button owns a single Text
+    // label slot keyed by its button, unlike a raw catalog property.
+    const [label] = node.slots ?? [];
+    if (
+      component === 'Button' &&
+      node.slots?.length === 1 &&
+      label?.path === '/child' &&
+      label.kind === 'single' &&
+      label.nodes.length === 1 &&
+      label.nodes[0]?.component === 'Text' &&
+      label.nodes[0].key === node.key + ':label' &&
+      !custom.has('action.event.context')
+    )
       custom.set('action.event.context', 'fields');
   }
   function child(value: JsonValue, template?: string): JsonValue {

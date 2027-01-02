@@ -337,7 +337,11 @@ resized array while a retained row still has pending input. Hiding a
 collection preserves the meaning of its keys for standalone editors too.
 If a path has served as both a map and a record, protect any surviving
 map edits across an ID change. Reject the change if the new screen still
-reads a possible edit to the old record. Release a protected range when
+reads a possible edit to the old record. For literal interpolations, SDKs
+track individual paths and flat Basic calls with named path arguments,
+using ECMAScript whitespace. For computed templates, nested format strings
+or unsupported syntax, conservatively assume a read of the whole model.
+Release a protected range when
 its last owning template switches collections. Consider rows that
 local writes can create. Check each intermediate model in delivery order.
 Prefer the usual order, defer independent changes that would temporarily
