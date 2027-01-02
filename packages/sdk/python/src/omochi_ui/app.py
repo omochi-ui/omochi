@@ -586,15 +586,15 @@ class Runtime(Generic[StateType, UIType]):
         if self._stopping.is_set():
             raise DeclarationError("runtime has already been shut down")
         self._started = True
-        self._transport = transport or StdioTransport()
-        self._reconciler = Reconciler(
-            set(self._transport.capabilities), version=self._version
-        )
-        self._transport.resources = self.resources
         failed = False
         try:
-            self._source = aiter(self._transport.receive())
             async with self._lock:
+                self._transport = transport or StdioTransport()
+                self._reconciler = Reconciler(
+                    set(self._transport.capabilities), version=self._version
+                )
+                self._transport.resources = self.resources
+                self._source = aiter(self._transport.receive())
                 await self._transport.send(hello())
                 await self._render_all_and_send()
                 self._ready.set()
