@@ -587,7 +587,7 @@ function reviseEditors(
       const next = revise(editor);
       if (next) editors.set(next.key, next);
       if (next !== editor) {
-        if (!next) bytes -= editorBytes(editor);
+        bytes += (next ? editorBytes(next) : 0) - editorBytes(editor);
         revised = true;
       }
     }
@@ -1315,7 +1315,12 @@ class SurfaceDrafts {
           const prior = readBefore(row);
           if (missingRow(next, prior == null)) return true;
           // A dormant write can change a scalar row without leaving edits.
-          if (prior != null && replacedRowValue(prior, next)) return true;
+          if (
+            path !== ownWrite &&
+            prior != null &&
+            replacedRowValue(prior, next)
+          )
+            return true;
           for (let parent = row; ; parent = parentPath(parent)) {
             if (previous.has(parent) && !edits.has(parent))
               return (
@@ -2148,6 +2153,26 @@ class SurfaceDrafts {
     ) {
       return covers(target, path) || invalidOwnerBranch(path, maps);
     }
+    const confirmedId = recordId(readCandidate(update));
+    const confirmsNamedId =
+      firstNamedId &&
+      confirmedId !== undefined &&
+      recordId(this.model.get(update)) === confirmedId;
+    // A confirmed ID is no longer supplied by a draft. Release that edge
+    // on the candidate only, including hidden constraints and partial fields.
+    function confirmedDependency(edit: Ownership) {
+      return (
+        confirmsNamedId &&
+        edit.maps.has(parentPath(affected)) &&
+        edit.localIds.get(update) === confirmedId
+      );
+    }
+    function rebase<T extends Ownership>(edit: T): T {
+      if (!confirmedDependency(edit)) return edit;
+      const localIds = new Map(edit.localIds);
+      localIds.delete(update);
+      return { ...edit, localIds };
+    }
     const expired = (path: string, edit: Ownership) => {
       const target = affectedFor(edit);
       return (
@@ -2156,24 +2181,25 @@ class SurfaceDrafts {
         [...edit.vacantRows].some(
           (row) => !covers(row, path) && fillsVacancy(row),
         ) ||
-        (edit.localIds.has(update) &&
-          !(
-            firstNamedId &&
-            edit.maps.has(parentPath(affected)) &&
-            edit.localIds.get(update) === recordId(readCandidate(update)) &&
-            recordId(this.model.get(update)) === recordId(readCandidate(update))
-          ))
+        (edit.localIds.has(update) && !confirmedDependency(edit))
       );
     };
     const fields = new Set(
       [...this.fields].filter((field) => expired(field.path, field)),
     );
     const edits = new Map(this.edits);
-    dropEditors(edits, (editor) => expired(editor.path, editor));
+    reviseEditors(edits, (editor) =>
+      expired(editor.path, editor) ? undefined : rebase(editor),
+    );
     for (const [key, draft] of edits) {
       if (expired(key, draft)) {
         edits.delete(key);
       } else {
+        const retained = rebase(draft);
+        if (retained !== draft) {
+          retained.bytes += dependencyBytes(retained) - dependencyBytes(draft);
+          edits.set(key, retained);
+        }
         // Apply authoritative descendants to the parent itself, without
         // folding later edits or their ownership into that parent.
         const collisions = new Set<ReadonlySet<string>>();
@@ -2188,7 +2214,7 @@ class SurfaceDrafts {
         ].filter((row) => covers(key, row));
         if (!replacements.length) continue;
         const patched = overlay(after, [[key, draft]], replacements);
-        edits.set(key, { ...draft, value: lookup(patched, key) });
+        edits.set(key, { ...retained, value: lookup(patched, key) });
       }
     }
     // Rebase surviving edits on the accepted server model. An absent key
@@ -2238,8 +2264,18 @@ class SurfaceDrafts {
           };
           apply(root);
           this.retireTemplates(retired);
-          for (const [key, editor] of this.blockedEditors)
+          for (const [key, editor] of this.blockedEditors) {
             if (expired(editor.path, editor)) this.clearBlockedEditor(key);
+            else if (confirmsNamedId) {
+              const next = rebase(editor);
+              this.blockedEditorBytes +=
+                editorBytes(next) - editorBytes(editor);
+              this.blockedEditors.set(key, next);
+            }
+          }
+          if (confirmsNamedId)
+            for (const field of this.fields)
+              field.localIds = rebase(field).localIds;
           this.liveBytes = projected.byteSize;
           this.resetFields(fields);
         },
