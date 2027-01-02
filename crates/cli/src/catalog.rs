@@ -2512,6 +2512,7 @@ mod tests {
         let inner = json!({"oneOf":[named("getIcon"),named("getText")]});
         for schema in [
             json!({"oneOf":[inner,common_ref("FunctionCall")]}),
+            json!({"oneOf":[{"oneOf":[named("getIcon"),generic("^other")]},common_ref("FunctionCall")]}),
             json!({"oneOf":[named("表示"),generic(r"^\W")]}),
         ] {
             let err = Property::analyze("content".into(), schema, false, false)
