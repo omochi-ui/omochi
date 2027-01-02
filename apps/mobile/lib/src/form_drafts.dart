@@ -1207,6 +1207,35 @@ class FormDrafts {
     return true;
   }
 
+  // Match the native decimal grid even when subtracting two large
+  // endpoints loses more than a complete unit of floating-point precision.
+  bool _onSliderTick(num lower, num upper, num steps, num value) {
+    if (value == lower || value == upper) return true;
+    final position = (value - lower) / (upper - lower) * steps;
+    const limit = 9007199254740991;
+    if (!position.isFinite || steps > limit || steps != steps.truncate())
+      return false;
+    final index = position.round();
+    if (index <= 0 || index >= steps) return false;
+    final tick = lower + index / steps * (upper - lower);
+    final magnitude = lower.abs() > upper.abs() ? lower.abs() : upper.abs();
+    final error = (value - tick).abs();
+    if (error <= 1.7763568394002505e-15 * magnitude &&
+        error <= (upper - lower) / steps * 1e-6)
+      return true;
+    for (var scale = 1.0; scale <= 1e15; scale *= 10) {
+      final lo = (lower * scale).roundToDouble(),
+          hi = (upper * scale).roundToDouble();
+      if (lo.abs() + hi.abs() > limit) break;
+      if (lo / scale != lower || hi / scale != upper) continue;
+      final n = BigInt.from(hi - lo) * BigInt.from(index),
+          d = BigInt.from(steps);
+      if (n % d == BigInt.zero)
+        return (lo + (n ~/ d).toDouble()) / scale == value;
+    }
+    return false;
+  }
+
   bool _validEditor(
     core.SurfaceModel surface,
     core.DataModel model,
@@ -1260,13 +1289,7 @@ class FormDrafts {
         }
         final steps = props['steps'];
         if (steps is! num || steps <= 0 || lower == upper) return true;
-        final position = (value - lower) * steps / (upper - lower);
-        if (!position.isFinite) return false;
-        final tick = lower + position.round() / steps * (upper - lower);
-        final scale = lower.abs() > upper.abs() ? lower.abs() : upper.abs();
-        final error = (value - tick).abs();
-        return error <= 1.7763568394002505e-15 * scale &&
-            error <= (upper - lower) / steps / 16;
+        return _onSliderTick(lower, upper, steps, value);
       }
       if (!resolvedBounds(props, min, max)) {
         return false;

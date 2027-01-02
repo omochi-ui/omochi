@@ -52,6 +52,13 @@ class Node:
     # Expression sites introduced by the SDK builder, even in a custom catalog.
     _sites: tuple[tuple[str, str, str], ...] = field(default=(), repr=False)
 
+    def wire_sites(
+        self, sites: tuple[tuple[str, str, str], ...]
+    ) -> tuple[tuple[str, str, str], ...]:
+        if not self._sites or (self.component, "action", "literal") in sites:
+            return sites
+        return self._sites + sites
+
     def to_dict(self) -> dict[str, Any]:
         value: dict[str, Any] = {
             "key": self.key,
