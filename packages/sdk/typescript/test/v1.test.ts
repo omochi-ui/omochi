@@ -1011,7 +1011,7 @@ test('component scheduling checks binding depth and can shrink a middle List fir
 });
 
 test('component scheduling revisits a prefix with no safe continuation', () => {
-  const { blockedPrefixes, unrelatedTexts } =
+  const { blockedPrefixes, unrelatedTexts, relativeText } =
     fixture('snapshot').templateComponentOrdering;
   const { declaration } = fixture('basic');
   const invalid = { ['あ'.repeat(342)]: null };
@@ -1025,7 +1025,7 @@ test('component scheduling revisits a prefix with no safe continuation', () => {
   declaration.data = Object.fromEntries(
     ['0', '1'].map((bit) => [
       'b' + bit,
-      [{ a0: [child(bit + '0')], a1: [child(bit + '1')] }],
+      [{ name: bit, a0: [child(bit + '0')], a1: [child(bit + '1')] }],
     ]),
   );
   const list = (key: string, path: string, node: Declaration['root']) => ({
@@ -1041,7 +1041,7 @@ test('component scheduling revisits a prefix with no safe continuation', () => {
       },
     ],
   });
-  const tree = (n: number, addText: boolean) =>
+  const tree = (n: number, addText: boolean, relative = false) =>
     list('root', '/b' + n, {
       key: 'column',
       component: 'Column',
@@ -1056,7 +1056,7 @@ test('component scheduling revisits a prefix with no safe continuation', () => {
               (_, index) => ({
                 key: 'text' + index,
                 component: 'Text',
-                props: { text: String(n) },
+                props: { text: relative ? relativeText : String(n) },
               }),
             ),
             list(
@@ -1072,12 +1072,16 @@ test('component scheduling revisits a prefix with no safe continuation', () => {
         },
       ],
     });
-  for (const addText of [false, true]) {
+  for (const [addText, relative] of [
+    [false, false],
+    [true, false],
+    [false, true],
+  ] as const) {
     const r = new Reconciler([], '1.0');
     const snapshot = new A2uiSnapshot();
     declaration.root = tree(0, addText);
     for (const message of r.render(declaration)) snapshot.apply(message);
-    declaration.root = tree(1, addText);
+    declaration.root = tree(1, addText, relative);
     const [batch] = r.render(declaration);
     const updates = (batch!.updateComponents as JsonObject)
       .components as JsonObject[];
@@ -1088,7 +1092,7 @@ test('component scheduling revisits a prefix with no safe continuation', () => {
       ['a1', 'c1', '/b1'],
     );
     assert.equal(
-      updates.filter((node) => node.text === '1').length,
+      updates.filter((node) => node.component === 'Text').length,
       unrelatedTexts,
     );
     for (const node of updates)
