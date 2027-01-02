@@ -622,6 +622,7 @@ fn render_orders_component_prefixes_and_template_capacity() {
         );
         for i in 0..rows("scalars") {
             d.data.insert(format!("c{i}"), json!(1));
+            d.data.insert(format!("new{i}"), json!(1));
         }
         for message in r.render(d.clone()).unwrap() {
             snapshot.apply(&message).unwrap();
