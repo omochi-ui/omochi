@@ -551,6 +551,45 @@ for (const initiallyMounted of [true, false])
     await view.submit('replacement');
   });
 
+test('continuous sliders retain fractional positions', async (t) => {
+  const view = fieldView(0.25, { component: 'Slider', min: 0, max: 1 });
+  t.after(view.dispose);
+  await view.settle();
+  const slider = view.container.querySelector('input')!;
+  expect(slider.step).toBe('any');
+  expect(slider.value).toBe('0.25');
+  await view.submit(0.25);
+});
+
+test('missing interpolation bindings block only the affected click', async (t) => {
+  const input = {
+    '@call': 'formatString',
+    args: { value: '${formatNumber(value:/total)}' },
+  };
+  const view = render(
+    [
+      {
+        id: 'root',
+        component: 'Button',
+        child: 'label',
+        action: { event: { name: 'save', context: { input } } },
+      },
+      { id: 'label', component: 'Text', text: 'Save' },
+    ],
+    { total: 1 },
+  );
+  t.after(view.dispose);
+  for (const value of [1, null, 42]) {
+    view.update('/total', value);
+    await view.settle();
+    view.container.querySelector('button')!.click();
+    await Promise.resolve();
+  }
+  expect(view.sent).toMatchObject(
+    ['1', '42'].map((input) => ({ action: { context: { input } } })),
+  );
+});
+
 test('a slider draft must fit its new range at submit time', async (t) => {
   const slider = { component: 'Slider', min: 0, max: 100 };
   const view = fieldView(10, slider);

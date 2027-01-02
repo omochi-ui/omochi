@@ -113,10 +113,14 @@ def flatten(
     def visit(node: Node) -> str:
         scope = v1.IndexScope()
         node_id = v1.component_id(node.key)
+        props = _clone(node.props)
+        # Slots replace properties before child edges are collected.
+        for slot in node.slots:
+            set_pointer(props, slot.path, None)
         value: dict[str, Any] = {
             "id": node_id,
             "component": node.component,
-            **v1.properties(node.props, node.component, catalog_id, scope, sites),
+            **v1.properties(props, node.component, catalog_id, scope, sites + node._sites),
         }
         if catalog_id == STANDARD_CATALOG:
             v1.basic(node.component, value)

@@ -562,7 +562,13 @@ def _bindings(
             for row in new_rows.get(prefix, set()):
                 visit_row(edge, row)
             local = prefix == "/$local" or prefix.startswith("/$local/")
-            rows = _local_value(locals_, prefix) if local else _lookup(data, prefix)
+            rows = (
+                locals_
+                if prefix == "/$local"
+                else _local_value(locals_, prefix)
+                if local
+                else _lookup(data, prefix)
+            )
             if isinstance(rows, (list, tuple)):
                 for i in range(len(rows)):
                     row = f"{prefix}/{i}"
@@ -1539,8 +1545,7 @@ def _order_template_updates(
     messages: list[dict[str, Any]],
     delivered: dict[str, dict[str, Any]],
     previous: SurfaceSnapshot | None,
-    *,
-    reorder_data: bool = True,
+    inputs: _InputHistory,
 ) -> None:
     previous_nodes = previous.delivered_components if previous else {}
     data = (
@@ -1593,42 +1598,89 @@ def _order_template_updates(
         if ordered:
             messages[component_index] = ordered
     except ValueError as first:
+        # Keep writes to input and row roots in their replayed order.
+        # Independent roots may commute even while another field is dirty.
+        protected = set()
+        for history in (previous.inputs if previous else None, inputs):
+            if not history:
+                continue
+            if history.overflow:
+                protected.add("")
+            for binding, occurrences in history.owners.items():
+                protected.add(binding.split("/", 2)[1] if binding else "")
+                for occurrence in occurrences:
+                    for owner in occurrence.chain:
+                        protected.add(owner.row.split("/", 2)[1])
+
+        def independent(path: str) -> bool:
+            return (
+                "" not in protected
+                and path != "/"
+                and path.split("/", 2)[1] not in protected
+            )
+
         # Prefer the original sequence. On failure, hold an invalid write
         # until a commuting write or the component batch makes it applicable.
-        pending = updates.copy()
-        ordered_messages: list[dict[str, Any]] = []
-        nodes = previous_nodes
-        while pending or update:
-            for i, message in enumerate(pending):
-                patch = message["updateDataModel"]
-                if i and (
-                    not reorder_data
-                    or not all(
-                        _template_updates_commute(
-                            data, earlier["updateDataModel"]["path"], patch["path"]
-                        )
-                        for earlier in pending[:i]
-                    )
+        # Replay instead of retaining a model per branch. Bound retries to
+        # avoid factorial work on an unsatisfiable batch.
+        initial_data, initial_update = data, update
+        choices: list[int] = []
+        for _ in range(32):
+            data, update = initial_data, initial_update
+            prefix, choices = choices, []
+            pending = updates.copy()
+            ordered_messages: list[dict[str, Any]] = []
+            nodes = previous_nodes
+            while pending or update:
+                depth = len(ordered_messages)
+                for i in range(
+                    prefix[depth] if depth < len(prefix) else 0, len(pending)
                 ):
-                    continue
-                try:
-                    candidate = _validate_template_data_updates(nodes, data, [patch])
-                except ValueError:
-                    continue
-                data = candidate
-                ordered_messages.append(pending.pop(i))
-                break
-            else:
-                if update:
+                    message = pending[i]
+                    patch = message["updateDataModel"]
+                    if i and (
+                        not independent(patch["path"])
+                        or not all(
+                            _template_updates_commute(
+                                data, earlier["updateDataModel"]["path"], patch["path"]
+                            )
+                            for earlier in pending[:i]
+                        )
+                    ):
+                        continue
                     try:
-                        ordered_messages.append(component_message(data))
+                        candidate = _validate_template_data_updates(
+                            nodes, data, [patch]
+                        )
                     except ValueError:
-                        raise DeclarationError(str(first)) from first
-                    update = None
-                    nodes = delivered
-                    continue
-                raise DeclarationError(str(first)) from first
-        messages[min(component_index, start) :] = ordered_messages
+                        continue
+                    choices.append(i)
+                    data = candidate
+                    ordered_messages.append(pending.pop(i))
+                    break
+                else:
+                    if update:
+                        try:
+                            ordered_messages.append(component_message(data))
+                        except ValueError:
+                            break
+                        choices.append(len(pending))
+                        update = None
+                        nodes = delivered
+                        continue
+                    break
+            else:
+                messages[min(component_index, start) :] = ordered_messages
+                return
+            # Replay the prefix up to the last choice with a remaining alternative.
+            while choices and choices[-1] >= len(updates) + int(
+                initial_update is not None
+            ) - len(choices):
+                choices.pop()
+            if not choices:
+                break
+            choices[-1] += 1
+        raise DeclarationError(str(first)) from first
 
 
 class Reconciler:
@@ -1759,15 +1811,7 @@ class Reconciler:
             **components,
         }
         if declaration.catalog_id == BASIC_V1:
-            # Input ownership was replayed in the planned data order.
-            can_reorder = not (
-                (previous and (previous.inputs.owners or previous.inputs.overflow))
-                or protection.inputs.owners
-                or protection.inputs.overflow
-            )
-            _order_template_updates(
-                messages, delivered, previous, reorder_data=can_reorder
-            )
+            _order_template_updates(messages, delivered, previous, protection.inputs)
         self._surfaces[surface_id] = SurfaceSnapshot(
             catalog_id=declaration.catalog_id,
             components=components,

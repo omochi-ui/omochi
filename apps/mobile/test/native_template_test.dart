@@ -6,7 +6,7 @@ import 'native_layout_test.dart' show LayoutFixture;
 import 'support/renderer_fixture.dart';
 
 void main() {
-  for (final axis in ['Column', 'Row']) {
+  for (final axis in ['Column', 'Row', 'List']) {
     for (final key in <String?>['a/b', 'a~b', 'a~1b', 'a~/b', null]) {
       testWidgets(
         '$axis template preserves bindings and edits for ${key ?? 'list index'}',

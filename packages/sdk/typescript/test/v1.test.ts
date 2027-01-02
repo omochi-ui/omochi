@@ -908,6 +908,33 @@ test('render orders component prefixes and template capacity', () => {
       { kind: 'template' as const, path: '/children', nodes: [node], dataPath },
     ],
   });
+  {
+    const { full, half } = fixture('snapshot').templateBacktrack;
+    const b = list('b', leaf, '/b/0/old');
+    declaration.root = {
+      key: 'root',
+      component: 'Column',
+      props: {},
+      slots: [
+        {
+          path: '/children',
+          kind: 'list',
+          nodes: [list('a', { ...leaf, key: 'other' }, '/a'), b],
+        },
+      ],
+    };
+    declaration.data = { a: [], b: [{ old: [], new: Array(full).fill(null) }] };
+    const r = new Reconciler([], '1.0');
+    const snapshot = new A2uiSnapshot();
+    for (const message of r.render(declaration)) snapshot.apply(message);
+    b.slots[0]!.dataPath = '/b/0/new';
+    declaration.data = {
+      a: Array(half).fill(null),
+      b: [{ old: Array(half).fill(null), new: [] }],
+    };
+    for (const message of r.render(declaration)) snapshot.apply(message);
+    assert.deepEqual(r.render(declaration), []);
+  }
   const nested = list('inner', leaf, '/few');
   const root = list('root', nested, '/many');
   declaration.root = root;
@@ -1664,6 +1691,19 @@ test('generated Action calls protect arguments after the editor closes', () => {
 
 test('drafts survive loading screens and each intermediate row update', () => {
   const cases = fixture('draft-delivery');
+  const independent = new Reconciler([], '1.0');
+  const replay = new A2uiSnapshot();
+  for (const [a, z] of [
+    [50, 120],
+    [120, 50],
+  ] as const) {
+    for (const message of independent.render({
+      ...fixture('basic').declaration,
+      root: cases.independentLists,
+      data: { query: '', a: Array(a).fill(null), z: Array(z).fill(null) },
+    }))
+      replay.apply(message);
+  }
   for (const { value, valid } of cases.rowIds) {
     const declaration = fixture('basic').declaration;
     declaration.data = { rows: [{ id: value }] };

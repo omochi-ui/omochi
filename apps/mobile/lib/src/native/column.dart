@@ -66,7 +66,6 @@ Widget nativeColumn(
       'TextField',
       'List',
       'CheckBox',
-      'ChoicePicker',
       'DateTimeInput',
     }.contains(child.type);
     return _ColumnChild(

@@ -4461,10 +4461,11 @@ void _ownershipTests() {
       await tester.pumpWidget(const SizedBox());
       client.onRetract(channelOf(counterId));
       client.scope = TestScope('new');
-      if (changedOwner)
+      if (changedOwner) {
         data['flags'] = [
           {'id': 'Y'},
         ];
+      }
       client.onMessage(_create(components, data: data));
       expect(
         hub.skippedDrafts(counterId),
@@ -4808,6 +4809,27 @@ void _ownershipTests() {
     }
     await save(tester);
   }
+
+  testWidgets(
+    'a picker expires when a map template switches away and back before paint',
+    (tester) async {
+      for (final key in ['orders', 'other']) {
+        data[key] = {
+          'a': {'id': 'A'},
+        };
+      }
+      component('save')['action']['event']['context']['order'] = {
+        '@path': '/orders/a/id',
+      };
+      await openTimePicker(tester);
+      for (final path in ['/other', '/orders']) {
+        component('root')['children']['path'] = path;
+        replace(component('root'));
+      }
+      await confirmTimeAndSave(tester);
+      expect(saved()['input'], '11:00:45Z');
+    },
+  );
 
   for (final path in ['/id', '/', '/other']) {
     testWidgets('a picker watches the confirmed root ID (update $path)', (

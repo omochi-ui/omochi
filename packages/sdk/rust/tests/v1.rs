@@ -651,6 +651,28 @@ fn render_orders_component_prefixes_and_template_capacity() {
     declaration.root =
         serde_json::from_value(list("root", list("inner", leaf.clone(), "/few"), "/many")).unwrap();
     let model = |value: Value| value.as_object().unwrap().clone();
+    {
+        let mut d = declaration.clone();
+        let rows = |key: &str| cases["templateBacktrack"][key].as_u64().unwrap() as usize;
+        let root = |path: &str| {
+            serde_json::from_value(json!({"key":"root","component":"Column","props":{},"slots":[{"path":"/children","kind":"list","nodes":[list("a",json!({"key":"other","component":"Text","props":{"text":"row"}}),"/a"),list("b",leaf.clone(),path)]}]})).unwrap()
+        };
+        d.root = root("/b/0/old");
+        d.data = model(json!({"a":[],"b":[{"old":[],"new":vec![Value::Null;rows("full")]}]}));
+        let mut r = Reconciler::with_version([], WireVersion::V1);
+        let mut snapshot = omochi_ui::A2uiSnapshot::new();
+        for message in r.render(d.clone()).unwrap() {
+            snapshot.apply(&message).unwrap();
+        }
+        d.root = root("/b/0/new");
+        d.data = model(
+            json!({"a":vec![Value::Null;rows("half")],"b":[{"old":vec![Value::Null;rows("half")],"new":[]}]}),
+        );
+        for message in r.render(d.clone()).unwrap() {
+            snapshot.apply(&message).unwrap();
+        }
+        assert!(r.render(d).unwrap().is_empty());
+    }
     declaration.data = model(json!({
         "many": vec![Value::Null; rows("outer")], "few": vec![Value::Null; rows("inner")],
     }));
@@ -1296,6 +1318,17 @@ fn draft_delivery() {
         result["data"] = data.clone();
         serde_json::from_value(result).unwrap()
     };
+    let mut independent = Reconciler::with_version([], WireVersion::V1);
+    let mut replay = omochi_ui::A2uiSnapshot::new();
+    for (a, z) in [(50, 120), (120, 50)] {
+        let view = declaration(
+            &cases["independentLists"],
+            &json!({"query":"","a":vec![Value::Null;a],"z":vec![Value::Null;z]}),
+        );
+        for message in independent.render(view).unwrap() {
+            replay.apply(&message).unwrap();
+        }
+    }
     let mut prospective = Reconciler::with_version([], WireVersion::V1);
     prospective
         .render(declaration(

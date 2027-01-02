@@ -571,9 +571,10 @@ class Runtime(Generic[StateType, UIType]):
         failed = False
         try:
             self._source = aiter(self._transport.receive())
-            await self._transport.send(hello())
-            await self._render_all_and_send()
-            self._ready.set()
+            async with self._lock:
+                await self._transport.send(hello())
+                await self._render_all_and_send()
+                self._ready.set()
             while not self._stopping.is_set():
                 self._receive_task = asyncio.ensure_future(anext(self._source))
                 try:
