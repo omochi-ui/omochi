@@ -2633,8 +2633,12 @@ fn displayed_rows_own_edits_when_a_provider_is_hidden_or_restored() {
                 .clone();
             panel.edit_instance("main", &key, json!(temporary)).unwrap();
             panel.edit("main", "field", json!("memo")).unwrap();
-            panel.apply(&patch(target, json!(temporary))).unwrap();
-            assert_eq!(action(&panel)["input"], "memo");
+            for _ in 0..2 {
+                panel.apply(&patch(target, json!(temporary))).unwrap();
+                assert_eq!(action(&panel)["input"], "memo");
+            }
+            panel.apply(&patch(target, json!("different"))).unwrap();
+            assert_eq!(action(&panel)["input"], "original");
             continue;
         }
         panel.edit("main", "provider", json!(temporary)).unwrap();

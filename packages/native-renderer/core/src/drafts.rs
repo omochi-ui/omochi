@@ -1637,7 +1637,11 @@ impl Drafts {
                 )
                 && !ownership.external_to_filled_row(&binding.path, &filled_vacancies)
             {
-                next.rules.insert(binding.clone(), rule.clone());
+                let mut retained = rule.clone();
+                if dependency(ownership).is_none() {
+                    retained.ownership.local_ids.remove(&path);
+                }
+                next.rules.insert(binding.clone(), retained);
             }
         }
         let mut pruned_at = self.edits.len();
