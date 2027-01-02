@@ -1300,6 +1300,10 @@ class SurfaceDrafts {
           invalidatedBranch(row, maps, rows, identifiedGroups),
         );
       }
+      const toggled = (path: string) =>
+        edits.has(path) &&
+        previous.has(path) &&
+        inactive.has(path) !== this.inactive.has(path);
       function expired(path: string, { owners, localIds, maps }: Ownership) {
         if (
           path !== ownWrite &&
@@ -1311,13 +1315,17 @@ class SurfaceDrafts {
           if (recordId(lookup(optimistic, id)) !== expected) return true;
         return owners.some(({ row }) => {
           const next = lookup(projection, row);
-          // A child edit can materialize an entire row in a vacant slot.
           const prior = readBefore(row);
+          const collection = parentPath(row);
+          const indexed = Array.isArray(readBefore(collection));
+          if (indexed !== Array.isArray(readAfter(collection))) return true;
+          // A row's own value can be suspended with its parent. Other
+          // bindings belong to the value or vacant position they saw.
+          if (path === row && toggled(path)) return false;
           if (missingRow(next, prior == null)) return true;
-          // A dormant write can change a scalar row without leaving edits.
           if (
             path !== ownWrite &&
-            prior != null &&
+            (prior != null || (indexed && !covers(row, path))) &&
             replacedRowValue(prior, next)
           )
             return true;
