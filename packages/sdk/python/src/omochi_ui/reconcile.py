@@ -21,8 +21,8 @@ from .row_order import (
 )
 from .snapshot import (
     _clone,
-    _ordinary_children,
     _order_template_components,
+    _ordinary_children,
     _pointer_parts,
     _template_updates_commute,
     _update_at_pointer,
