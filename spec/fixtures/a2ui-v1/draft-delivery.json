@@ -77,7 +77,8 @@
       "viaLocals":{"a":{"initial":{},"resetKey":0}},
       "before":{"profile":{"name":"abc"}},
       "unsafe":{"profile":{"name":"abc","extra":null}},
-      "error":"replacement would reset an input",
+      "unsafeRoot":{"key":"root","component":"Text","props":{"text":"Loading 0"}},
+      "error":"unrepresentable data patch",
       "retry":{"profile":{"name":"abc"}},"patches":[]
     },
     {

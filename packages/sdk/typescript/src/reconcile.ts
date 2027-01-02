@@ -454,7 +454,12 @@ function inputPaths(
       const local = prefix === '/$local' || prefix.startsWith('/$local/');
       const rows =
         prefix === '/$local'
-          ? locals
+          ? Object.fromEntries(
+              Object.entries(locals).map(([key, local]) => [
+                key,
+                local.initial,
+              ]),
+            )
           : local
             ? localValue(locals, prefix)
             : lookup(data, prefix);
