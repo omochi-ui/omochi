@@ -175,7 +175,17 @@ def flatten(
                     and node.component in ("List", "Column", "Row")
                     and catalog_id in (STANDARD_CATALOG, v1.BASIC_V1)
                 )
-                (scope.templates if template else scope.children).extend(ids)
+                if template:
+                    data_path = (
+                        slot.data_path
+                        if slot.kind == "template"
+                        else value["children"].get("path")
+                    )
+                    if not isinstance(data_path, str):
+                        raise DeclarationError("missing template path")
+                    scope.templates.extend((child, data_path) for child in ids)
+                else:
+                    scope.children.extend(ids)
             if slot.kind == "single":
                 slot_value: Any = ids[0]
             elif slot.kind == "template":

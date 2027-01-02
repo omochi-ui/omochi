@@ -1,0 +1,353 @@
+{
+  "standaloneJapanese": {"key":"root","component":"TextField","props":{"label":"Japanese","value":{"path":"/groups/0/labels/ja"}}},
+  "standaloneName": {"key":"root","component":"TextField","props":{"label":"Name","value":{"path":"/inputs/name"}}},
+  "recordFrench": {"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[
+        {"key":"fr","component":"TextField","props":{"label":"French","value":{"path":"/profile/rows/0/fr"}}},
+        {"key":"map","component":"Text","props":{"text":"Done"}}
+      ]}]},
+  "outerNameInput": {"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[
+        {"key":"outer","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/profile/rows","nodes":[
+          {"key":"editor","component":"TextField","props":{"label":"Name","value":{"path":"/inputs/name"}}}
+        ]}]},
+        {"key":"map","component":"Text","props":{"text":"Done"}}
+      ]}]},
+  "mapAtEndpoint":{"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[
+        {"key":"name","component":"TextField","props":{"label":"Name","value":{"path":"/profile/rows/2/name"}}},
+        {"key":"map","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/profile/rows/2","nodes":[{"key":"entry","component":"Text","props":{"text":{"path":"."}}}]}]}
+      ]}]},
+  "mapWithName": {"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[
+        {"key":"name","component":"TextField","props":{"label":"Name","value":{"path":"/profile/rows/0/name"}}},
+        {"key":"map","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/profile/rows/0","nodes":[{"key":"entry","component":"Text","props":{"text":{"path":"."}}}]}]}
+      ]}]},
+  "loadingText": {"key":"root","component":"Text","props":{"text":"Loading"}},
+  "firstRowName": {"key":"root","component":"TextField","props":{"label":"Name","value":{"path":"/profile/rows/0/name"}}},
+  "secondRowName": {"key":"root","component":"TextField","props":{"label":"Name","value":{"path":"/profile/rows/1/name"}}},
+  "redirectMap": {"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[
+    {"key":"name","component":"TextField","props":{"label":"Name","value":{"path":"/profile/rows/0/name"}}},
+    {"key":"map","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/other","nodes":[{"key":"entry","component":"Text","props":{"text":{"path":"."}}}]}]}
+  ]}]},
+  "lastSku": {"key":"root","component":"TextField","props":{"label":"SKU","value":{"path":"/profile/rows/3/sku"}}},
+  "skuOnly": {"key": "root", "component": "TextField", "props": {"label": "SKU", "value": {"path": "/profile/rows/2/sku"}}},
+  "sparseNestedRows": {
+    "key": "root", "component": "Column", "props": {},
+    "slots": [{ "kind": "list", "path": "/children", "nodes": [
+      { "key": "sku", "component": "TextField", "props": { "label": "SKU", "value": { "path": "/profile/rows/3/sku" } } },
+      { "key": "outer", "component": "List", "props": {},
+        "slots": [{ "kind": "template", "path": "/children", "dataPath": "/profile/rows", "nodes": [
+          { "key": "row", "component": "Column", "props": {},
+            "slots": [{ "kind": "list", "path": "/children", "nodes": [
+              { "key": "item", "component": "TextField", "props": { "label": "Item", "value": { "path": "items/3/sku" } } },
+              { "key": "inner", "component": "List", "props": {},
+                "slots": [{ "kind": "template", "path": "/children", "dataPath": "items", "nodes": [
+                  { "key": "name", "component": "TextField", "props": { "label": "Name", "value": { "path": "name" } } }
+                ] }]
+              }
+            ] }]
+          }
+        ] }]
+      }
+    ] }]
+  },
+  "rowNames": {
+    "key": "root",
+    "component": "List",
+    "props": {},
+    "slots": [
+      {
+        "kind": "template",
+        "path": "/children",
+        "dataPath": "/rows/",
+        "nodes": [{"key": "editor", "component": "TextField", "props": {"label": "Name", "value": {"path": "name"}}}]
+      }
+    ]
+  },
+  "itemNames": {
+    "key": "root",
+    "component": "List",
+    "props": {},
+    "slots": [
+      {
+        "kind": "template",
+        "path": "/children",
+        "dataPath": "/items",
+        "nodes": [{"key": "editor", "component": "TextField", "props": {"label": "Name", "value": {"path": "name"}}}]
+      }
+    ]
+  },
+  "pickerAndRows": {
+    "key": "root",
+    "component": "Column",
+    "props": {},
+    "slots": [
+      {
+        "kind": "list",
+        "path": "/children",
+        "nodes": [
+          {
+            "key": "picker",
+            "component": "ChoicePicker",
+            "props": {
+              "variant": "multipleSelection",
+              "options": [{"label": "A", "value": "a"}],
+              "value": {"path": "/picks"}
+            }
+          },
+          {
+            "key": "list",
+            "component": "List",
+            "props": {},
+            "slots": [
+              {
+                "kind": "template",
+                "path": "/children",
+                "dataPath": "/picks",
+                "nodes": [
+                  {
+                    "key": "editor",
+                    "component": "TextField",
+                    "props": {"label": "Name", "value": {"path": "/profile/name"}}
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "pickEditors": {
+    "key": "root",
+    "component": "List",
+    "props": {},
+    "slots": [
+      {
+        "kind": "template",
+        "path": "/children",
+        "dataPath": "/picks",
+        "nodes": [
+          {
+            "key": "editor",
+            "component": "TextField",
+            "props": {"label": "Name", "value": {"path": "/profile/name"}}
+          }
+        ]
+      }
+    ]
+  },
+  "profileSummary": {
+    "key": "root",
+    "component": "Column",
+    "props": {},
+    "slots": [
+      {
+        "kind": "list",
+        "path": "/children",
+        "nodes": [
+          {"key": "name", "component": "Text", "props": {"text": {"path": "/profile/name"}}},
+          {
+            "key": "submit",
+            "component": "Button",
+            "props": {"action": {"event": {"name": "save", "context": {"input": {"contact": [{"path": "/profile"}]}}}}},
+            "slots": [
+              {
+                "path": "/child",
+                "kind": "single",
+                "nodes": [{"key": "label", "component": "Text", "props": {"text": "Save"}}]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "profileChoice": {
+    "key": "root",
+    "component": "ChoicePicker",
+    "props": {
+      "variant": "multipleSelection",
+      "options": [{"label": "A", "value": "a"}, {"label": "B", "value": "b"}],
+      "value": {"path": "/profile/choice"}
+    }
+  },
+  "newRowName": {
+    "key": "root",
+    "component": "Column",
+    "props": {},
+    "slots": [
+      {
+        "kind": "list",
+        "path": "/children",
+        "nodes": [
+          {
+            "key": "input",
+            "component": "TextField",
+            "props": {"label": "Name", "value": {"path": "/profile/rows/0/name"}}
+          },
+          {
+            "key": "list",
+            "component": "List",
+            "props": {},
+            "slots": [
+              {
+                "kind": "template",
+                "path": "/children",
+                "dataPath": "/profile/rows",
+                "nodes": [
+                  {
+                    "key": "editor",
+                    "component": "TextField",
+                    "props": {"label": "Name", "value": {"path": "name"}}
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "existingRowNames": {
+    "key": "root",
+    "component": "Column",
+    "props": {},
+    "slots": [
+      {
+        "kind": "list",
+        "path": "/children",
+        "nodes": [
+          {
+            "key": "list",
+            "component": "List",
+            "props": {},
+            "slots": [
+              {
+                "kind": "template",
+                "path": "/children",
+                "dataPath": "/profile/rows",
+                "nodes": [
+                  {
+                    "key": "editor",
+                    "component": "TextField",
+                    "props": {"label": "Name", "value": {"path": "name"}}
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "newMapItem": {
+    "key": "root",
+    "component": "Column",
+    "props": {},
+    "slots": [
+      {
+        "kind": "list",
+        "path": "/children",
+        "nodes": [
+          {
+            "key": "list",
+            "component": "List",
+            "props": {},
+            "slots": [
+              {
+                "kind": "template",
+                "path": "/children",
+                "dataPath": "/profile/rows",
+                "nodes": [
+                  {
+                    "key": "editor",
+                    "component": "TextField",
+                    "props": {"label": "Name", "value": {"path": "name"}}
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "key": "input",
+            "component": "TextField",
+            "props": {"label": "SKU", "value": {"path": "/profile/rows/tea/sku"}}
+          }
+        ]
+      }
+    ]
+  },
+  "mapItemSummary": {
+    "key": "root",
+    "component": "Button",
+    "props": {"action": {"event": {"name": "save", "userMessage": {"path": "/profile/rows/tea/name"}}}},
+    "slots": [
+      {
+        "kind": "single",
+        "path": "/child",
+        "nodes": [{"key": "ok", "component": "Text", "props": {"text": "Save"}}]
+      }
+    ]
+  },
+  "reboundGap": {
+    "key": "root",
+    "component": "Column",
+    "props": {},
+    "slots": [
+      {
+        "kind": "list",
+        "path": "/children",
+        "nodes": [
+          {
+            "key": "list",
+            "component": "List",
+            "props": {},
+            "slots": [
+              {
+                "kind": "template",
+                "path": "/children",
+                "dataPath": "/other",
+                "nodes": [
+                  {
+                    "key": "editor",
+                    "component": "TextField",
+                    "props": {"label": "Name", "value": {"path": "detail/name"}}
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "key": "save",
+            "component": "Button",
+            "props": {"action": {"event": {"name": "save", "context": {"input": {"path": "/profile/rows/1/detail"}}}}},
+            "slots": [
+              {
+                "kind": "single",
+                "path": "/child",
+                "nodes": [{"key": "ok", "component": "Text", "props": {"text": "Save"}}]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "rowSelection": {
+    "key": "root",
+    "component": "List",
+    "props": {},
+    "slots": [
+      {
+        "kind": "template",
+        "path": "/children",
+        "dataPath": "/rows",
+        "nodes": [
+          {
+            "key": "editor",
+            "component": "TextField",
+            "props": {"label": "Name", "value": {"path": "/profile/selection"}}
+          }
+        ]
+      }
+    ]
+  }
+}

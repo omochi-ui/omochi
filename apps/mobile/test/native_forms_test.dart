@@ -2774,6 +2774,55 @@ void _ownershipTests() {
       .controller!
       .text;
 
+  final delivery = jsonDecode(
+    File('../../spec/fixtures/a2ui-v1/draft-delivery.json').readAsStringSync(),
+  ) as Json;
+  for (final (index, example)
+      in (delivery['rows'] as List)
+          .cast<Json>()
+          .where((c) => c['saveEachStep'] == true)
+          .indexed) {
+    testWidgets('save the edited row after each SDK row update $index', (
+      tester,
+    ) async {
+      data = {'rows': example['before']};
+      component('root')['component'] = 'Column';
+      component('root')['children'] = ['inner', 'save'];
+      component('inner')['children'] = {
+        'componentId': 'field',
+        'path': '/rows',
+      };
+      component('field')['value'] = {'@path': 'name'};
+      component('save')['action']['event']['context'] = {
+        'input': {'@path': '/rows'},
+      };
+      await mount(tester);
+      await edit(tester, value: 'Tea');
+      final expected = jsonDecode(jsonEncode(example['before'])) as List;
+      expected[0]['name'] = 'Tea';
+      for (final (step, patch)
+          in (example['patches'] as List).cast<List>().indexed) {
+        final path = patch[0] as String;
+        update(path, patch[1]);
+        final parts = path.split('/');
+        final row = expected[int.parse(parts[2])] as Json;
+        if (patch[1] == null) {
+          row.remove(parts[3]);
+        } else {
+          row[parts[3]] = patch[1];
+        }
+        await tester.pumpAndSettle();
+        expect(displayed(tester), 'Tea');
+        await save(tester);
+        expect(client.scope!.actions, hasLength(step + 1));
+        expect(
+          client.scope!.actions.last['action']['context']['input'],
+          expected,
+        );
+      }
+    });
+  }
+
   void control(Object selection, Json props) {
     data['selection'] = selection;
     component('root').addAll({

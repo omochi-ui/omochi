@@ -43,9 +43,10 @@ versions. A 1.0 delete for an absent surface has no effect. Do not translate
 between versions in Gateway v4 or change resources/1. Route client events
 only to the owning service and generation under its existing lease.
 
-Local SDK JSONL connections have no generation acknowledgement. On reuse of a
-deleted ID, each SDK's `LocalServerTransport` closes connections that held the
-previous generation. Clients reconnect for a fresh snapshot. A connection also
+Local JSONL connections have no generation acknowledgement. On reuse of a
+deleted ID, the SDKs' `LocalServerTransport` and the MCP utility's
+`LocalTransport` close connections that held the previous generation. Clients
+reconnect for a fresh snapshot. A connection also
 closes when its deleted-ID history exceeds 1,024 entries or 64 KiB of UTF-8 IDs.
 An absent 1.0 delete never contributes to this history.
 
@@ -157,9 +158,19 @@ same projection. Suppress sends while applying changes and discard stale
 asynchronous results. Before sending, check the fields read by the Action,
 including reads through a parent object, interpolation or a function argument.
 Block an incomplete edit or a value outside the current Slider range, date
-or time limits, or ChoicePicker options. Allow independent actions such as
-Cancel. When selecting again, retain only options still offered. A transport acknowledgement does
+or time limits, or ChoicePicker options. Recheck the current control even
+after the server confirms its value. Check an overlapping binding at the
+control's own path, including edits below a selection array. Keep constraints
+on a pending edit through confirmation screens until the field is rebound
+or the edit is superseded. Allow independent actions such as Cancel. When selecting again, retain only options still offered. A transport acknowledgement does
 not confirm values. Never replay Actions on reconnect.
+
+The shared [date and time cases](fixtures/a2ui-v1/datetime-limits.json)
+cover inclusive bounds. Validate the actual calendar date before comparing
+it. A date-only control uses the written calendar day and ignores time-only
+limits. A date-only bound covers the entire day. A time-only bound recurs
+daily. Interpret a bound without an offset on the editor's clock. Convert
+explicit offsets to that clock and preserve the selected offset on edits.
 
 Use decoded pointer segments. A server write wins at and below its actual
 path even for an equal value. Validate the write against the confirmed
@@ -176,6 +187,11 @@ use the full confirmed row to check a reconnect. A map key identifies its
 row. Keep edits across component-only transitions and reset only explicitly
 updated local keys. A delayed write to the same path is authoritative
 because the protocol has no per-edit acknowledgement.
+
+In data-model.json and draft-delivery.json, a string in `root`, `viaRoot`,
+`afterRoot` or `unsafeRoot` names a reusable SDK declaration in
+[draft-views.json](fixtures/a2ui-v1/draft-views.json). Wire messages and
+expected values stay explicit in each case.
 
 In fixtures/a2ui-v1/draft-state.json, initial and confirmed are server-only
 models, edit is local, server is an update body without surfaceId, display
@@ -223,11 +239,35 @@ Compare array holes as null. Remove unused local trailing slots on
 rollback, preserving server nulls and the indices of remaining edits.
 
 SDKs must protect possible input paths across data-preserving screen
-changes, including intermediate screens with no form. Consider rows that
+changes, including intermediate screens with no form. On the same record,
+reject an ancestor replacement required by an explicit null or empty key
+if it would reset an otherwise unchanged input. This includes replacing
+an owning map row when the field itself lives elsewhere, and replacing a
+resized array while a retained row still has pending input. Hiding a
+collection preserves the meaning of its keys for standalone editors too.
+If a path has served as both a map and a record, protect any surviving
+map edits across an ID change. Reject the change if the new screen still
+reads a possible edit to the old record. For literal interpolations, SDKs
+track individual paths and flat Basic calls with named path arguments,
+using ECMAScript whitespace. For computed templates, nested format strings
+or unsupported syntax, conservatively assume a read of the whole model.
+Release a protected range when
+its last owning template switches collections. Consider rows that
 local writes can create. Check each intermediate model in delivery order.
 Prefer the usual order, defer independent changes that would temporarily
 collapse distinct anonymous rows, and reject unsafe transitions before
 committing any declaration or history.
+
+For each array, reject final collisions involving changed rows before
+scheduling. Retry a blocked write when its own row changes or a conflicting
+identity is released. If all remaining writes are blocked, resume at the
+latest choice involving a blocked row or a holder of its target. Writes
+to distinct leaves commute. Cache exhausted sets of completed writes so
+different permutations do not repeat the same failed search. Only
+speculative candidate checks after a deadlock count against the limit of
+100,000 per array. Group width, normal dependency chains and the retained
+prefix do not consume this budget. Report exhaustion separately from a
+proven collision and leave the previous declaration and history intact.
 
 In fixtures/a2ui-v1/draft-ownership.json start a fresh surface per case.
 Edit and click use zero-based occurrences of component IDs. Apply server

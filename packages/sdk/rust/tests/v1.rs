@@ -1071,6 +1071,48 @@ fn v1_replay() {
 }
 
 #[test]
+fn protected_array_index_limit_preserves_pending_edits() {
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let mut declaration: Declaration =
+        serde_json::from_value(basic["declaration"].clone()).unwrap();
+    declaration.root=serde_json::from_value(json!({"key":"root","component":"TextField","props":{"label":"Name","value":{"path":"/rows/0/name"}}})).unwrap();
+    let mut rows = vec![json!(0); 10002];
+    rows[0] = json!({"name":"Alice"});
+    declaration.data.insert("rows".into(), Value::Array(rows));
+    let mut r = Reconciler::with_version([], WireVersion::V1);
+    let mut client = omochi_ui::A2uiSnapshot::new();
+    for message in r.render(declaration.clone()).unwrap() {
+        client.apply(&message).unwrap();
+    }
+    declaration.data["rows"][10000] = json!(1);
+    declaration.data["rows"][10001] = json!(1);
+    for _ in 0..2 {
+        assert!(r.render(declaration.clone()).is_err());
+    }
+    declaration.data["rows"][10001] = json!(0);
+    let changes = r.render(declaration).unwrap();
+    assert_eq!(
+        changes,
+        vec![
+            json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/rows/10000","value":1}})
+        ]
+    );
+    client.apply(&changes[0]).unwrap();
+}
+
+fn draft_view(value: &Value) -> omochi_ui::Node {
+    static VIEWS: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
+        serde_json::from_str(include_str!(
+            "../../../../spec/fixtures/a2ui-v1/draft-views.json"
+        ))
+        .unwrap()
+    });
+    let root = value.as_str().map_or(value, |name| &VIEWS[name]);
+    serde_json::from_value(root.clone()).unwrap()
+}
+
+#[test]
 fn v1_data() {
     let basic: Value =
         serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
@@ -1081,14 +1123,95 @@ fn v1_data() {
     for case in cases {
         let mut declaration: Declaration =
             serde_json::from_value(basic["declaration"].clone()).unwrap();
+        if let Some(catalog) = case["catalogId"].as_str() {
+            declaration.catalog_id = catalog.into();
+        }
         let mut r = Reconciler::with_version([], WireVersion::V1);
+        if let Some(path) = case.get("binding") {
+            declaration.root=serde_json::from_value(json!({"key":"root","component":"TextField","props":{"label":"Input","value":{"path":path}}})).unwrap();
+        }
+        if let Some(locals) = case.get("locals") {
+            declaration.locals = serde_json::from_value(locals.clone()).unwrap();
+        }
+        if let Some(root) = case.get("root") {
+            declaration.root = draft_view(root);
+        }
         declaration.data = case["before"].as_object().unwrap().clone();
-        r.render(declaration.clone()).unwrap();
+        let initial = r.render(declaration.clone()).unwrap();
+        if let Some(expected) = case.get("initialMessages") {
+            assert_eq!(json!(initial), *expected);
+        }
+        let mut client = omochi_ui::A2uiSnapshot::new();
+        if let Some(edit) = case.get("edit") {
+            for message in &initial {
+                client.apply(message).unwrap();
+            }
+            for message in edit
+                .as_array()
+                .map_or(std::slice::from_ref(edit), Vec::as_slice)
+            {
+                client.apply(message).unwrap();
+            }
+            let mut bad = declaration.clone();
+            bad.data = case["rejected"].as_object().unwrap().clone();
+            if let Some(root) = case.get("afterRoot") {
+                bad.root = draft_view(root);
+            }
+            if let Some(empty) = case.get("beforeSync") {
+                let mut synced = Reconciler::with_version([], WireVersion::V1);
+                let mut initial = declaration.clone();
+                initial.data = empty.as_object().unwrap().clone();
+                synced.render(initial).unwrap();
+                synced.sync_data("main", declaration.data.clone());
+                assert!(synced.render(bad.clone()).is_err());
+            }
+            assert!(r.render(bad.clone()).is_err());
+            assert!(r.render(declaration.clone()).unwrap().is_empty());
+            if let Some(root) = case.get("viaRoot") {
+                let mut intermediate = declaration.clone();
+                intermediate.root = draft_view(root);
+                for message in r.render(intermediate.clone()).unwrap() {
+                    client.apply(&message).unwrap();
+                }
+                assert!(r.render(bad).is_err());
+                assert!(r.render(intermediate).unwrap().is_empty());
+            }
+        }
+        if let Some(root) = case.get("afterRoot") {
+            declaration.root = draft_view(root);
+        }
         declaration.data = case["after"].as_object().unwrap().clone();
-        assert_eq!(
-            Value::Array(r.render(declaration).unwrap()),
-            case["messages"]
-        );
+        let changes = r.render(declaration.clone()).unwrap();
+        if case.get("edit").is_some() {
+            if case.get("afterRoot").is_some() {
+                let mut rejected = declaration.clone();
+                rejected.data = case["rejected"].as_object().unwrap().clone();
+                assert!(r.render(rejected.clone()).is_err());
+                assert!(r.render(declaration.clone()).unwrap().is_empty());
+                assert!(r.render(rejected).is_err());
+            }
+            for message in &changes {
+                client.apply(message).unwrap();
+            }
+            let model = &client.messages()[2]["updateDataModel"]["value"];
+            let actual = match case.get("expectedKey") {
+                None => &model["inputs"],
+                Some(Value::Null) => model,
+                Some(key) => &model[key.as_str().unwrap()],
+            };
+            assert_eq!(actual, &case["expectedInputs"]);
+            if let Some(confirmed) = case.get("confirmed") {
+                declaration.data = confirmed.as_object().unwrap().clone();
+                for message in r.render(declaration).unwrap() {
+                    client.apply(&message).unwrap();
+                }
+                assert_eq!(
+                    client.messages()[2]["updateDataModel"]["value"]["profile"],
+                    confirmed["profile"]
+                );
+            }
+        }
+        assert_eq!(Value::Array(changes), case["messages"]);
     }
 }
 
@@ -1192,4 +1315,419 @@ fn combined_depth_rejection_keeps_sibling_diffs() {
     let messages = r.render(declaration).unwrap();
     assert_eq!(messages.len(), 2);
     assert_eq!(messages[1]["updateDataModel"]["path"], "/z");
+}
+
+#[test]
+fn generated_action_protects_arguments_after_editor_closes() {
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let action = &basic["customAction"];
+    let mut sites = omochi_ui::CatalogSites::new();
+    sites.insert(
+        "Form",
+        &[
+            ("value", "expression"),
+            ("summary.functionCall", "expression"),
+            ("summary.event.userMessage", "expression"),
+            ("onSave", "literal"),
+            ("onSave.functionCall", "expression"),
+            ("onSave.event", "literal"),
+            ("onSave.event.userMessage", "expression"),
+            ("onSave.event.context", "fields"),
+        ],
+    );
+    let mut reconciler = Reconciler::with_version([], WireVersion::V1);
+    let mut render = |root: &str, data: &str| {
+        let mut declaration: Declaration =
+            serde_json::from_value(basic["declaration"].clone()).unwrap();
+        declaration.catalog_id = "urn:test:form".into();
+        declaration.root = serde_json::from_value(action[root].clone()).unwrap();
+        declaration.data = action[data].as_object().unwrap().clone();
+        reconciler.render_with_sites(declaration, &sites)
+    };
+    render("editor", "before").unwrap();
+    assert!(render("checkRead", "rejected").is_err());
+    assert!(render("labelRead", "rejected").is_err());
+    assert!(render("confirmMessage", "rejected").is_err());
+    assert!(render("confirm", "rejected").is_err());
+    assert_eq!(
+        Value::Array(render("confirm", "after").unwrap()),
+        action["messages"]
+    );
+    assert!(render("confirm", "rejected").is_err());
+    render("display", "rejected").unwrap();
+}
+
+#[test]
+fn draft_delivery() {
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let cases: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/draft-delivery.json"
+    ))
+    .unwrap();
+    let maps = &cases["mapIdChanges"];
+    let views: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/draft-views.json"
+    ))
+    .unwrap();
+    let declaration = |root: &Value, data: &Value| -> Declaration {
+        let mut result = basic["declaration"].clone();
+        result["root"] = root.clone();
+        result["data"] = data.clone();
+        serde_json::from_value(result).unwrap()
+    };
+    let mut independent = Reconciler::with_version([], WireVersion::V1);
+    let mut replay = omochi_ui::A2uiSnapshot::new();
+    for (a, z) in [(50, 120), (120, 50)] {
+        let view = declaration(
+            &cases["independentLists"],
+            &json!({"page":{"query":"","a":vec![Value::Null;a],"z":vec![Value::Null;z]}}),
+        );
+        for message in independent.render(view).unwrap() {
+            replay.apply(&message).unwrap();
+        }
+    }
+    let mut prospective = Reconciler::with_version([], WireVersion::V1);
+    prospective
+        .render(declaration(
+            &maps["prospectiveWriter"],
+            &maps["prospectiveBefore"],
+        ))
+        .unwrap();
+    let prospect = declaration(&maps["prospectiveRoot"], &maps["prospectiveAfter"]);
+    assert!(!prospective.render(prospect.clone()).unwrap().is_empty());
+    prospective.sync_data(
+        "main",
+        maps["prospectiveConfirmed"].as_object().unwrap().clone(),
+    );
+    assert_eq!(
+        prospective.render(prospect).unwrap()[0]["updateDataModel"],
+        json!({"surfaceId":"main", "path":"/n", "value":0})
+    );
+    let vacancies = &cases["rowVacancies"];
+    let root = &cases["views"]["absolute"]["root"];
+    for hidden in [false, true] {
+        let mut reconciler = Reconciler::with_version([], WireVersion::V1);
+        reconciler
+            .render(declaration(root, &vacancies["named"]))
+            .unwrap();
+        let target = if hidden { &views["loadingText"] } else { root };
+        if hidden {
+            reconciler
+                .render(declaration(target, &vacancies["named"]))
+                .unwrap();
+        }
+        let messages = reconciler
+            .render(declaration(target, &vacancies["namedFilled"]))
+            .unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(
+            messages[0]["updateDataModel"],
+            json!({"surfaceId":"main", "path":"/rows/A/id", "value":"A"})
+        );
+        assert_eq!(
+            messages[1]["updateDataModel"],
+            json!({"surfaceId":"main", "path":"/rows/A/caption", "value":"note"})
+        );
+    }
+    let mut standalone = Reconciler::with_version([], WireVersion::V1);
+    let old_field = declaration(&vacancies["standaloneWriter"], &vacancies["named"]);
+    standalone.render(old_field.clone()).unwrap();
+    assert!(
+        standalone
+            .render(declaration(
+                &vacancies["namedWriter"],
+                &vacancies["namedFilled"]
+            ))
+            .unwrap_err()
+            .to_string()
+            .contains("edited row identity changed")
+    );
+    assert!(standalone.render(old_field).unwrap().is_empty());
+    let history = &vacancies["retainedMapHistory"];
+    let screen = |step: &Value| {
+        declaration(
+            &vacancies[step[0].as_str().unwrap()],
+            &vacancies[step[1].as_str().unwrap()],
+        )
+    };
+    let prefix = history["history"].as_array().unwrap();
+    for step in prefix {
+        standalone.render(screen(step)).unwrap();
+    }
+    assert!(
+        standalone
+            .render(screen(&history["next"]))
+            .unwrap_err()
+            .to_string()
+            .contains(history["error"].as_str().unwrap())
+    );
+    assert!(
+        standalone
+            .render(screen(prefix.last().unwrap()))
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        standalone
+            .render(screen(&history["display"]))
+            .unwrap_err()
+            .to_string()
+            .contains(history["error"].as_str().unwrap())
+    );
+    assert!(
+        standalone
+            .render(screen(&history["label"]))
+            .unwrap_err()
+            .to_string()
+            .contains(history["error"].as_str().unwrap())
+    );
+    standalone.render(screen(&history["static"])).unwrap();
+    for unsafe_order in [true, false] {
+        let mut runtime = Reconciler::with_version([], WireVersion::V1);
+        let root = &cases["views"]["nested"]["root"];
+        let before = declaration(
+            root,
+            &vacancies[if unsafe_order {
+                "nestedNamedBefore"
+            } else {
+                "nestedNamedSafeBefore"
+            }],
+        );
+        let after = declaration(
+            root,
+            &vacancies[if unsafe_order {
+                "nestedNamedUnsafe"
+            } else {
+                "nestedNamedSafeAfter"
+            }],
+        );
+        runtime.render(before.clone()).unwrap();
+        if unsafe_order {
+            assert!(
+                runtime
+                    .render(after)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("ambiguous intermediate array rows")
+            );
+            assert!(runtime.render(before).unwrap().is_empty());
+        } else {
+            let messages = runtime.render(after).unwrap();
+            let paths: Vec<_> = messages
+                .iter()
+                .map(|m| m["updateDataModel"]["path"].as_str().unwrap())
+                .collect();
+            assert_eq!(paths, ["/rows/0/items/A/id", "/rows/0/items/A/caption"]);
+        }
+    }
+    for synchronized in [false, true] {
+        let mut reconciler = Reconciler::with_version([], WireVersion::V1);
+        let hidden = &views["loadingText"];
+        reconciler
+            .render(declaration(root, &vacancies["array"]))
+            .unwrap();
+        reconciler
+            .render(declaration(hidden, &vacancies["array"]))
+            .unwrap();
+        if synchronized {
+            reconciler.sync_data(
+                "main",
+                vacancies["arrayFilled"].as_object().unwrap().clone(),
+            );
+        } else {
+            reconciler
+                .render(declaration(hidden, &vacancies["arrayFilled"]))
+                .unwrap();
+        }
+        assert!(
+            !reconciler
+                .render(declaration(hidden, &vacancies["arrayReplaced"]))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    let mut switched = Reconciler::with_version([], WireVersion::V1);
+    let writer = declaration(&maps["prospectiveWriter"], &maps["prospectiveBefore"]);
+    switched.render(writer.clone()).unwrap();
+    let error = switched
+        .render(declaration(
+            &maps["prospectiveRoot"],
+            &vacancies["collectionChanged"],
+        ))
+        .unwrap_err();
+    assert!(error.to_string().contains("integer row ID"));
+    assert!(switched.render(writer).unwrap().is_empty());
+
+    let mut parent = Reconciler::with_version([], WireVersion::V1);
+    let mut parent_writer = declaration(&maps["prospectiveWriter"], &vacancies["parentBefore"]);
+    parent_writer.root.props.get_mut("value").unwrap()["path"] = json!("/parent/rows/0/name");
+    let mut parent_view = declaration(&maps["prospectiveRoot"], &vacancies["parentBefore"]);
+    parent_view.root.slots[0].data_path = Some("/parent/rows".to_owned());
+    parent.render(parent_writer).unwrap();
+    parent.render(parent_view.clone()).unwrap();
+    parent.sync_data(
+        "main",
+        vacancies["parentConfirmed"].as_object().unwrap().clone(),
+    );
+    assert!(parent.render(parent_view).unwrap().is_empty());
+
+    let mut reconciler = Reconciler::with_version([], WireVersion::V1);
+    reconciler
+        .render(declaration(&maps["readOnlyRoot"], &maps["hidden"]))
+        .unwrap();
+    let hidden = declaration(&views["loadingText"], &maps["hidden"]);
+    reconciler.render(hidden.clone()).unwrap();
+    reconciler.sync_data("main", maps["confirmed"].as_object().unwrap().clone());
+    let update = reconciler.render(hidden).unwrap();
+    assert_eq!(
+        update[0]["updateDataModel"],
+        json!({"surfaceId":"main", "path":"/n", "value":0})
+    );
+
+    let mut reconciler = Reconciler::with_version([], WireVersion::V1);
+    let before = declaration(&views["mapWithName"], &maps["beforeRedirect"]);
+    reconciler.render(before.clone()).unwrap();
+    let error = reconciler
+        .render(declaration(&views["redirectMap"], &maps["unsafeRedirect"]))
+        .unwrap_err();
+    assert!(error.to_string().contains("integer row ID"), "{error}");
+    assert!(reconciler.render(before).unwrap().is_empty());
+    let safe = declaration(&views["redirectMap"], &maps["safeRedirect"]);
+    assert!(!reconciler.render(safe.clone()).unwrap().is_empty());
+    assert!(reconciler.render(safe).unwrap().is_empty());
+
+    let sources: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/data-model.json"
+    ))
+    .unwrap();
+    let source = |name: &str| sources.iter().find(|v| v["name"] == name).unwrap();
+    let reject = |error: omochi_ui::Error, c: &Value| {
+        let omochi_ui::Error::Declaration(reason) = error else {
+            panic!("unexpected error for {c}: {error}");
+        };
+        assert_eq!(reason, c["error"], "{c}");
+    };
+    for case in cases["rowIds"].as_array().unwrap() {
+        let mut declaration: Declaration =
+            serde_json::from_value(basic["declaration"].clone()).unwrap();
+        declaration
+            .data
+            .insert("rows".into(), json!([{"id":case["value"]}]));
+        let result = Reconciler::with_version([], WireVersion::V1).render(declaration);
+        assert_eq!(result.is_ok(), case["valid"] == true, "{case}");
+    }
+    let patches = |messages: Vec<Value>| {
+        messages
+            .into_iter()
+            .filter_map(|m| {
+                m.get("updateDataModel")
+                    .map(|p| json!([p["path"], p["value"]]))
+            })
+            .collect::<Vec<_>>()
+    };
+    let input = &cases["inputNamedId"];
+    let mut form: Declaration = serde_json::from_value(basic["declaration"].clone()).unwrap();
+    form.data = input["before"].as_object().unwrap().clone();
+    let mut input_runtime = Reconciler::with_version([], WireVersion::V1);
+    input_runtime.render(form.clone()).unwrap();
+    input_runtime.sync_data(
+        &form.surface_id,
+        input["client"].as_object().unwrap().clone(),
+    );
+    assert_eq!(
+        json!(patches(input_runtime.render(form).unwrap())),
+        input["patches"]
+    );
+
+    for c in cases["transitions"].as_array().unwrap() {
+        let mut r = Reconciler::with_version([], WireVersion::V1);
+        let name = c["source"].as_str().unwrap();
+        let view = cases["views"].get(name).unwrap_or_else(|| source(name));
+        let mut previous: Declaration =
+            serde_json::from_value(basic["declaration"].clone()).unwrap();
+        previous.root = draft_view(&view["root"]);
+        previous.data = c["before"].as_object().unwrap().clone();
+        if let Some(locals) = c.get("locals") {
+            previous.locals = serde_json::from_value(locals.clone()).unwrap();
+        }
+        r.render(previous.clone()).unwrap();
+        for i in 0..c["loading"].as_u64().unwrap() {
+            let root = draft_view(&c.get("viaRoot").cloned().unwrap_or_else(
+                || json!({"key":"root","component":"Text","props":{"text":format!("Loading {i}")}}),
+            ));
+            if let Some(data) = c["unsafeVia"].as_object() {
+                let mut rejected = previous.clone();
+                rejected.root = root.clone();
+                rejected.data = data.clone();
+                reject(r.render(rejected).unwrap_err(), c);
+                assert!(r.render(previous.clone()).unwrap().is_empty());
+            }
+            previous.root = root;
+            if let Some(locals) = c.get("viaLocals") {
+                previous.locals = serde_json::from_value(locals.clone()).unwrap();
+            }
+            if let Some(data) = c["via"].as_object() {
+                previous.data = data.clone();
+            }
+            let middle = patches(r.render(previous.clone()).unwrap());
+            if let Some(expected) = c.get("loadingPatches") {
+                assert_eq!(json!(middle), *expected);
+            }
+        }
+        for step in c["steps"].as_array().into_iter().flatten() {
+            previous.root = draft_view(&step["root"]);
+            if let Some(data) = step["data"].as_object() {
+                previous.data = data.clone();
+            }
+            assert_eq!(
+                json!(patches(r.render(previous.clone()).unwrap())),
+                step["patches"]
+            );
+        }
+        for sync in c["syncs"].as_array().into_iter().flatten() {
+            let data = sync.as_object().unwrap();
+            r.sync_data("main", data.clone());
+            previous.data = data.clone();
+        }
+        let mut confirm = previous.clone();
+        let root = view.get("afterRoot").unwrap_or(&view["root"]);
+        confirm.root = draft_view(root);
+        if let Some(bad) = c["unsafe"].as_object() {
+            let mut rejected = confirm.clone();
+            if let Some(root) = c.get("unsafeRoot") {
+                rejected.root = draft_view(root);
+            }
+            rejected.data = bad.clone();
+            reject(r.render(rejected).unwrap_err(), c);
+            assert!(r.render(previous).unwrap().is_empty());
+        }
+        confirm.data = c["retry"].as_object().unwrap().clone();
+        assert_eq!(
+            json!(patches(r.render(confirm).unwrap())),
+            c["patches"],
+            "{c}"
+        );
+    }
+    for c in cases["rows"].as_array().unwrap() {
+        let mut r = Reconciler::with_version([], WireVersion::V1);
+        let mut edits: Declaration = serde_json::from_value(basic["declaration"].clone()).unwrap();
+        edits.root = draft_view(&source("edit a sibling column")["root"]);
+        edits.data = json!({"rows":c["before"]}).as_object().unwrap().clone();
+        r.render(edits.clone()).unwrap();
+        let mut update = edits.clone();
+        update.data.insert("rows".into(), c["after"].clone());
+        if c["patches"].is_null() {
+            reject(r.render(update).unwrap_err(), c);
+            assert!(r.render(edits).unwrap().is_empty());
+        } else {
+            assert_eq!(
+                json!(patches(r.render(update).unwrap())),
+                c["patches"],
+                "{c}"
+            );
+        }
+    }
 }

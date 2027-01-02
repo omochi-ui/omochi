@@ -167,6 +167,7 @@ export function flatten(
   const visit = (node: NodeIR): string => {
     const scope: v1.IndexScope = {
       usesIndex: false,
+      submitted: [],
       children: [],
       templates: [],
     };
@@ -199,8 +200,15 @@ export function flatten(
           (slot.path === '/children/componentId' &&
             ['List', 'Column', 'Row'].includes(node.component) &&
             [BASIC_CATALOG.id, v1.BASIC_V1].includes(catalogId));
-        const edges = template ? scope.templates : scope.children;
-        for (const id of ids) edges.push(id);
+        if (template) {
+          const path =
+            slot.kind === 'template'
+              ? slot.dataPath
+              : (value.children as JsonObject).path;
+          if (typeof path !== 'string')
+            throw new DeclarationError('missing template path');
+          for (const id of ids) scope.templates.push([id, path]);
+        } else for (const id of ids) scope.children.push(id);
       }
       if (slot.kind === 'single') {
         setPointer(value, slot.path, ids[0]!);

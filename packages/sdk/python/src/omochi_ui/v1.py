@@ -24,6 +24,41 @@ def component_id(key: str) -> str:
     return key if key == "root" else "x" + key.encode().hex()
 
 
+# ECMAScript whitespace, matching the renderer's expression parser.
+_TEMPLATE_SPACE = "\t\n\v\f\r \xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+
+
+def _format_paths(value: Any) -> list[str]:
+    # Computed templates and unsupported call syntax can read any draft.
+    if not isinstance(value, str):
+        return ["/"]
+    paths = []
+    for part in value.replace(r"\${", "").split("${")[1:]:
+        token, end, _ = part.partition("}")
+        if not end:
+            return ["/"]
+        path = token.strip(_TEMPLATE_SPACE)
+        if path.endswith(")"):
+            name, _, args = path[:-1].partition("(")
+            name = name.rstrip(_TEMPLATE_SPACE)
+            if name == "formatString" or _extension(name):
+                return ["/"]
+            arguments = args.split(",")
+            for arg in arguments:
+                key, _, binding = arg.partition(":")
+                if not IDENTIFIER.fullmatch(key.strip(_TEMPLATE_SPACE)):
+                    return ["/"]
+                paths.append(binding.strip(_TEMPLATE_SPACE))
+            continue
+        paths.append(path)
+    for path in paths:
+        # Prefix a valid start so the pinned identifier table checks every
+        # non-separator as XID_Continue, including combining marks.
+        if not path or not IDENTIFIER.fullmatch("_" + re.sub(r"[./-]", "", path)):
+            return ["/"]
+    return paths
+
+
 def _is_call(value: dict[str, Any]) -> bool:
     return (
         isinstance(value.get("call"), str)
@@ -51,18 +86,26 @@ _STRICT_EXPRESSION_SITES = {
 }
 
 
-def expression(value: Any, scope: IndexScope | None = None) -> Any:
+def expression(
+    value: Any, scope: IndexScope | None = None, on_press: bool = False
+) -> Any:
     if isinstance(value, list):
-        return [expression(item, scope) for item in value]
+        return [expression(item, scope, on_press) for item in value]
     if not isinstance(value, dict):
         return value
     if value.keys() == {"path"} and isinstance(value["path"], str):
+        if on_press and scope is not None:
+            scope.submitted.append(value["path"])
         return {"@path": value["path"]}
     if _is_call(value):
         if scope is not None and value["call"] == "omochiMergeObjects":
             scope.needs_merge = True
         result: dict[str, Any] = {"@call": value["call"]}
-        result["args"] = {k: expression(v, scope) for k, v in value["args"].items()}
+        if on_press and scope is not None and value["call"] == "formatString":
+            scope.submitted.extend(_format_paths(value["args"].get("value")))
+        result["args"] = {
+            k: expression(v, scope, on_press) for k, v in value["args"].items()
+        }
         if "catalogId" in value:
             result["catalogId"] = value["catalogId"]
         if (
@@ -82,7 +125,7 @@ def expression(value: Any, scope: IndexScope | None = None) -> Any:
                     result["args"]["objects"].append({"valid": True})
         return result
     return {
-        ("@" + k if k.startswith("@") else k): expression(v, scope)
+        ("@" + k if k.startswith("@") else k): expression(v, scope, on_press)
         for k, v in value.items()
     }
 
@@ -116,12 +159,6 @@ _DYNAMIC = {
     "DateTimeInput.max",
 }
 _CHILDREN = {
-    "Row.children.*",
-    "Column.children.*",
-    "List.children.*",
-    "Row.children.componentId",
-    "Column.children.componentId",
-    "List.children.componentId",
     "Card.child",
     "Tabs.tabs.*.child",
     "Modal.trigger",
@@ -350,19 +387,21 @@ def _safe_repeats(pattern: str) -> bool:
 @dataclass
 class IndexScope:
     uses_index: bool = False
+    binding: str | None = None
+    submitted: list[str] = field(default_factory=list)
     rejects_root_check: bool = False
     hinted_checks: list[dict[str, Any]] = field(default_factory=list)
     project_hints: Callable[[str], bool] | None = None
     providers: int = 0
     needs_merge: bool = False
     children: list[str] = field(default_factory=list)
-    templates: list[str] = field(default_factory=list)
+    templates: list[tuple[str, str]] = field(default_factory=list)
 
 
 def validate_index_scopes(scopes: dict[str, IndexScope]) -> None:
     graph: TopologicalSorter[str] = TopologicalSorter()
     for key, scope in scopes.items():
-        graph.add(key, *scope.children, *scope.templates)
+        graph.add(key, *scope.children, *(child for child, _ in scope.templates))
     try:
         graph.prepare()
     except CycleError as exc:
@@ -1165,11 +1204,14 @@ def properties(
         if name == component and catalog != BASIC_V1
     }
 
-    def child(value: Any, *, template: bool = False) -> Any:
+    def child(value: Any, *, template: str | None = None) -> Any:
         if capabilities_only or not isinstance(value, str):
             return value
         key = component_id(value)
-        (scope.templates if template else scope.children).append(key)
+        if template is None:
+            scope.children.append(key)
+        else:
+            scope.templates.append((key, template))
         return key
 
     def segment(key: str) -> str:
@@ -1239,32 +1281,39 @@ def properties(
                 for item in value.values():
                     _validate_hints(item, catalog, scope)
                 check_bindings(path, value)
-            result = {k: expression(v, scope) for k, v in value.items()}
+            result = {
+                k: expression(v, scope, not capabilities_only) for k, v in value.items()
+            }
             if capabilities_only:
                 return result
             for field_value in result.values():
                 _validate_calls(field_value, catalog, scope)
             return result
         site = component + "." + path
+        common = path in _COMMON and path.partition(".")[0] not in custom
         if (
             kind == "expression"
             or kind in _STRICT_EXPRESSION_SITES
-            or (path in _COMMON and path.partition(".")[0] not in custom)
+            or common
             or (catalog == BASIC_V1 and site in _DYNAMIC)
         ):
             if capabilities_only:
                 return expression(value, scope)
             # Direct declarations can bypass UI.build().
             value = encode_input(value)
-            # Generated Action sites pair functionCall with an event context.
-            action = (
-                site == "Button.action.functionCall"
-                if catalog == BASIC_V1
-                else path.endswith(".functionCall")
-                and custom.get(path.removesuffix(".functionCall") + ".event.context")
-                == "fields"
-            )
             check_bindings(path, value)
+
+            # Only generated Action sites pair these names with a context.
+            def in_action(suffix: str) -> bool:
+                if catalog == BASIC_V1:
+                    return site == "Button.action" + suffix
+                return (
+                    path.endswith(suffix)
+                    and custom.get(path.removesuffix(suffix) + ".event.context")
+                    == "fields"
+                )
+
+            action = in_action(".functionCall")
             check = (
                 custom.get(path + ".~5") == "check-condition"
                 or path == "@checks.*.condition"
@@ -1303,7 +1352,15 @@ def properties(
                             },
                         }
                     scope.hinted_checks.append(projected)
-            encoded = expression(value, scope)
+            on_press = (
+                catalog == BASIC_V1
+                or common
+                or action
+                or in_action(".event.userMessage")
+            )
+            encoded = expression(value, scope, on_press)
+            if path == "value" and isinstance(encoded, dict) and "@path" in encoded:
+                scope.binding = encoded["@path"]
             if check:
                 condition = projected if projected is not None else encoded
                 _validate_check_call(condition, catalog)
@@ -1313,20 +1370,27 @@ def properties(
                     scope.rejects_root_check = True
             _validate_calls(encoded, catalog, scope)
             return encoded
-        if kind == "children" and isinstance(value, list):
+        child_list = kind == "children" or (
+            catalog == BASIC_V1
+            and site in {"Row.children", "Column.children", "List.children"}
+        )
+        if child_list and isinstance(value, list):
             return [child(v) for v in value]
         if (
             kind == "child" or catalog == BASIC_V1 and site in _CHILDREN
         ) and isinstance(value, str):
-            return child(
-                value, template=catalog == BASIC_V1 and path == "children.componentId"
-            )
+            return child(value)
         if isinstance(value, list):
             return [encode(path + ".*", v) for v in value]
         if isinstance(value, dict):
             return {
-                k: child(v, template=True)
-                if kind == "children" and k == "componentId"
+                k: child(
+                    v,
+                    template=value["path"]
+                    if isinstance(value.get("path"), str)
+                    else "",
+                )
+                if child_list and k == "componentId"
                 else encode(field_path(path, k), v)
                 for k, v in value.items()
             }

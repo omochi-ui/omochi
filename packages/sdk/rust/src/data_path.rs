@@ -48,6 +48,115 @@ pub fn validate(message: &Value) -> io::Result<()> {
     Ok(())
 }
 
+// Fingerprint records using the browser JSON number representation.
+#[doc(hidden)]
+pub fn normalize_json_numbers(value: &mut Value) {
+    match value {
+        Value::Number(n) => {
+            let f = n.as_f64().unwrap();
+            if f.fract() == 0.0 {
+                if let Some(integer) = serde_json::Number::from_i128(f as i128) {
+                    *n = integer;
+                } else if let Some(number) = serde_json::Number::from_f64(f) {
+                    *n = number;
+                }
+            }
+        }
+        Value::Object(map) => map.values_mut().for_each(normalize_json_numbers),
+        Value::Array(array) => array.iter_mut().for_each(normalize_json_numbers),
+        _ => {}
+    }
+}
+
+// Compare an integer and float without rounding a large integer through f64.
+#[doc(hidden)]
+pub fn json_equal(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) if x.is_f64() != y.is_f64() => {
+            let (f, n) = if x.is_f64() { (x, y) } else { (y, x) };
+            let f = f.as_f64().unwrap();
+            f.fract() == 0.0
+                && f as i128
+                    == n.as_i64()
+                        .map(i128::from)
+                        .unwrap_or_else(|| i128::from(n.as_u64().unwrap()))
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len()
+                && x.iter()
+                    .all(|(k, v)| y.get(k).is_some_and(|w| json_equal(v, w)))
+        }
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(v, w)| json_equal(v, w))
+        }
+        _ => a == b,
+    }
+}
+
+#[doc(hidden)]
+pub fn optional_equal(a: Option<&Value>, b: Option<&Value>) -> bool {
+    match (a, b) {
+        (Some(x), Some(y)) => json_equal(x, y),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+// An array position, a map key and a scalar identify different owners.
+#[doc(hidden)]
+pub fn replaced_row_value(old: Option<&Value>, new: Option<&Value>) -> bool {
+    let scalar = |v: &Value| !v.is_object() && !v.is_array();
+    old.is_some_and(Value::is_array) != new.is_some_and(Value::is_array)
+        || ((old.is_some_and(scalar) || new.is_some_and(scalar)) && !optional_equal(old, new))
+}
+
+// A new duplicate makes every matching anonymous row ambiguous. An "id"
+// field identifies a record only if none of the rows acts as a map.
+#[doc(hidden)]
+pub fn ambiguous_rows(
+    parent: &str,
+    previous: Option<&Value>,
+    next: Option<&Value>,
+    mapped: impl Fn(&str) -> bool,
+) -> std::collections::BTreeSet<String> {
+    let mut ambiguous = std::collections::BTreeSet::new();
+    let (Some(before), Some(rows)) = (
+        previous.and_then(Value::as_array),
+        next.and_then(Value::as_array),
+    ) else {
+        return ambiguous;
+    };
+    if rows.len() < 2 {
+        return ambiguous;
+    }
+    let mut groups: std::collections::HashMap<Value, Vec<usize>> = std::collections::HashMap::new();
+    for (i, row) in rows.iter().enumerate().filter(|(_, row)| row.is_object()) {
+        let mut key = row.clone();
+        normalize_json_numbers(&mut key);
+        groups.entry(key).or_default().push(i);
+    }
+    for (value, indices) in groups {
+        if indices.len() < 2
+            || (value
+                .get("id")
+                .is_some_and(|id| id.is_string() || id.is_number())
+                && !indices.iter().any(|i| mapped(&format!("{parent}/{i}"))))
+        {
+            continue;
+        }
+        if indices.iter().any(|&i| {
+            !before.get(i).is_some_and(|old| {
+                let mut prior = old.clone();
+                normalize_json_numbers(&mut prior);
+                prior == value
+            })
+        }) {
+            ambiguous.extend(indices.into_iter().map(|i| format!("{parent}/{i}")));
+        }
+    }
+    ambiguous
+}
+
 pub(crate) fn valid_binding_segment(part: &str) -> bool {
     part.len() <= 1024 && !matches!(part, "__proto__" | "constructor" | "prototype")
 }

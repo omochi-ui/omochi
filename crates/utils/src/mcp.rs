@@ -16,7 +16,7 @@ struct Server {
 }
 fn tools() -> Vec<Tool> {
     [
-        json!({"name":"publish_messages","description":"Publish an ordered, prevalidated batch of A2UI v0.9 createSurface/updateComponents/updateDataModel/deleteSurface messages.","inputSchema":{"type":"object","properties":{"messages":{"type":"array","minItems":1,"items":{"type":"object"}}},"required":["messages"]},"annotations":{"readOnlyHint":false,"destructiveHint":true,"openWorldHint":false}}),
+        json!({"name":"publish_messages","description":"Publish an ordered, prevalidated batch of A2UI 1.0 or v0.9 createSurface/updateComponents/updateDataModel/deleteSurface messages.","inputSchema":{"type":"object","properties":{"messages":{"type":"array","minItems":1,"items":{"type":"object"}}},"required":["messages"]},"annotations":{"readOnlyHint":false,"destructiveHint":true,"openWorldHint":false}}),
         json!({"name":"list_surfaces","description":"List this process's service ID and currently published surface IDs.","inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true,"openWorldHint":false}}),
         json!({"name":"read_events","description":"Read actions without consuming them. Start after=0, then use nextCursor. Latest 1000 events retained, with a 16 MiB total limit; dropped reports missing events. timeoutMs waits up to 30000ms.","inputSchema":{"type":"object","properties":{"after":{"type":"integer","minimum":0,"maximum":9007199254740991u64},"timeoutMs":{"type":"integer","minimum":0,"maximum":30000}}},"annotations":{"readOnlyHint":true,"openWorldHint":false}}),
     ].into_iter().map(|value| serde_json::from_value(value).expect("static tool definition")).collect()
@@ -61,8 +61,8 @@ impl Server {
 impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
         let example = json!({"messages":[
-            {"version":"v0.9","createSurface":{"surfaceId":"main","catalogId":omochi_ui::STANDARD_CATALOG,"sendDataModel":true}},
-            {"version":"v0.9","updateComponents":{"surfaceId":"main","components":[
+            {"version":"1.0","createSurface":{"surfaceId":"main","catalogId":omochi_ui::BASIC_V1}},
+            {"version":"1.0","updateComponents":{"surfaceId":"main","components":[
                 {"id":"root","component":"Column","children":["title","submit"]},
                 {"id":"title","component":"Text","text":"What should we build?"},
                 {"id":"submit","component":"Button","child":"label","action":{"event":{"name":"submit","context":{}}}},
@@ -71,7 +71,7 @@ impl ServerHandler for Server {
         ]});
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("omochi-utils",env!("CARGO_PKG_VERSION")))
-            .with_instructions(format!("Publish A2UI v0.9 surfaces to the local Omochi gateway. Basic Catalog: {}. Use surface-local IDs (no gateway prefixes). Surfaces live only while this process runs. Call read_events to receive button/form actions, then publish_messages to respond; events do not execute code. Example publish_messages arguments: {example}",omochi_ui::STANDARD_CATALOG))
+            .with_instructions(format!("Publish A2UI 1.0 or v0.9 surfaces to the local Omochi gateway. 1.0 Basic Catalog: {}. Use surface-local IDs (no gateway prefixes). Surfaces live only while this process runs. Call read_events to receive button/form actions, then publish_messages to respond; events do not execute code. Example publish_messages arguments: {example}",omochi_ui::BASIC_V1))
     }
     async fn list_tools(
         &self,

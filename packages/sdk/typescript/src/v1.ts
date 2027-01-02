@@ -30,6 +30,38 @@ function definedEntries(value: JsonObject) {
   return Object.entries(value).filter(([, item]) => item !== undefined);
 }
 
+// A computed template or an embedded call can read any draft. Use the
+// existing whole-model dependency when no single pointer describes it.
+function formatPaths(value: JsonValue | undefined): string[] {
+  if (typeof value !== 'string') return ['/'];
+  const paths: string[] = [];
+  for (const part of value.replaceAll('\\${', '').split('${').slice(1)) {
+    const end = part.indexOf('}');
+    const path = part.slice(0, end).trim();
+    if (end < 0) return ['/'];
+    // Only flat Basic calls with named path arguments have a known read set.
+    if (path.endsWith(')')) {
+      const open = path.indexOf('(');
+      const name = path.slice(0, open).trimEnd();
+      if (open < 1 || name === 'formatString' || !basicCallKind(name))
+        return ['/'];
+      for (const arg of path.slice(open + 1, -1).split(',')) {
+        const colon = arg.indexOf(':');
+        if (colon < 1 || !a2uiIdentifier.test(arg.slice(0, colon).trim()))
+          return ['/'];
+        paths.push(arg.slice(colon + 1).trim());
+      }
+    } else paths.push(path);
+  }
+  for (const path of paths) {
+    // A valid first character lets the pinned table check the remaining
+    // non-separators as XID_Continue, just as in the Python SDK.
+    if (!path || !a2uiIdentifier.test('_' + path.replace(/[./-]/g, '')))
+      return ['/'];
+  }
+  return paths;
+}
+
 function isCall(
   value: JsonObject,
   keys: string[],
@@ -56,17 +88,31 @@ const strictExpressionSites = new Set([
   'expression-value',
 ]);
 
-export function expression(value: JsonValue, scope?: IndexScope): JsonValue {
-  if (Array.isArray(value)) return value.map((item) => expression(item, scope));
+export function expression(
+  value: JsonValue,
+  scope?: IndexScope,
+  onPress = false,
+): JsonValue {
+  if (Array.isArray(value))
+    return value.map((v) => expression(v, scope, onPress));
   if (!value || typeof value !== 'object') return value;
   const entries = definedEntries(value);
   const keys = entries.map(([key]) => key);
-  if (keys.length === 1 && keys[0] === 'path' && typeof value.path === 'string')
+  if (
+    keys.length === 1 &&
+    keys[0] === 'path' &&
+    typeof value.path === 'string'
+  ) {
+    if (onPress) scope?.submitted.push(value.path);
     return { '@path': value.path };
+  }
   if (isCall(value, keys)) {
     if (scope && value.call === 'omochiMergeObjects') scope.needsMerge = true;
     const result: JsonObject = { '@call': value.call };
-    result.args = fields(value.args, scope);
+    if (onPress && scope && value.call === 'formatString')
+      for (const path of formatPaths(value.args.value))
+        scope.submitted.push(path);
+    result.args = fields(value.args, scope, onPress);
     if (keys.includes('catalogId')) result.catalogId = value.catalogId!;
     if (
       scope?.projectHints &&
@@ -91,16 +137,20 @@ export function expression(value: JsonValue, scope?: IndexScope): JsonValue {
   return Object.fromEntries(
     entries.map(([key, item]) => [
       key.startsWith('@') ? '@' + key : key,
-      expression(item, scope),
+      expression(item, scope, onPress),
     ]),
   );
 }
 
-function fields(values: JsonObject, scope?: IndexScope): JsonObject {
+function fields(
+  values: JsonObject,
+  scope?: IndexScope,
+  onPress = false,
+): JsonObject {
   return Object.fromEntries(
     definedEntries(values).map(([key, value]) => [
       key,
-      expression(value, scope),
+      expression(value, scope, onPress),
     ]),
   );
 }
@@ -134,12 +184,6 @@ const dynamic = new Set([
   'DateTimeInput.max',
 ]);
 const children = new Set([
-  'Row.children.*',
-  'Column.children.*',
-  'List.children.*',
-  'Row.children.componentId',
-  'Column.children.componentId',
-  'List.children.componentId',
   'Card.child',
   'Tabs.tabs.*.child',
   'Modal.trigger',
@@ -158,13 +202,15 @@ const common = new Set([
 ]);
 export interface IndexScope {
   usesIndex: boolean;
+  binding?: string;
+  submitted: string[];
   rejectsRootCheck?: boolean;
   hintedChecks?: JsonObject[];
   projectHints?: (name: string) => boolean;
   providers?: number;
   needsMerge?: boolean;
   children: string[];
-  templates: string[];
+  templates: [string, string][];
 }
 
 // A node in a template slot can also be referenced by an ordinary child ID.
@@ -191,7 +237,7 @@ export function validateIndexScopes(scopes: Map<string, IndexScope>): void {
       active.add(id);
       stack.push([id, true]);
       for (const child of scope.children) stack.push([child, false]);
-      for (const child of scope.templates) stack.push([child, false]);
+      for (const [child] of scope.templates) stack.push([child, false]);
     }
   }
   const pending = ['root'];
@@ -385,7 +431,12 @@ export function usesObjectMerge(
   catalog: string,
   sites?: WireSites,
 ): boolean {
-  const scope: IndexScope = { usesIndex: false, children: [], templates: [] };
+  const scope: IndexScope = {
+    usesIndex: false,
+    submitted: [],
+    children: [],
+    templates: [],
+  };
   const pending = [node];
   while (pending.length) {
     const current = pending.pop()!;
@@ -423,10 +474,11 @@ export function properties(
     )
       custom.set('action.event.context', 'fields');
   }
-  function child(value: JsonValue, template = false): JsonValue {
+  function child(value: JsonValue, template?: string): JsonValue {
     if (capabilitiesOnly || typeof value !== 'string') return value;
     const id = componentId(value);
-    (template ? scope.templates : scope.children).push(id);
+    if (template === undefined) scope.children.push(id);
+    else scope.templates.push([id, template]);
     return id;
   }
   function segment(key: string) {
@@ -517,28 +569,30 @@ export function properties(
         for (const item of Object.values(value))
           validateHints(item, catalog, scope);
       if (!capabilitiesOnly) checkBindings(path, value);
-      const result = fields(value, scope);
+      const result = fields(value, scope, !capabilitiesOnly);
       if (capabilitiesOnly) return result;
       for (const field of Object.values(result))
         validateCalls(field, catalog, scope);
       return result;
     }
     const site = component + '.' + path;
+    const commonExpression =
+      common.has(path) && !custom.has(path.slice(0, path.indexOf('.')));
     if (
-      (common.has(path) && !custom.has(path.slice(0, path.indexOf('.')))) ||
+      commonExpression ||
       kind === 'expression' ||
       (kind !== undefined && strictExpressionSites.has(kind)) ||
       (catalog === BASIC_V1 && dynamic.has(site))
     ) {
       if (capabilitiesOnly) return expression(value, scope);
-      // Generated Action sites pair functionCall with an event context.
-      const action =
+      // Only generated Action sites pair these names with a context.
+      const inAction = (suffix: string) =>
         catalog === BASIC_V1
-          ? site === 'Button.action.functionCall'
-          : path.endsWith('.functionCall') &&
-            custom.get(
-              path.slice(0, -'.functionCall'.length) + '.event.context',
-            ) === 'fields';
+          ? site === 'Button.action' + suffix
+          : path.endsWith(suffix) &&
+            custom.get(path.slice(0, -suffix.length) + '.event.context') ===
+              'fields';
+      const action = inAction('.functionCall');
       const check =
         custom.get(path + '.~5') === 'check-condition' ||
         path === '@checks.*.condition' ||
@@ -563,6 +617,7 @@ export function properties(
           usesIndex: false,
           children: [],
           templates: [],
+          submitted: [],
           projectHints: (name) =>
             catalog === BASIC_V1
               ? !basicCallKind(name)
@@ -581,7 +636,22 @@ export function properties(
           );
       }
       checkBindings(path, value);
-      const result = expression(value, scope);
+      const result = expression(
+        value,
+        scope,
+        catalog === BASIC_V1 ||
+          commonExpression ||
+          action ||
+          inAction('.event.userMessage'),
+      );
+      if (
+        path === 'value' &&
+        result &&
+        typeof result === 'object' &&
+        !Array.isArray(result) &&
+        typeof result['@path'] === 'string'
+      )
+        scope.binding = result['@path'];
       if (check) validateCheckCall(projected ?? result, catalog, scope);
       validateCalls(result, catalog, scope);
       return result;
@@ -590,11 +660,12 @@ export function properties(
       (kind === 'child' || (catalog === BASIC_V1 && children.has(site))) &&
       typeof value === 'string'
     )
-      return child(
-        value,
-        catalog === BASIC_V1 && path === 'children.componentId',
-      );
-    if (kind === 'children' && Array.isArray(value))
+      return child(value);
+    const childList =
+      kind === 'children' ||
+      (catalog === BASIC_V1 &&
+        ['Row.children', 'Column.children', 'List.children'].includes(site));
+    if (childList && Array.isArray(value))
       return value.map((item) => child(item));
     if (Array.isArray(value))
       return value.map((item) => encode(path + '.*', item));
@@ -602,8 +673,8 @@ export function properties(
       return Object.fromEntries(
         definedEntries(value).map(([key, item]) => [
           key,
-          kind === 'children' && key === 'componentId'
-            ? child(item, true)
+          childList && key === 'componentId'
+            ? child(item, typeof value.path === 'string' ? value.path : '')
             : encode(fieldPath(path, key), item),
         ]),
       );
@@ -651,6 +722,7 @@ export function properties(
       usesIndex: false,
       children: [],
       templates: [],
+      submitted: [],
       projectHints: (name) => !basicCallKind(name),
     };
     const values = record(context)

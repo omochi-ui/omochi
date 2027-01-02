@@ -2,8 +2,10 @@ import json
 import unittest
 from contextlib import ExitStack
 from copy import deepcopy
+from dataclasses import replace
 from decimal import Decimal
 from enum import IntEnum, StrEnum
+from itertools import permutations, product
 from pathlib import Path
 from typing import Any, TypedDict
 
@@ -32,7 +34,9 @@ def fixture(name: str) -> Any:
     )
 
 
-def node(value: dict[str, Any]) -> Node:
+def node(value: dict[str, Any] | str) -> Node:
+    if isinstance(value, str):
+        return node(fixture("draft-views")[value])
     return Node(
         value["key"],
         value["component"],
@@ -1470,16 +1474,667 @@ class WireTests(unittest.TestCase):
         )
         self.assertEqual(len(fresh.messages()), 1)
 
+    def test_tuple_rows_preserve_unsubmitted_input(self) -> None:
+        root = Node(
+            "root", "TextField", {"label": "Name", "value": {"path": "/rows/0/name"}}
+        )
+        original = {"name": "Initial"}
+        declaration = Declaration(
+            "main",
+            fixture("basic")["declaration"]["catalogId"],
+            root,
+            {"rows": (original,)},
+        )
+        reconciler = Reconciler(version="1.0")
+        reconciler.render(declaration)
+        declaration.data = {"rows": ({**original, "optional": None},)}
+        with self.assertRaises(DeclarationError):
+            reconciler.render(declaration)
+        declaration.data = {"rows": [original]}
+        self.assertEqual(reconciler.render(declaration), [])
+
+    def test_custom_nested_slot_preserves_relative_draft(self) -> None:
+        field = Node(
+            "field", "TextField", {"label": "Name", "value": {"path": "profile/name"}}
+        )
+        root = Node(
+            "root",
+            "Badge",
+            {"panels": [{}]},
+            [Slot("/panels/0/child", "single", [field])],
+        )
+        declaration = Declaration("main", "urn:test:catalog", root, {"profile": {}})
+        sites = (
+            ("Badge", "panels.*.child", "child"),
+            ("TextField", "value", "expression"),
+        )
+        reconciler = Reconciler(version="1.0")
+        reconciler.render(declaration, sites)
+        declaration.data = {"profile": {"optional": None}}
+        with self.assertRaises(DeclarationError):
+            reconciler.render(declaration, sites)
+
+    def test_protected_array_index_limit_preserves_pending_edits(self) -> None:
+        rows: list[Any] = [{"name": "Alice"}] + [0] * 10001
+        declaration = Declaration(
+            "main",
+            fixture("basic")["declaration"]["catalogId"],
+            Node(
+                "root",
+                "TextField",
+                {"label": "Name", "value": {"path": "/rows/0/name"}},
+            ),
+            {"rows": rows},
+        )
+        r = Reconciler(version="1.0")
+        client = A2uiSnapshot()
+        for message in r.render(declaration):
+            client.apply(message)
+        rows[10000] = rows[10001] = 1
+        for _ in range(2):
+            with self.assertRaises(DeclarationError):
+                r.render(declaration)
+        rows[10001] = 0
+        changes = r.render(declaration)
+        self.assertEqual(
+            changes,
+            [
+                {
+                    "version": "1.0",
+                    "updateDataModel": {
+                        "surfaceId": "main",
+                        "path": "/rows/10000",
+                        "value": 1,
+                    },
+                }
+            ],
+        )
+        client.apply(changes[0])
+
+    def test_generated_action_protects_arguments_after_editor_closes(self) -> None:
+        action = fixture("basic")["customAction"]
+        sites = (
+            ("Form", "value", "expression"),
+            ("Form", "summary.functionCall", "expression"),
+            ("Form", "summary.event.userMessage", "expression"),
+            ("Form", "onSave", "literal"),
+            ("Form", "onSave.functionCall", "expression"),
+            ("Form", "onSave.event", "literal"),
+            ("Form", "onSave.event.userMessage", "expression"),
+            ("Form", "onSave.event.context", "fields"),
+        )
+        reconciler = Reconciler(version="1.0")
+
+        def render(root: str, data: str) -> list[dict[str, Any]]:
+            declaration = Declaration(
+                "main", "urn:test:form", node(action[root]), action[data]
+            )
+            return reconciler.render(declaration, sites)
+
+        render("editor", "before")
+        with self.assertRaises(DeclarationError):
+            render("checkRead", "rejected")
+        with self.assertRaises(DeclarationError):
+            render("labelRead", "rejected")
+        with self.assertRaises(DeclarationError):
+            render("confirmMessage", "rejected")
+        with self.assertRaises(DeclarationError):
+            render("confirm", "rejected")
+        self.assertEqual(render("confirm", "after"), action["messages"])
+        with self.assertRaises(DeclarationError):
+            render("confirm", "rejected")
+        render("display", "rejected")
+
+    def test_nested_draft_delivery_validates_path_before_replay(self) -> None:
+        root = node(fixture("draft-delivery")["views"]["nested"]["root"])
+        r = Reconciler(version="1.0")
+        d = Declaration(
+            "main",
+            STANDARD_CATALOG,
+            root,
+            {"rows": [{"n": i, "items": [{"name": str(i), "s": 0}]} for i in range(2)]},
+        )
+        r.render(d)
+        d.data["rows"][0]["n"] = 2
+        d.data["x" * 1025] = 1
+        with self.assertRaises(DeclarationError):
+            r.render(d)
+        del d.data["x" * 1025]
+        d.data["x" * 1024] = 1
+        patches = {
+            m["updateDataModel"]["path"]: m["updateDataModel"]["value"]
+            for m in r.render(d)
+        }
+        self.assertEqual(patches, {"/rows/0/n": 2, "/" + "x" * 1024: 1})
+
+    def test_draft_delivery_rechecks_only_possible_row_collisions(self) -> None:
+        from unittest.mock import patch
+
+        from omochi_ui.reconcile import _InputHistory, _update_at_pointer
+
+        root = node(fixture("draft-delivery")["views"]["nested"]["root"])
+        rows = [
+            {
+                "n": 0,
+                "items": [{"name": str(i)}],
+            }
+            for i in range(400)
+        ]
+        declaration = Declaration("main", STANDARD_CATALOG, root, {"rows": rows})
+        reconciler = Reconciler(version="1.0")
+        reconciler.render(declaration)
+        for row in rows[1:-1]:
+            row["n"] = 1
+        checkpoints = []
+        retain_templates = _InputHistory.retain_templates
+
+        def track(history, before, after, *, before_patch=False):
+            if before_patch:
+                checkpoints.append(True)
+            return retain_templates(history, before, after, before_patch=before_patch)
+
+        with (
+            patch.object(_InputHistory, "retain_templates", track),
+            patch(
+                "omochi_ui.reconcile._update_at_pointer", wraps=_update_at_pointer
+            ) as replay,
+        ):
+            messages = reconciler.render(declaration)
+        self.assertEqual(len(messages), 398)
+        self.assertEqual(checkpoints, [])
+        self.assertEqual(replay.call_count, 0)
+
+    def test_replay_anonymous_row_shifts_without_cloning_the_model(self) -> None:
+        from unittest.mock import patch
+
+        from omochi_ui.reconcile import _InputHistory, _update_at_pointer
+
+        root = node(fixture("draft-delivery")["views"]["nested"]["root"])
+        rows = [{"n": i, "items": [{"name": "x"}]} for i in range(400)]
+        before = Declaration("main", STANDARD_CATALOG, root, {"rows": rows})
+        after = replace(
+            before, data={"rows": [{**row, "n": i + 1} for i, row in enumerate(rows)]}
+        )
+        reconciler = Reconciler(version="1.0")
+        reconciler.render(before)
+        retain = _InputHistory.retain_templates
+        full_checks = 0
+
+        def track(history, before, after, *, before_patch=False):
+            nonlocal full_checks
+            if before_patch:
+                full_checks += 1
+            return retain(history, before, after, before_patch=before_patch)
+
+        with (
+            patch.object(_InputHistory, "retain_templates", track),
+            patch(
+                "omochi_ui.reconcile._update_at_pointer", wraps=_update_at_pointer
+            ) as replay,
+        ):
+            messages = reconciler.render(after)
+        self.assertEqual(len(messages), len(rows))
+        self.assertGreaterEqual(replay.call_count, len(rows))
+        self.assertEqual(full_checks, 0)
+        self.assertTrue(
+            all(
+                call.kwargs.get("owned") or call.kwargs.get("copy_path")
+                for call in replay.call_args_list
+            )
+        )
+
+    def test_row_id_validation_uses_live_template_registrations(self) -> None:
+        cases = fixture("draft-delivery")["mapIdChanges"]
+        prospective = Reconciler(version="1.0")
+        writer = Declaration(
+            "main",
+            STANDARD_CATALOG,
+            node(cases["prospectiveWriter"]),
+            cases["prospectiveBefore"],
+        )
+        prospective.render(writer)
+        prospect = replace(
+            writer,
+            root=node(cases["prospectiveRoot"]),
+            data=cases["prospectiveAfter"],
+        )
+        self.assertTrue(prospective.render(prospect))
+        prospective.sync_data("main", cases["prospectiveConfirmed"])
+        self.assertEqual(
+            [m["updateDataModel"] for m in prospective.render(prospect)],
+            [{"surfaceId": "main", "path": "/n", "value": 0}],
+        )
+        r = Reconciler(version="1.0")
+        mounted = Declaration(
+            "main", STANDARD_CATALOG, node(cases["readOnlyRoot"]), cases["hidden"]
+        )
+        r.render(mounted)
+        hidden = replace(mounted, root=node("loadingText"))
+        r.render(hidden)
+        r.sync_data("main", cases["confirmed"])
+        self.assertEqual(
+            [m["updateDataModel"] for m in r.render(hidden)],
+            [{"surfaceId": "main", "path": "/n", "value": 0}],
+        )
+
+        r = Reconciler(version="1.0")
+        before = Declaration(
+            "main", STANDARD_CATALOG, node("mapWithName"), cases["beforeRedirect"]
+        )
+        r.render(before)
+        redirect = replace(
+            before, root=node("redirectMap"), data=cases["unsafeRedirect"]
+        )
+        with self.assertRaisesRegex(DeclarationError, "integer row ID"):
+            r.render(redirect)
+        self.assertEqual(r.render(before), [])
+        safe = replace(redirect, data=cases["safeRedirect"])
+        self.assertTrue(r.render(safe))
+        self.assertEqual(r.render(safe), [])
+
+    def test_row_ownership_for_vacancies_and_prospective_rows(self) -> None:
+        delivery = fixture("draft-delivery")
+        cases, maps = delivery["rowVacancies"], delivery["mapIdChanges"]
+        root = node(delivery["views"]["absolute"]["root"])
+        for hidden in (False, True):
+            reconciler = Reconciler(version="1.0")
+            before = Declaration("main", STANDARD_CATALOG, root, cases["named"])
+            reconciler.render(before)
+            target = replace(before, root=node("loadingText")) if hidden else before
+            if hidden:
+                reconciler.render(target)
+            changes = reconciler.render(replace(target, data=cases["namedFilled"]))
+            self.assertEqual(
+                [m["updateDataModel"] for m in changes],
+                [
+                    {"surfaceId": "main", "path": "/rows/A/id", "value": "A"},
+                    {"surfaceId": "main", "path": "/rows/A/caption", "value": "note"},
+                ],
+            )
+
+        standalone = Reconciler(version="1.0")
+        old_field = Declaration(
+            "main", STANDARD_CATALOG, node(cases["standaloneWriter"]), cases["named"]
+        )
+        standalone.render(old_field)
+        with self.assertRaisesRegex(DeclarationError, "edited row identity changed"):
+            standalone.render(
+                replace(
+                    old_field,
+                    root=node(cases["namedWriter"]),
+                    data=cases["namedFilled"],
+                )
+            )
+        self.assertEqual(standalone.render(old_field), [])
+        history = cases["retainedMapHistory"]
+
+        def screen(step: list[str]) -> Declaration:
+            view, data = step
+            return replace(old_field, root=node(cases[view]), data=cases[data])
+
+        for step in history["history"]:
+            standalone.render(screen(step))
+        with self.assertRaisesRegex(DeclarationError, history["error"]):
+            standalone.render(screen(history["next"]))
+        with self.assertRaisesRegex(DeclarationError, history["error"]):
+            standalone.render(screen(history["display"]))
+        with self.assertRaisesRegex(DeclarationError, history["error"]):
+            standalone.render(screen(history["label"]))
+        self.assertEqual(standalone.render(screen(history["history"][-1])), [])
+        standalone.render(screen(history["static"]))
+
+        for unsafe in (True, False):
+            runtime = Reconciler(version="1.0")
+            before = Declaration(
+                "main",
+                STANDARD_CATALOG,
+                node(delivery["views"]["nested"]["root"]),
+                cases["nestedNamedBefore" if unsafe else "nestedNamedSafeBefore"],
+            )
+            after = replace(
+                before,
+                data=cases["nestedNamedUnsafe" if unsafe else "nestedNamedSafeAfter"],
+            )
+            runtime.render(before)
+            if unsafe:
+                with self.assertRaisesRegex(
+                    DeclarationError, "ambiguous intermediate array rows"
+                ):
+                    runtime.render(after)
+                self.assertEqual(runtime.render(before), [])
+            else:
+                self.assertEqual(
+                    [
+                        (p["path"], p["value"])
+                        for m in runtime.render(after)
+                        if (p := m.get("updateDataModel"))
+                    ],
+                    [("/rows/0/items/A/id", "A"), ("/rows/0/items/A/caption", "note")],
+                )
+
+        for synchronized in (False, True):
+            reconciler = Reconciler(version="1.0")
+            before = Declaration("main", STANDARD_CATALOG, root, cases["array"])
+            reconciler.render(before)
+            hidden = replace(before, root=node("loadingText"))
+            reconciler.render(hidden)
+            filled = replace(hidden, data=cases["arrayFilled"])
+            if synchronized:
+                reconciler.sync_data("main", filled.data)
+            else:
+                reconciler.render(filled)
+            self.assertTrue(
+                reconciler.render(replace(filled, data=cases["arrayReplaced"]))
+            )
+
+        reconciler = Reconciler(version="1.0")
+        writer = Declaration(
+            "main",
+            STANDARD_CATALOG,
+            node(maps["prospectiveWriter"]),
+            maps["prospectiveBefore"],
+        )
+        reconciler.render(writer)
+        rejected = replace(
+            writer, root=node(maps["prospectiveRoot"]), data=cases["collectionChanged"]
+        )
+        with self.assertRaisesRegex(DeclarationError, "integer row ID"):
+            reconciler.render(rejected)
+        self.assertEqual(reconciler.render(writer), [])
+
+        writer = replace(writer, data=cases["parentBefore"])
+        writer.root.props["value"]["path"] = "/parent/rows/0/name"
+        view = replace(writer, root=node(maps["prospectiveRoot"]))
+        view.root.slots[0].data_path = "/parent/rows"
+        reconciler = Reconciler(version="1.0")
+        reconciler.render(writer)
+        reconciler.render(view)
+        reconciler.sync_data("main", cases["parentConfirmed"])
+        self.assertEqual(reconciler.render(view), [])
+
+    def test_replays_python_tuple_rows_after_sync(self) -> None:
+        root = node(fixture("draft-delivery")["views"]["nested"]["root"])
+        rows = [{"n": 0, "items": [{"name": str(i)}]} for i in range(4)]
+        rows[0]["id"] = 0
+        rows[1]["id"] = 1
+        rows[2]["items"] = rows[3]["items"]
+        rows[3]["n"] = 1
+        before = Declaration("main", STANDARD_CATALOG, root, {"rows": rows})
+        after = deepcopy(rows)
+        after[1]["n"] = 1
+        after[2]["n"] = 1
+        after[3]["n"] = 2
+
+        def render(container):
+            reconciler = Reconciler(version="1.0")
+            reconciler.render(before)
+            reconciler.sync_data("main", {"rows": container})
+            messages = reconciler.render(replace(before, data={"rows": after}))
+            return [message["updateDataModel"]["path"] for message in messages]
+
+        self.assertEqual(render(rows), ["/rows/1/n", "/rows/3/n", "/rows/2/n"])
+        self.assertEqual(render(tuple(rows)), render(rows))
+
+    def test_draft_delivery(self) -> None:
+        cases = fixture("draft-delivery")
+        independent = Reconciler(version="1.0")
+        snapshot = A2uiSnapshot()
+        for a, z in [(50, 120), (120, 50)]:
+            view = Declaration(
+                "main",
+                STANDARD_CATALOG,
+                node(cases["independentLists"]),
+                {"page": {"query": "", "a": [None] * a, "z": [None] * z}},
+            )
+            for message in independent.render(view):
+                snapshot.apply(message)
+        for case in cases["rowIds"]:
+            d = Declaration(
+                "main",
+                STANDARD_CATALOG,
+                Node("root", "Text", {"text": "Hello"}),
+                {"rows": [{"id": case["value"]}]},
+            )
+            r = Reconciler(version="1.0")
+            if case["valid"]:
+                r.render(d)
+            else:
+                with self.assertRaisesRegex(DeclarationError, "integer row ID"):
+                    r.render(d)
+        sources = {c.get("name"): c for c in fixture("data-model")}
+
+        def reject(r: Reconciler, declaration: Declaration, reason: str) -> None:
+            with self.assertRaises(DeclarationError) as caught:
+                r.render(declaration)
+            self.assertEqual(str(caught.exception), reason)
+
+        def patches(messages: list[dict[str, Any]]) -> list[list[Any]]:
+            return [
+                [p["path"], p["value"]]
+                for m in messages
+                if (p := m.get("updateDataModel"))
+            ]
+
+        sources.update(cases["views"])
+        sample = cases["inputNamedId"]
+        input_runtime = Reconciler(version="1.0")
+        form = Declaration(
+            "main",
+            STANDARD_CATALOG,
+            Node("root", "Text", {"text": "Hello"}),
+            sample["before"],
+        )
+        input_runtime.render(form)
+        input_runtime.sync_data("main", sample["client"])
+        self.assertEqual(patches(input_runtime.render(form)), sample["patches"])
+        for c in cases["transitions"]:
+            with self.subTest(case=c):
+                r = Reconciler(version="1.0")
+                source = sources[c["source"]]
+                previous = Declaration(
+                    "main",
+                    BASIC_CATALOG.id,
+                    node(source["root"]),
+                    c["before"],
+                    locals=c.get("locals", {}),
+                )
+                r.render(previous)
+                for i in range(c["loading"]):
+                    loading = replace(
+                        previous,
+                        root=node(c["viaRoot"])
+                        if "viaRoot" in c
+                        else Node("root", "Text", {"text": f"Loading {i}"}),
+                        data=c.get("via", c["before"]),
+                        locals=c.get("viaLocals", previous.locals),
+                    )
+                    if "unsafeVia" in c:
+                        reject(r, replace(loading, data=c["unsafeVia"]), c["error"])
+                        self.assertEqual(r.render(previous), [])
+                    previous = loading
+                    middle = patches(r.render(previous))
+                    if "loadingPatches" in c:
+                        self.assertEqual(middle, c["loadingPatches"])
+                for step in c.get("steps", ()):
+                    previous = replace(
+                        previous,
+                        root=node(step["root"]),
+                        data=step.get("data", previous.data),
+                    )
+                    self.assertEqual(patches(r.render(previous)), step["patches"])
+                for data in c.get("syncs", ()):
+                    r.sync_data("main", data)
+                    previous = replace(previous, data=data)
+                confirm = replace(
+                    previous, root=node(source.get("afterRoot", source["root"]))
+                )
+                if "unsafe" in c:
+                    unsafe_root = (
+                        node(c["unsafeRoot"]) if "unsafeRoot" in c else confirm.root
+                    )
+                    reject(
+                        r,
+                        replace(confirm, root=unsafe_root, data=c["unsafe"]),
+                        c["error"],
+                    )
+                    self.assertEqual(r.render(previous), [])
+                self.assertEqual(
+                    patches(r.render(replace(confirm, data=c["retry"]))), c["patches"]
+                )
+
+        for c in cases["rows"]:
+            with self.subTest(case=c):
+                r = Reconciler(version="1.0")
+                edits = Declaration(
+                    "main",
+                    BASIC_CATALOG.id,
+                    node(sources["edit a sibling column"]["root"]),
+                    {"rows": c["before"]},
+                )
+                r.render(edits)
+                updated = replace(edits, data={"rows": c["after"]})
+                if c["patches"] is None:
+                    reject(r, updated, c["error"])
+                    self.assertEqual(r.render(edits), [])
+                else:
+                    self.assertEqual(patches(r.render(updated)), c["patches"])
+
+    def test_all_small_anonymous_row_orders(self) -> None:
+        # An independent oracle for the public message sequence. Enumerate
+        # all orders of up to four writes and keep the first collision-free one.
+        source = next(
+            c for c in fixture("data-model") if c.get("name") == "edit a sibling column"
+        )
+        root = node(source["root"])
+        states = list(product(range(2), repeat=2))
+        for before, after in product(
+            permutations(states, 2), product(states, repeat=2)
+        ):
+            with self.subTest(before=before, after=after):
+                moves = [
+                    (i, j)
+                    for i, j in product(range(2), repeat=2)
+                    if before[i][j] != after[i][j]
+                ]
+                expected = None
+                for order in permutations(moves):
+                    rows = [list(row) for row in before]
+                    for i, j in order:
+                        rows[i][j] = after[i][j]
+                        if rows[0] == rows[1]:
+                            break
+                    else:
+                        expected = [
+                            (f"/rows/{i}/{'ab'[j]}", after[i][j]) for i, j in order
+                        ]
+                        break
+                r = Reconciler(version="1.0")
+                previous = Declaration(
+                    "main",
+                    BASIC_CATALOG.id,
+                    root,
+                    {"rows": [dict(zip("ab", row, strict=True)) for row in before]},
+                )
+                r.render(previous)
+                updated = replace(
+                    previous,
+                    data={"rows": [dict(zip("ab", row, strict=True)) for row in after]},
+                )
+                if expected is None:
+                    with self.assertRaises(DeclarationError):
+                        r.render(updated)
+                    self.assertEqual(r.render(previous), [])
+                else:
+                    self.assertEqual(
+                        [
+                            (p["path"], p["value"])
+                            for m in r.render(updated)
+                            if (p := m.get("updateDataModel"))
+                        ],
+                        expected,
+                    )
+
     def test_data(self) -> None:
         for case in fixture("data-model"):
             ir = fixture("basic")["declaration"]
             declaration = Declaration(
-                "main", ir["catalogId"], node(ir["root"]), case["before"]
+                "main",
+                case.get("catalogId", ir["catalogId"]),
+                node(ir["root"]),
+                case["before"],
             )
             reconciler = Reconciler(version="1.0")
-            reconciler.render(declaration)
+            if "binding" in case:
+                declaration.root = Node(
+                    "root",
+                    "TextField",
+                    {"label": "Input", "value": {"path": case["binding"]}},
+                )
+            if "locals" in case:
+                declaration.locals = case["locals"]
+            if "root" in case:
+                declaration.root = node(case["root"])
+            initial = reconciler.render(declaration)
+            if "initialMessages" in case:
+                self.assertEqual(initial, case["initialMessages"])
+            client = A2uiSnapshot()
+            if "edit" in case:
+                for message in initial:
+                    client.apply(message)
+                edit = case["edit"]
+                for message in edit if isinstance(edit, list) else [edit]:
+                    client.apply(message)
+                rejected = replace(
+                    declaration,
+                    root=node(case["afterRoot"])
+                    if "afterRoot" in case
+                    else declaration.root,
+                    data=case["rejected"],
+                )
+                if "beforeSync" in case:
+                    synced = Reconciler(version="1.0")
+                    declaration.data = case["beforeSync"]
+                    synced.render(declaration)
+                    synced.sync_data("main", case["before"])
+                    with self.assertRaises(DeclarationError):
+                        synced.render(rejected)
+                with self.assertRaises(DeclarationError):
+                    reconciler.render(rejected)
+                declaration.data = case["before"]
+                self.assertEqual(reconciler.render(declaration), [])
+                if "viaRoot" in case:
+                    intermediate = replace(declaration, root=node(case["viaRoot"]))
+                    for message in reconciler.render(intermediate):
+                        client.apply(message)
+                    with self.assertRaises(DeclarationError):
+                        reconciler.render(rejected)
+                    self.assertEqual(reconciler.render(intermediate), [])
+            if "afterRoot" in case:
+                declaration.root = node(case["afterRoot"])
             declaration.data = case["after"]
-            self.assertEqual(reconciler.render(declaration), case["messages"])
+            changes = reconciler.render(declaration)
+            self.assertEqual(changes, case["messages"])
+            if "edit" in case:
+                if "afterRoot" in case:
+                    with self.assertRaises(DeclarationError):
+                        reconciler.render(rejected)
+                    self.assertEqual(reconciler.render(declaration), [])
+                    with self.assertRaises(DeclarationError):
+                        reconciler.render(rejected)
+                for message in changes:
+                    client.apply(message)
+                model = client.messages()[2]["updateDataModel"]["value"]
+                key = case.get("expectedKey", "inputs")
+                self.assertEqual(
+                    model if key is None else model[key], case["expectedInputs"]
+                )
+
+                if "confirmed" in case:
+                    declaration.data = case["confirmed"]
+                    for message in reconciler.render(declaration):
+                        client.apply(message)
+                    value = client.messages()[2]["updateDataModel"]["value"]
+                    self.assertEqual(value["profile"], case["confirmed"]["profile"])
 
     def test_non_json_data_never_becomes_a_replay_or_diff_baseline(self) -> None:
         r = Reconciler(version="1.0")

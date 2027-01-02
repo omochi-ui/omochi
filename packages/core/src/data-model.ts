@@ -65,6 +65,7 @@ export function updateAtPointer(
   present: boolean,
   value: unknown,
   modern = false,
+  owned = false,
 ): unknown {
   const parts = modern ? v1PointerParts(path) : pointerParts(path);
   if (!parts.length) {
@@ -86,7 +87,7 @@ export function updateAtPointer(
       setOwn(array, slot, null);
     setOwn(array, index, entry);
   }
-  let result: unknown = structuredClone(root);
+  let result: unknown = owned ? root : structuredClone(root);
   if (result === null || typeof result !== 'object')
     result = isArrayIndex(parts[0]!) ? [] : {};
   let current = result as Record<string, unknown> | unknown[];
@@ -143,4 +144,13 @@ export function updateAtPointer(
     delete current[last];
   }
   return result;
+}
+
+/** Apply an SDK replay edit to a model that the caller exclusively owns. */
+export function updateOwnedV1Model(
+  root: unknown,
+  path: string,
+  value: unknown,
+): unknown {
+  return updateAtPointer(root, path, value !== undefined, value, true, true);
 }

@@ -17,7 +17,7 @@ import { Reconciler } from '../src/reconcile.js';
 import { componentId, expression } from '../src/v1.js';
 import type { Declaration, JsonObject, JsonValue } from '../src/types.js';
 
-function fixture(name: string) {
+function readFixture(name: string) {
   return JSON.parse(
     readFileSync(
       new URL(
@@ -27,6 +27,23 @@ function fixture(name: string) {
       'utf8',
     ),
   );
+}
+
+function fixture(name: string) {
+  const value = readFixture(name);
+  if (name === 'data-model' || name === 'draft-delivery') {
+    const views = readFixture('draft-views');
+    const cases =
+      name === 'data-model'
+        ? value
+        : [...value.transitions, ...Object.values(value.views)];
+    for (const item of cases)
+      for (const sample of [item, ...(item.steps ?? [])])
+        for (const key of ['root', 'afterRoot', 'viaRoot', 'unsafeRoot'])
+          if (typeof sample[key] === 'string')
+            sample[key] = structuredClone(views[sample[key]]);
+  }
+  return value;
 }
 
 test('a built declaration retains the inputs from its component tree', () => {
@@ -1232,12 +1249,184 @@ test('1.0 snapshot replay, atomic rejection and generation reuse', () => {
   assert.equal(fresh.messages().length, 1);
 });
 
+test('protected array patches reject oversized indices without committing an earlier edit', () => {
+  const { declaration } = fixture('basic');
+  declaration.root = {
+    key: 'root',
+    component: 'TextField',
+    props: { label: 'Name', value: { path: '/rows/0/name' } },
+  };
+  const rows = [{ name: 'Alice' }, ...Array(10001).fill(0)];
+  declaration.data = { rows };
+  const r = new Reconciler([], '1.0');
+  const client = new A2uiSnapshot();
+  for (const m of r.render(declaration)) client.apply(m);
+  rows[10000] = rows[10001] = 1;
+  assert.throws(() => r.render(declaration));
+  assert.throws(() => r.render(declaration));
+  rows[10001] = 0;
+  const changes = r.render(declaration);
+  assert.deepEqual(changes, [
+    {
+      version: '1.0',
+      updateDataModel: { surfaceId: 'main', path: '/rows/10000', value: 1 },
+    },
+  ]);
+  client.apply(changes[0]!);
+});
+
 test('1.0 data updates include explicit deletion and replace arrays', () => {
-  for (const { before, after, messages } of fixture('data-model')) {
+  for (const {
+    catalogId,
+    before,
+    beforeSync,
+    initialMessages,
+    edit,
+    rejected,
+    confirmed,
+    after,
+    messages,
+    expectedInputs,
+    binding,
+    root,
+    viaRoot,
+    afterRoot,
+    locals,
+    expectedKey = 'inputs',
+  } of fixture('data-model')) {
     const { declaration } = fixture('basic');
+    if (catalogId) declaration.catalogId = catalogId;
     const r = new Reconciler([], '1.0');
-    r.render({ ...declaration, data: before });
-    assert.deepEqual(r.render({ ...declaration, data: after }), messages);
+    if (binding)
+      declaration.root = {
+        key: 'root',
+        component: 'TextField',
+        props: { label: 'Input', value: { path: binding } },
+      };
+    if (locals) declaration.locals = locals;
+    if (root) declaration.root = root;
+    const initial = r.render({ ...declaration, data: before });
+    if (initialMessages) assert.deepEqual(initial, initialMessages);
+    const client = new A2uiSnapshot();
+    if (edit) {
+      for (const message of initial) client.apply(message);
+      for (const message of Array.isArray(edit) ? edit : [edit])
+        client.apply(message);
+      const invalid = {
+        ...declaration,
+        root: afterRoot ?? declaration.root,
+        data: rejected,
+      };
+      if (beforeSync) {
+        const synced = new Reconciler([], '1.0');
+        synced.render({ ...declaration, data: beforeSync });
+        synced.syncData('main', before);
+        assert.throws(() => synced.render(invalid));
+      }
+      assert.throws(() => r.render(invalid));
+      assert.deepEqual(r.render({ ...declaration, data: before }), []);
+      if (viaRoot) {
+        const intermediate = { ...declaration, root: viaRoot, data: before };
+        for (const message of r.render(intermediate)) client.apply(message);
+        assert.throws(() => r.render(invalid));
+        assert.deepEqual(r.render(intermediate), []);
+      }
+    }
+    if (afterRoot) declaration.root = afterRoot;
+    const changes = r.render({ ...declaration, data: after });
+    assert.deepEqual(changes, messages);
+    if (edit) {
+      if (afterRoot) {
+        const unsafe = { ...declaration, data: rejected };
+        assert.throws(() => r.render(unsafe));
+        assert.deepEqual(r.render({ ...declaration, data: after }), []);
+        assert.throws(() => r.render(unsafe));
+      }
+      for (const message of changes) client.apply(message);
+      const update = client.messages()[2]!.updateDataModel as {
+        value: Record<string, JsonValue>;
+      };
+      assert.deepEqual(
+        expectedKey === null ? update.value : update.value[expectedKey],
+        expectedInputs,
+      );
+      if (confirmed) {
+        for (const message of r.render({ ...declaration, data: confirmed }))
+          client.apply(message);
+        const model = client.messages()[2]!.updateDataModel as {
+          value: Record<string, JsonValue>;
+        };
+        assert.deepEqual(model.value.profile, confirmed.profile);
+      }
+    }
+  }
+});
+
+test('1.0 reconciles array holes like explicit nulls at every index', () => {
+  const { declaration } = fixture('basic');
+  declaration.root = {
+    key: 'root',
+    component: 'TextField',
+    props: { label: 'Name', value: { path: '/rows/1/name' } },
+  };
+  const row = { name: 'a', n: 1 };
+  const sparse: JsonValue[] = [];
+  sparse[1] = row;
+  for (const changeSibling of [false, true]) {
+    const r = new Reconciler([], '1.0');
+    const render = (rows: JsonValue[]) =>
+      r.render({ ...declaration, data: { rows } });
+    render(sparse);
+    assert.deepEqual(render([null, row]), []);
+    assert.deepEqual(render(sparse), []);
+    const filled = [{ name: 'b' }, { ...row, n: changeSibling ? 2 : 1 }];
+    const patch = (path: string, value: JsonValue) => ({
+      version: '1.0',
+      updateDataModel: { surfaceId: 'main', path, value },
+    });
+    assert.deepEqual(render(filled), [
+      patch('/rows/0', filled[0]!),
+      ...(changeSibling ? [patch('/rows/1/n', 2)] : []),
+    ]);
+    assert.deepEqual(render(filled), []);
+  }
+
+  // A write through a nested array splits that column into indexed cells.
+  declaration.root = {
+    key: 'root',
+    component: 'Column',
+    props: {},
+    slots: [
+      {
+        kind: 'list',
+        path: '/children',
+        nodes: ['/rows/0/name', '/rows/3/v/0/name'].map((path, i) => ({
+          key: 'name' + i,
+          component: 'TextField',
+          props: { label: 'Name', value: { path } },
+        })),
+      },
+    ],
+  };
+  for (const v of [Array(1), [null]]) {
+    const r = new Reconciler([], '1.0');
+    const render = (a: number) =>
+      r.render({
+        ...declaration,
+        data: {
+          rows: [
+            { n: 1 + a, v },
+            { n: a, v: [null] },
+            { n: 2 + a, v },
+            { n: 5, v: [{ a }] },
+          ],
+        },
+      });
+    render(0);
+    assert.deepEqual(
+      render(1).map((m) => (m.updateDataModel as JsonObject).path),
+      ['/rows/2/n', '/rows/0/n', '/rows/1/n', '/rows/3/v/0/a'],
+    );
   }
 });
 
@@ -1563,4 +1752,316 @@ test('create and update admit a valid common-field control', () => {
     snapshot.apply(message);
   }
   assert.deepEqual(tested, new Set(['create', 'update']));
+});
+
+test('generated Action calls protect arguments after the editor closes', () => {
+  const { declaration, customAction: action } = fixture('basic');
+  declaration.catalogId = 'urn:test:form';
+  const r = new Reconciler([], '1.0');
+  const render = (root: Declaration['root'], data: Declaration['data']) =>
+    r.render({ ...declaration, root, data }, [
+      ['Form', 'value', 'expression'],
+      ['Form', 'summary.functionCall', 'expression'],
+      ['Form', 'summary.event.userMessage', 'expression'],
+      ['Form', 'onSave', 'literal'],
+      ['Form', 'onSave.functionCall', 'expression'],
+      ['Form', 'onSave.event', 'literal'],
+      ['Form', 'onSave.event.userMessage', 'expression'],
+      ['Form', 'onSave.event.context', 'fields'],
+    ]);
+  render(action.editor, action.before);
+  assert.throws(() => render(action.checkRead, action.rejected));
+  assert.throws(() => render(action.labelRead, action.rejected));
+  assert.throws(() => render(action.confirmMessage, action.rejected));
+  assert.throws(() => render(action.confirm, action.rejected));
+  assert.deepEqual(render(action.confirm, action.after), action.messages);
+  assert.throws(() => render(action.confirm, action.rejected));
+  render(action.display, action.rejected);
+});
+
+test('drafts survive loading screens and each intermediate row update', () => {
+  const cases = fixture('draft-delivery');
+  const independent = new Reconciler([], '1.0');
+  const replay = new A2uiSnapshot();
+  for (const [a, z] of [
+    [50, 120],
+    [120, 50],
+  ] as const) {
+    for (const message of independent.render({
+      ...fixture('basic').declaration,
+      root: cases.independentLists,
+      data: {
+        page: { query: '', a: Array(a).fill(null), z: Array(z).fill(null) },
+      },
+    }))
+      replay.apply(message);
+  }
+  for (const { value, valid } of cases.rowIds) {
+    const declaration = fixture('basic').declaration;
+    declaration.data = { rows: [{ id: value }] };
+    const render = () => new Reconciler([], '1.0').render(declaration);
+    if (valid) render();
+    else assert.throws(render, /integer row ID/);
+  }
+  const rejects = (reason: string) => (error: unknown) =>
+    error instanceof DeclarationError && error.message === reason;
+  const data = fixture('data-model');
+  const source = (name: string) =>
+    data.find((item: { name: string }) => item.name === name);
+  const patches = (messages: ReturnType<Reconciler['render']>) =>
+    messages.flatMap((m) => {
+      const p = m.updateDataModel as
+        { path: string; value: JsonValue } | undefined;
+      return p ? [[p.path, p.value]] : [];
+    });
+  const input = cases.inputNamedId;
+  const inputRuntime = new Reconciler([], '1.0');
+  const form = { ...fixture('basic').declaration, data: input.before };
+  inputRuntime.render(form);
+  inputRuntime.syncData(form.surfaceId, input.client);
+  assert.deepEqual(patches(inputRuntime.render(form)), input.patches);
+  const maps = cases.mapIdChanges;
+  const views = readFixture('draft-views');
+  const prospective = new Reconciler([], '1.0');
+  prospective.render({
+    ...form,
+    root: maps.prospectiveWriter,
+    data: maps.prospectiveBefore,
+  });
+  const prospect = {
+    ...form,
+    root: maps.prospectiveRoot,
+    data: maps.prospectiveAfter,
+  };
+  assert.ok(prospective.render(prospect).length);
+  prospective.syncData(prospect.surfaceId, maps.prospectiveConfirmed);
+  assert.deepEqual(patches(prospective.render(prospect)), [['/n', 0]]);
+  const vacancies = cases.rowVacancies;
+  const root = cases.views.absolute.root;
+  for (const hidden of [false, true]) {
+    const reconciler = new Reconciler([], '1.0');
+    const before = { ...form, root, data: vacancies.named };
+    reconciler.render(before);
+    const target = hidden ? { ...before, root: views.loadingText } : before;
+    if (hidden) reconciler.render(target);
+    assert.deepEqual(
+      patches(reconciler.render({ ...target, data: vacancies.namedFilled })),
+      [
+        ['/rows/A/id', 'A'],
+        ['/rows/A/caption', 'note'],
+      ],
+    );
+  }
+
+  const standalone = new Reconciler([], '1.0');
+  const oldField = {
+    ...form,
+    root: vacancies.standaloneWriter,
+    data: vacancies.named,
+  };
+  standalone.render(oldField);
+  assert.throws(
+    () =>
+      standalone.render({
+        ...oldField,
+        root: vacancies.namedWriter,
+        data: vacancies.namedFilled,
+      }),
+    /edited row identity changed/,
+  );
+  assert.deepEqual(standalone.render(oldField), []);
+  const history = vacancies.retainedMapHistory;
+  const screen = ([root, data]: [string, string]) => ({
+    ...form,
+    root: vacancies[root],
+    data: vacancies[data],
+  });
+  for (const step of history.history) standalone.render(screen(step));
+  assert.throws(
+    () => standalone.render(screen(history.next)),
+    rejects(history.error),
+  );
+  assert.throws(
+    () => standalone.render(screen(history.display)),
+    rejects(history.error),
+  );
+  assert.throws(
+    () => standalone.render(screen(history.label)),
+    rejects(history.error),
+  );
+  assert.deepEqual(standalone.render(screen(history.history.at(-1))), []);
+  standalone.render(screen(history.static));
+  for (const unsafe of [true, false]) {
+    const runtime = new Reconciler([], '1.0');
+    const before = {
+      ...form,
+      root: cases.views.nested.root,
+      data: unsafe
+        ? vacancies.nestedNamedBefore
+        : vacancies.nestedNamedSafeBefore,
+    };
+    const after = {
+      ...before,
+      data: unsafe
+        ? vacancies.nestedNamedUnsafe
+        : vacancies.nestedNamedSafeAfter,
+    };
+    runtime.render(before);
+    if (unsafe) {
+      assert.throws(
+        () => runtime.render(after),
+        /ambiguous intermediate array rows/,
+      );
+      assert.deepEqual(runtime.render(before), []);
+    } else
+      assert.deepEqual(patches(runtime.render(after)), [
+        ['/rows/0/items/A/id', 'A'],
+        ['/rows/0/items/A/caption', 'note'],
+      ]);
+  }
+
+  for (const synchronized of [false, true]) {
+    const reconciler = new Reconciler([], '1.0');
+    const before = { ...form, root, data: vacancies.array };
+    reconciler.render(before);
+    const hidden = { ...before, root: views.loadingText };
+    reconciler.render(hidden);
+    const filled = { ...hidden, data: vacancies.arrayFilled };
+    if (synchronized) reconciler.syncData(filled.surfaceId, filled.data);
+    else reconciler.render(filled);
+    assert.ok(
+      reconciler.render({ ...filled, data: vacancies.arrayReplaced }).length,
+    );
+  }
+
+  const switched = new Reconciler([], '1.0');
+  const writer = {
+    ...form,
+    root: maps.prospectiveWriter,
+    data: maps.prospectiveBefore,
+  };
+  switched.render(writer);
+  assert.throws(
+    () => switched.render({ ...prospect, data: vacancies.collectionChanged }),
+    /integer row ID/,
+  );
+  assert.deepEqual(switched.render(writer), []);
+
+  const parent = new Reconciler([], '1.0');
+  const parentWriter = structuredClone(writer);
+  parentWriter.data = vacancies.parentBefore;
+  parentWriter.root.props.value.path = '/parent/rows/0/name';
+  const parentView = structuredClone(prospect);
+  parentView.data = parentWriter.data;
+  parentView.root.slots[0].dataPath = '/parent/rows';
+  parent.render(parentWriter);
+  parent.render(parentView);
+  parent.syncData(parentView.surfaceId, vacancies.parentConfirmed);
+  assert.deepEqual(parent.render(parentView), []);
+
+  const hiddenRuntime = new Reconciler([], '1.0');
+  const mounted = { ...form, root: maps.readOnlyRoot, data: maps.hidden };
+  hiddenRuntime.render(mounted);
+  const hidden = { ...mounted, root: views.loadingText };
+  hiddenRuntime.render(hidden);
+  hiddenRuntime.syncData(hidden.surfaceId, maps.confirmed);
+  assert.deepEqual(patches(hiddenRuntime.render(hidden)), [['/n', 0]]);
+
+  const redirectRuntime = new Reconciler([], '1.0');
+  const beforeRedirect = {
+    ...form,
+    root: views.mapWithName,
+    data: maps.beforeRedirect,
+  };
+  redirectRuntime.render(beforeRedirect);
+  const unsafe = {
+    ...form,
+    root: views.redirectMap,
+    data: maps.unsafeRedirect,
+  };
+  assert.throws(() => redirectRuntime.render(unsafe), /integer row ID/);
+  assert.deepEqual(redirectRuntime.render(beforeRedirect), []);
+  const safe = { ...unsafe, data: maps.safeRedirect };
+  assert.ok(redirectRuntime.render(safe).length);
+  assert.deepEqual(redirectRuntime.render(safe), []);
+
+  for (const c of cases.transitions) {
+    const r = new Reconciler([], '1.0');
+    const { root, afterRoot = root } =
+      cases.views[c.source] ?? source(c.source);
+    let previous = {
+      ...fixture('basic').declaration,
+      root,
+      data: c.before,
+      locals: c.locals ?? {},
+    };
+    r.render(previous);
+    for (let i = 0; i < c.loading; i++) {
+      const loading = {
+        ...previous,
+        root: c.viaRoot ?? {
+          key: 'root',
+          component: 'Text',
+          props: { text: 'Loading ' + i },
+        },
+        data: c.via ?? c.before,
+        locals: c.viaLocals ?? previous.locals,
+      };
+      if (c.unsafeVia) {
+        assert.throws(
+          () => r.render({ ...loading, data: c.unsafeVia }),
+          rejects(c.error),
+          c.source,
+        );
+        assert.deepEqual(r.render(previous), []);
+      }
+      previous = loading;
+      const middle = patches(r.render(previous));
+      if (c.loadingPatches) assert.deepEqual(middle, c.loadingPatches);
+    }
+    for (const step of c.steps ?? []) {
+      previous = {
+        ...previous,
+        root: step.root,
+        data: step.data ?? previous.data,
+      };
+      assert.deepEqual(patches(r.render(previous)), step.patches);
+    }
+    for (const data of c.syncs ?? []) {
+      r.syncData('main', data);
+      previous = { ...previous, data };
+    }
+    if (c.unsafe) {
+      assert.throws(
+        () =>
+          r.render({
+            ...previous,
+            root: c.unsafeRoot ?? afterRoot,
+            data: c.unsafe,
+          }),
+        rejects(c.error),
+        c.source,
+      );
+      assert.deepEqual(r.render(previous), []);
+    }
+    assert.deepEqual(
+      patches(r.render({ ...previous, root: afterRoot, data: c.retry })),
+      c.patches,
+      c.source,
+    );
+  }
+  for (const c of cases.rows) {
+    const r = new Reconciler([], '1.0');
+    const render = (rows: JsonValue[]) =>
+      r.render({
+        ...fixture('basic').declaration,
+        root: source('edit a sibling column').root,
+        data: { rows },
+      });
+    render(c.before);
+    if (c.patches === null) {
+      assert.throws(() => render(c.after), rejects(c.error));
+      assert.deepEqual(render(c.before), []);
+    } else assert.deepEqual(patches(render(c.after)), c.patches);
+  }
 });

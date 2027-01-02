@@ -25,19 +25,81 @@ fn is_call(obj: &JsonObject) -> bool {
             .all(|k| matches!(k.as_str(), "call" | "args" | "returnType" | "catalogId"))
 }
 
-fn expression(value: &Value, scope: &mut IndexScope) -> Value {
+// A computed template or an embedded call can read any draft.
+fn format_paths(value: &Value) -> Vec<String> {
+    // Match ECMAScript whitespace, including BOM but excluding NEXT LINE.
+    let space = |c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace());
+    let Some(template) = value.as_str() else {
+        return vec!["/".into()];
+    };
+    let mut paths = Vec::new();
+    for part in template.replace(r"\${", "").split("${").skip(1) {
+        let Some((token, _)) = part.split_once('}') else {
+            return vec!["/".into()];
+        };
+        let path = token.trim_matches(space);
+        // Computed templates and unsupported argument syntax read the root.
+        if let Some(call) = path.strip_suffix(')') {
+            let Some((name, args)) = call.split_once('(') else {
+                return vec!["/".into()];
+            };
+            let name = name.trim_end_matches(space);
+            if name == "formatString" || extension(name) {
+                return vec!["/".into()];
+            }
+            for arg in args.split(',') {
+                let Some((key, binding)) = arg.split_once(':') else {
+                    return vec!["/".into()];
+                };
+                if !crate::valid_identifier(key.trim_matches(space)) {
+                    return vec!["/".into()];
+                }
+                paths.push(binding.trim_matches(space).to_owned());
+            }
+        } else {
+            paths.push(path.to_owned());
+        }
+    }
+    for path in &paths {
+        if path.is_empty()
+            || !path
+                .chars()
+                .all(|c| unicode_ident::is_xid_continue(c) || "./-".contains(c))
+        {
+            return vec!["/".into()];
+        }
+    }
+    paths
+}
+
+fn expression(value: &Value, scope: &mut IndexScope, on_press: bool) -> Value {
     match value {
-        Value::Array(items) => Value::Array(items.iter().map(|v| expression(v, scope)).collect()),
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| expression(item, scope, on_press))
+                .collect(),
+        ),
         Value::Object(obj) if obj.len() == 1 && value["path"].is_string() => {
+            if on_press {
+                scope
+                    .submitted
+                    .push(value["path"].as_str().unwrap().to_owned());
+            }
             json!({"@path":value["path"]})
         }
         Value::Object(obj) if is_call(obj) => {
             scope.needs_merge |= value["call"] == "omochiMergeObjects";
             let mut result = json!({"@call":value["call"]});
+            if on_press && value["call"] == "formatString" {
+                scope
+                    .submitted
+                    .extend(format_paths(&value["args"]["value"]));
+            }
             if let Some(args) = value["args"].as_object() {
                 result["args"] = Value::Object(
                     args.iter()
-                        .map(|(k, v)| (k.clone(), expression(v, scope)))
+                        .map(|(k, v)| (k.clone(), expression(v, scope, on_press)))
                         .collect(),
                 );
             }
@@ -72,7 +134,7 @@ fn expression(value: &Value, scope: &mut IndexScope) -> Value {
                         } else {
                             k.clone()
                         },
-                        expression(v, scope),
+                        expression(v, scope, on_press),
                     )
                 })
                 .collect(),
@@ -81,18 +143,20 @@ fn expression(value: &Value, scope: &mut IndexScope) -> Value {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct IndexScope {
     button_context: bool,
     pub(crate) needs_merge: bool,
     capabilities_only: bool,
     uses_index: bool,
+    pub(crate) binding: Option<String>,
+    pub(crate) submitted: Vec<String>,
+    pub(crate) children: Vec<String>,
+    pub(crate) templates: Vec<(String, String)>,
     rejects_root_check: bool,
     pub(crate) hinted_checks: Vec<Value>,
     project_hints: Option<fn(&str) -> bool>,
     providers: usize,
-    children: Vec<String>,
-    templates: Vec<String>,
 }
 
 fn validate_calls(value: &Value, catalog: &str, scope: &mut IndexScope) -> Result<()> {
@@ -137,7 +201,7 @@ fn validate_calls(value: &Value, catalog: &str, scope: &mut IndexScope) -> Resul
     Ok(())
 }
 
-fn child(value: &mut Value, scope: &mut IndexScope, template: bool) -> Result<()> {
+fn child(value: &mut Value, scope: &mut IndexScope, template: Option<String>) -> Result<()> {
     if scope.capabilities_only {
         return Ok(());
     }
@@ -146,8 +210,8 @@ fn child(value: &mut Value, scope: &mut IndexScope, template: bool) -> Result<()
             return Err(Error::Declaration("invalid component key".into()));
         }
         let encoded = component_id(id);
-        if template {
-            scope.templates.push(encoded.clone());
+        if let Some(path) = template {
+            scope.templates.push((encoded.clone(), path));
         } else {
             scope.children.push(encoded.clone());
         }
@@ -452,7 +516,7 @@ fn encode(
                 if !scope.capabilities_only {
                     validate_hints(argument, catalog, scope, Role::Input)?;
                 }
-                *argument = expression(argument, scope);
+                *argument = expression(argument, scope, !scope.capabilities_only);
                 if !scope.capabilities_only {
                     validate_calls(argument, catalog, scope)?;
                 }
@@ -461,20 +525,21 @@ fn encode(
         return Ok(());
     }
     let site = format!("{component}.{path}");
+    let common = matches!(
+        path,
+        "@accessibility.label"
+            | "@accessibility.description"
+            | "@accessibility.hidden"
+            | "@checks.*.condition"
+            | "accessibility.label"
+            | "accessibility.description"
+            | "accessibility.hidden"
+            | "checks.*.condition"
+    ) && !roles
+        .iter()
+        .any(|(field, _)| Some(*field) == path.split('.').next());
     if kind.is_some_and(|kind| kind == "expression" || strict_expression_site(kind))
-        || matches!(
-            path,
-            "@accessibility.label"
-                | "@accessibility.description"
-                | "@accessibility.hidden"
-                | "@checks.*.condition"
-                | "accessibility.label"
-                | "accessibility.description"
-                | "accessibility.hidden"
-                | "checks.*.condition"
-        ) && !roles
-            .iter()
-            .any(|(field, _)| Some(*field) == path.split('.').next())
+        || common
         || catalog == BASIC_V1
             && matches!(
                 site.as_str(),
@@ -507,18 +572,20 @@ fn encode(
             )
     {
         if scope.capabilities_only {
-            expression(value, scope);
+            expression(value, scope, false);
             return Ok(());
         }
-        // Generated Action sites pair functionCall with an event context.
-        let action = if catalog == BASIC_V1 {
-            site == "Button.action.functionCall"
-        } else {
-            path.strip_suffix(".functionCall").is_some_and(|base| {
+        // Only generated Action sites pair these names with a context.
+        let in_action = |suffix: &str| {
+            path.strip_suffix(suffix).is_some_and(|base| {
+                if catalog == BASIC_V1 {
+                    return component == "Button" && base == "action";
+                }
                 let context = format!("{base}.event.context");
                 roles.contains(&(context.as_str(), "fields"))
             })
         };
+        let action = in_action(".functionCall");
         let check_path = format!("{path}.~5");
         let check = roles.contains(&(check_path.as_str(), "check-condition"))
             || path == "@checks.*.condition"
@@ -551,7 +618,7 @@ fn encode(
                 }),
                 ..Default::default()
             };
-            let result = expression(value, &mut projection);
+            let result = expression(value, &mut projection, false);
             if catalog == BASIC_V1 {
                 scope.hinted_checks.push(if check_result {
                     result
@@ -562,7 +629,14 @@ fn encode(
                 projected = Some(result);
             }
         }
-        let encoded = expression(value, scope);
+        let encoded = expression(
+            value,
+            scope,
+            catalog == BASIC_V1 || common || action || in_action(".event.userMessage"),
+        );
+        if path == "value" {
+            scope.binding = encoded["@path"].as_str().map(str::to_owned);
+        }
         if check {
             let condition = projected.as_ref().unwrap_or(&encoded);
             validate_check_call(condition, catalog)?;
@@ -573,42 +647,42 @@ fn encode(
         *value = encoded;
         return validate_calls(value, catalog, scope);
     }
-    if kind == Some("children") {
-        if let Some(items) = value.as_array_mut() {
-            for item in items {
-                child(item, scope, false)?;
-            }
-            return Ok(());
+    let child_list = kind == Some("children")
+        || catalog == BASIC_V1
+            && matches!(
+                site.as_str(),
+                "Row.children" | "Column.children" | "List.children"
+            );
+    if child_list && let Some(items) = value.as_array_mut() {
+        for item in items {
+            child(item, scope, None)?;
         }
+        return Ok(());
     }
     if kind == Some("child")
         || catalog == BASIC_V1
             && matches!(
                 site.as_str(),
-                "Row.children.*"
-                    | "Column.children.*"
-                    | "List.children.*"
-                    | "Row.children.componentId"
-                    | "Column.children.componentId"
-                    | "List.children.componentId"
-                    | "Card.child"
+                "Card.child"
                     | "Tabs.tabs.*.child"
                     | "Modal.trigger"
                     | "Modal.content"
                     | "Button.child"
             )
     {
-        return child(
-            value,
-            scope,
-            catalog == BASIC_V1 && path == "children.componentId",
-        );
+        return child(value, scope, None);
     }
     match value {
         Value::Object(o) => {
+            let mut row_path = child_list.then(|| {
+                o.get("path")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            });
             for (k, v) in o {
-                if kind == Some("children") && k == "componentId" {
-                    child(v, scope, true)?;
+                if child_list && k == "componentId" {
+                    child(v, scope, row_path.take())?;
                     continue;
                 }
                 let mut field = format!("{path}.{}", segment(k));
@@ -729,13 +803,13 @@ fn properties(
         let mut values: Vec<_> = values
             .into_iter()
             .flat_map(serde_json::Map::values)
-            .map(|item| expression(item, &mut projection))
+            .map(|item| expression(item, &mut projection, false))
             .collect();
         if let Some(message) = event
             .get("userMessage")
             .filter(|message| message.as_object().is_some_and(is_call))
         {
-            values.push(expression(message, &mut projection));
+            values.push(expression(message, &mut projection, false));
         }
         scope.hinted_checks.push(json!({
             "@call": "omochiMergeObjects", "args": {"objects": [{"valid": true, "values": values}]}
@@ -936,7 +1010,7 @@ pub(crate) fn encode_tree(
                 scope
                     .children
                     .iter()
-                    .chain(&scope.templates)
+                    .chain(scope.templates.iter().map(|(id, _)| id))
                     .map(|child| (child, false)),
             );
         }
@@ -953,10 +1027,10 @@ pub(crate) fn encode_tree(
             if scope.uses_index {
                 return Err(Error::Declaration("@index outside a template".into()));
             }
+            pending.extend(scope.children.iter().cloned());
             if scope.rejects_root_check {
                 return Err(Error::Declaration("invalid root check condition".into()));
             }
-            pending.extend(scope.children.iter().cloned());
         }
     }
     Ok(scopes)
@@ -1005,12 +1079,19 @@ fn visit(
     for slot in &mut node.slots {
         for child in &mut slot.nodes {
             visit(child, catalog, sites, scopes)?;
-            if slot.kind == "template"
-                || (catalog == BASIC_V1
-                    && matches!(node.component.as_str(), "List" | "Column" | "Row")
-                    && slot.path == "/children/componentId")
+            if slot.kind == "template" {
+                scope.templates.push((
+                    child.key.clone(),
+                    slot.data_path.clone().unwrap_or_default(),
+                ));
+            } else if catalog == BASIC_V1
+                && matches!(node.component.as_str(), "List" | "Column" | "Row")
+                && slot.path == "/children/componentId"
             {
-                scope.templates.push(child.key.clone());
+                let path = node.props["children"]["path"]
+                    .as_str()
+                    .ok_or_else(|| Error::Declaration("missing template path".into()))?;
+                scope.templates.push((child.key.clone(), path.to_owned()));
             } else {
                 scope.children.push(child.key.clone());
             }
@@ -1043,7 +1124,7 @@ mod tests {
         .unwrap();
         for case in values {
             assert_eq!(
-                expression(&case["input"], &mut IndexScope::default()),
+                expression(&case["input"], &mut IndexScope::default(), false),
                 case["expected"]
             );
         }

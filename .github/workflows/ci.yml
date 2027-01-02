@@ -56,6 +56,19 @@ jobs:
         run: bun run test:direct-renderer
         env:
           CHROMIUM_BIN: google-chrome
+      - uses: actions/checkout@v7
+        with:
+          repository: a2ui-project/a2ui
+          ref: 43b758dfc0a0b8da2b394d3e7a37301b651eedfa
+          path: .a2ui-reference
+          sparse-checkout: |
+            specification/v1_0/json
+            catalogs/basic/v1
+          persist-credentials: false
+      - run: bun scripts/check-a2ui-v1.mjs .a2ui-reference
+      - run: bun tests/browser/a2ui-v1.mjs
+        env:
+          CHROMIUM_BIN: google-chrome
       - run: python scripts/test-catalog-types.py
       - name: Test dashboard Worker
         run: bun test ./test
