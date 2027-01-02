@@ -1454,6 +1454,28 @@ def dynamic(v: Any) -> bool:
     )
 
 
+def validate_input_literal(component: str, value: Any) -> None:
+    if (
+        (component in ("TextField", "DateTimeInput") and not isinstance(value, str))
+        or (component == "CheckBox" and not isinstance(value, bool))
+        or (
+            component == "Slider"
+            and (
+                not isinstance(value, (int, float))
+                or isinstance(value, bool)
+                or (isinstance(value, float) and not math.isfinite(value))
+            )
+        )
+        or (
+            component == "ChoicePicker"
+            and not (
+                isinstance(value, list) and all(isinstance(item, str) for item in value)
+            )
+        )
+    ):
+        raise DeclarationError(f"invalid {component} value")
+
+
 def basic(component: str, props: dict[str, Any]) -> None:
     # Web Core rejects null expressions. A missing input resolves to null.
     if component == "Button":
@@ -1487,23 +1509,8 @@ def basic(component: str, props: dict[str, Any]) -> None:
                 if not math.isfinite(number):
                     raise DeclarationError(f"invalid Slider {name}")
                 props[name] = float(number)
-    if (
-        "value" in props
-        and not dynamic(value := props["value"])
-        and (
-            (component in ("TextField", "DateTimeInput") and not isinstance(value, str))
-            or (component == "CheckBox" and not isinstance(value, bool))
-            or (component == "Slider" and type(value) not in (int, float))
-            or (
-                component == "ChoicePicker"
-                and not (
-                    isinstance(value, list)
-                    and all(isinstance(item, str) for item in value)
-                )
-            )
-        )
-    ):
-        raise DeclarationError(f"invalid {component} value")
+    if "value" in props and not dynamic(props["value"]):
+        validate_input_literal(component, props["value"])
     if component == "TextField":
         if props.get("value") is None:
             raise DeclarationError("TextField requires value")

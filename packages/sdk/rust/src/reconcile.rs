@@ -242,7 +242,7 @@ impl Reconciler {
             return Err(Error::Capability(missing.join(", ")));
         }
 
-        let (component_values, components) = flatten(&declaration.root);
+        let (component_values, components) = flatten(&declaration.root)?;
         if self.version == WireVersion::V1 {
             let catalog = Value::from(if declaration.catalog_id == crate::STANDARD_CATALOG {
                 crate::v1::BASIC_V1

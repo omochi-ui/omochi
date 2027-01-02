@@ -1,3 +1,4 @@
+import { validCheckPattern } from '../packages/core/src/validation-pattern.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -78,7 +79,11 @@ function fixture(name) {
 const basic = fixture('basic');
 const snapshot = fixture('snapshot');
 for (const message of [
-  ...fixture('catalog').map(({ expected }) => ({
+  ...[
+    basic.expectedReferences,
+    basic.voidAction.expected,
+    ...fixture('catalog').map(({ expected }) => expected),
+  ].map((expected) => ({
     version: '1.0',
     updateComponents: { surfaceId: 'main', components: expected },
   })),
@@ -102,15 +107,30 @@ function validateBasicMessage(message) {
   );
   if (message.createSurface)
     assert.equal(message.createSurface.catalogId, catalog.$id);
-  for (const node of (message.createSurface ?? message.updateComponents)
-    ?.components ?? []) {
+  const nodes =
+    (message.createSurface ?? message.updateComponents)?.components ?? [];
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const ordinary = new Set(['root']);
+  for (const id of ordinary) {
+    const node = byId.get(id);
+    if (!node) continue;
+    for (const child of [
+      node.child,
+      node.content,
+      node.trigger,
+      ...(Array.isArray(node.children) ? node.children : []),
+      ...(Array.isArray(node.tabs) ? node.tabs.map((tab) => tab?.child) : []),
+    ])
+      if (typeof child === 'string') ordinary.add(child);
+  }
+  for (const node of nodes) {
     if (Object.hasOwn(node, '@catalogId'))
       assert.equal(node['@catalogId'], catalog.$id);
     const validate = components.get(node.component);
     assert(validate, node.component);
     assert(validate(node), ajv.errorsText(validate.errors));
-    visit(node, node.id === 'root', common.$defs.ComponentCommon);
-    visit(node, node.id === 'root', catalog.components[node.component]);
+    visit(node, ordinary.has(node.id), common.$defs.ComponentCommon);
+    visit(node, ordinary.has(node.id), catalog.components[node.component]);
   }
 }
 function validateBasicAction(message) {
@@ -265,7 +285,7 @@ function validateCalls(
     assert(validate(value), ajv.errorsText(validate.errors));
     assert(!root || name !== '@index', '@index outside a template');
     if (name === 'regex' && typeof value.args?.pattern === 'string')
-      assert([...value.args.pattern].length <= 256, 'regex pattern too long');
+      assert(validCheckPattern(value.args.pattern), 'invalid regex pattern');
     const definition = validate.schema;
     assert(
       activated || !definition.requiresUserActivation,
@@ -407,7 +427,29 @@ validateBasicMessage({
 const regex = (n) =>
   checked({ '@call': 'regex', args: { value: 'a', pattern: '🌸'.repeat(n) } });
 checkComponent(regex(256));
-assert.throws(() => checkComponent(regex(257)), /pattern too long/);
+assert.throws(() => checkComponent(regex(257)), /invalid regex pattern/);
+for (const pattern of ['[', '(?<word>foo)'])
+  assert.throws(
+    () =>
+      checkComponent(
+        checked({ '@call': 'regex', args: { value: 'foo', pattern } }),
+      ),
+    /invalid regex pattern/,
+  );
+assert.throws(
+  () =>
+    validateBasicMessage({
+      version: '1.0',
+      updateComponents: {
+        surfaceId: 'main',
+        components: [
+          { id: 'root', component: 'Column', children: ['item'] },
+          { id: 'item', ...indexed },
+        ],
+      },
+    }),
+  /outside a template/,
+);
 for (const node of [
   { component: 'Text', text: negate(false) },
   checked(negate(call)),

@@ -102,20 +102,29 @@ export function flatten(
       .map((part) => part.replaceAll('~1', '/').replaceAll('~0', '~'));
     if (modern && ['id', 'component', '@catalogId'].includes(parts[0] ?? ''))
       throw new DeclarationError('reserved slot');
-    if (!parts.length)
-      throw new Error('slot path must be a non-root JSON Pointer');
+    if (!pointer.startsWith('/') || pointer === '/' || !parts.length)
+      throw new DeclarationError('slot path must be a non-root JSON Pointer');
+    const isIndex = (s: string) => /^(0|[1-9][0-9]*)$/.test(s);
+    function indexOf(s: string) {
+      if (!isIndex(s) || Number(s) >= 100_000)
+        throw new DeclarationError('invalid array slot index');
+      return Number(s);
+    }
     let target: JsonObject | JsonValue[] = object;
     for (const [index, part] of parts.slice(0, -1).entries()) {
       const nextPart = parts[index + 1]!;
+      if (Array.isArray(target)) indexOf(part);
       const existing: JsonValue | undefined = Object.hasOwn(target, part)
         ? Array.isArray(target)
           ? target[Number(part)]
           : target[part]
         : undefined;
+      if (existing != null && typeof existing !== 'object')
+        throw new DeclarationError('invalid slot parent');
       const next: JsonObject | JsonValue[] =
         existing !== null && typeof existing === 'object'
           ? existing
-          : /^\d+$/.test(nextPart)
+          : isIndex(nextPart)
             ? []
             : {};
       if (Array.isArray(target)) target[Number(part)] = next;
@@ -123,7 +132,7 @@ export function flatten(
       target = next;
     }
     const last = parts.at(-1)!;
-    if (Array.isArray(target)) target[Number(last)] = value;
+    if (Array.isArray(target)) target[indexOf(last)] = value;
     else setOwn(target, last, value);
   };
   const scopes = new Map<string, v1.IndexScope>();
@@ -134,18 +143,21 @@ export function flatten(
       templates: [],
     };
     const id = modern ? v1.componentId(node.key) : node.key;
+    const props = structuredClone(node.props);
+    if (modern)
+      for (const slot of node.slots ?? []) setPointer(props, slot.path, null);
     const value: JsonObject = {
       id,
       component: node.component,
       ...(modern
         ? v1.properties(
-            node.props,
+            props,
             node.component,
             catalogId === BASIC_CATALOG.id ? v1.BASIC_V1 : catalogId,
             scope,
             sites,
           )
-        : structuredClone(node.props)),
+        : props),
     };
     if (modern && [BASIC_CATALOG.id, v1.BASIC_V1].includes(catalogId))
       v1.basic(node.component, value);
@@ -156,13 +168,13 @@ export function flatten(
         for (const id of ids) scope.children.push(id);
       if (slot.kind === 'single') {
         if (ids.length !== 1)
-          throw new Error(
+          throw new DeclarationError(
             `single slot ${slot.path} must contain exactly one node`,
           );
         setPointer(value, slot.path, ids[0]!);
       } else if (slot.kind === 'template') {
         if (ids.length !== 1 || !slot.dataPath)
-          throw new Error(
+          throw new DeclarationError(
             `template slot ${slot.path} requires one node and dataPath`,
           );
         if (modern) scope.templates.push(ids[0]!);
