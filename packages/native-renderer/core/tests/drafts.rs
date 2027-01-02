@@ -472,6 +472,71 @@ fn incomplete_numbers_block_only_actions_reading_the_field_even_after_unmount() 
 }
 
 #[test]
+fn numeric_aliases_and_slider_ticks_match_shared_submission_cases() {
+    let cases: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/draft-ownership.json"
+    ))
+    .unwrap();
+    let field = |props: Value, value: Value| {
+        let mut panel = Panel::default();
+        let mut editor = json!({"id":"field","value":{"@path":"/x"}});
+        editor
+            .as_object_mut()
+            .unwrap()
+            .extend(props.as_object().unwrap().clone());
+        panel.apply(&json!({"version":"1.0","createSurface":{
+            "surfaceId":"main","catalogId":BASIC_CATALOG,"dataModel":{"x":value},
+            "components":[
+                {"id":"root","component":"Column","children":["field","alias","save"]},editor,
+                {"id":"alias","component":"TextField","label":"Alias","value":{"@path":"/x"}},
+                {"id":"save","component":"Button","child":"label","action":{"event":{"name":"save","context":{"input":{"@path":"/x"}}}}},
+                {"id":"label","component":"Text","text":"Save"}]
+        }})).unwrap();
+        panel
+    };
+    let mut panel = field(
+        json!({"component":"TextField","variant":"number","label":"Amount"}),
+        json!("3"),
+    );
+    let samples = &cases["numericInput"];
+    for value in samples["invalid"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain([&samples["valid"]])
+    {
+        panel.edit("main", "alias", value.clone()).unwrap();
+        assert_eq!(
+            panel.action("main", "save").is_some(),
+            value == &samples["valid"],
+            "{value}"
+        );
+    }
+    for tick in cases["sliderTicks"].as_array().unwrap() {
+        for key in ["valid", "invalid"] {
+            let mut panel = field(
+                json!({"component":"Slider","min":tick["min"],"max":tick["max"],"steps":tick["steps"]}),
+                tick[key].clone(),
+            );
+            assert_eq!(
+                panel.action("main", "save").is_some(),
+                key == "valid",
+                "{tick} {key}"
+            );
+        }
+    }
+    let mut panel = field(json!({"component":"Slider","max":100}), json!(10));
+    panel.edit("main", "field", json!(80)).unwrap();
+    for component in [
+        json!({"id":"field","component":"Slider","max":100,"steps":4,"value":{"@path":"/x"}}),
+        json!({"id":"root","component":"Column","children":["save"]}),
+    ] {
+        panel.apply(&json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[component]}})).unwrap();
+        assert!(panel.action("main", "save").is_none());
+    }
+}
+
+#[test]
 fn date_time_submission_matches_shared_limits() {
     let cases: Vec<Value> = serde_json::from_str(include_str!(
         "../../../../spec/fixtures/a2ui-v1/datetime-limits.json"

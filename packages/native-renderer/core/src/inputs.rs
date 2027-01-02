@@ -148,15 +148,28 @@ pub fn accepts(kind: &str, props: &Value, current: Option<&Value>) -> bool {
     let Some(current) = current.filter(|v| !v.is_null()) else {
         return true;
     };
-    // Steps guide edits. A confirmed off-grid value is still in range.
     if kind == "Slider" {
-        return slider_range(props, current).is_some();
+        // Compare to the same tick offered by the editor without changing
+        // the submitted value. Bound rounding error by the tick spacing.
+        let Some((min, max, selected)) = slider_range(props, current) else {
+            return false;
+        };
+        let Some(steps) = props["steps"].as_f64() else {
+            return true;
+        };
+        return slider_edit(props, current.clone())
+            .and_then(|v| v.as_f64())
+            .is_some_and(|tick| {
+                let tolerance =
+                    (8. * f64::EPSILON * min.abs().max(max.abs())).min((max - min) / steps / 16.);
+                (tick - selected).abs() <= tolerance
+            });
     }
     // Keep the text buffer editable, but never submit a partial number.
     if kind == "TextField" && props["variant"] == "number" {
         let complete = current.as_str().is_none_or(|text| {
-            let mantissa = text.trim().split(['e', 'E']).next().unwrap_or_default();
-            !mantissa.ends_with('.')
+            let mantissa = text.split(['e', 'E']).next().unwrap_or_default();
+            !text.starts_with('+') && text.trim() == text && !mantissa.ends_with('.')
         });
         return current == "" || complete && crate::expressions::number(current).is_some();
     }

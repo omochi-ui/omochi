@@ -45,6 +45,7 @@ fn constraint(wire: &Value) -> Value {
             "enableTime",
             "min",
             "max",
+            "steps",
             "options",
             "variant",
         ]
