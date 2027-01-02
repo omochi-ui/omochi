@@ -697,7 +697,7 @@ const controls = JSON.parse(
 
 for (const tick of controls.sliderTicks) {
   for (const key of ['valid', 'invalid']) {
-    test(`slider tick at minimum ${tick.min} is ${key}`, async (t) => {
+    test(`slider tick ${tick[key]} at minimum ${tick.min} is ${key}`, async (t) => {
       const { min, max, steps, ...values } = tick;
       const view = fieldView(values[key], {
         component: 'Slider',
