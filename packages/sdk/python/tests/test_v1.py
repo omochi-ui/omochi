@@ -1612,6 +1612,8 @@ class WireTests(unittest.TestCase):
             standalone.render(screen(history["next"]))
         with self.assertRaisesRegex(DeclarationError, history["error"]):
             standalone.render(screen(history["display"]))
+        with self.assertRaisesRegex(DeclarationError, history["error"]):
+            standalone.render(screen(history["label"]))
         self.assertEqual(standalone.render(screen(history["history"][-1])), [])
         standalone.render(screen(history["static"]))
 
