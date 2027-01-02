@@ -1025,6 +1025,26 @@ class WireTests(unittest.TestCase):
             snapshot.apply(message)
         self.assertEqual(reconciler.render(declaration), [])
 
+    def test_local_tuple_replays_as_array(self) -> None:
+        r = Reconciler(version="1.0")
+        d = Declaration(
+            "main",
+            STANDARD_CATALOG,
+            Node("root", "Text", {"text": "Loading"}),
+            {},
+            locals={"rows": {"initial": tuple(range(100)), "resetKey": 1}},
+        )
+        r.render(d)
+        leaf = Node("leaf", "Text", {"text": "row"})
+        for key in ["inner", "root"]:
+            leaf = Node(
+                key, "List", {}, [Slot("/children", "template", [leaf], "/$local/rows")]
+            )
+        d.root = leaf
+        for _ in range(2):
+            with self.assertRaisesRegex(DeclarationError, "expansion limit"):
+                r.render(d)
+
     def test_retry_independent_template_patch(self) -> None:
         case = fixture("snapshot")["templateBacktrack"]
 
@@ -1045,13 +1065,16 @@ class WireTests(unittest.TestCase):
 
         b = rows("b", "/b/0/old")
         root = Node(
-            "root", "Column", {}, [Slot("/children", "list", [rows("a", "/a"), b])]
+            "root",
+            "Column",
+            {},
+            [Slot("/children", "list", [rows("a", case["path"]), b])],
         )
         d = Declaration(
             "main",
             STANDARD_CATALOG,
             root,
-            {"a": [], "b": [{"old": [], "new": [None] * case["full"]}]},
+            {"a": {"rows": []}, "b": [{"old": [], "new": [None] * case["full"]}]},
         )
         d.data.update({f"c{i}": 0 for i in range(case["scalars"])})
         r = Reconciler(version="1.0")
@@ -1062,7 +1085,10 @@ class WireTests(unittest.TestCase):
         d.data = {
             **{f"c{i}": 1 for i in range(case["scalars"])},
             **{f"new{i}": 1 for i in range(case["scalars"])},
-            "a": [None] * case["half"],
+            "a": {
+                "rows": [None] * case["half"],
+                **{f"x{i}": i for i in range(case["scalars"])},
+            },
             "b": [{"old": [None] * case["half"], "new": []}],
         }
         for message in r.render(d):

@@ -18,6 +18,20 @@ struct Snapshot {
     delivered_components: BTreeMap<String, Value>,
 }
 
+fn path_overlap<'a>(paths: impl Iterator<Item = &'a str>) -> impl Fn(&str) -> bool + use<> {
+    let targets: BTreeSet<_> = paths
+        .map(|path| crate::snapshot::merge_path(path, true))
+        .collect();
+    move |path| {
+        let key = crate::snapshot::merge_path(path, true);
+        (1..=key.len()).any(|i| targets.contains(&key[..i]))
+            || targets
+                .range(key.clone()..)
+                .next()
+                .is_some_and(|p| p.starts_with(&key))
+    }
+}
+
 fn order_template_updates(
     messages: &mut Vec<Value>,
     delivered: &BTreeMap<String, Value>,
@@ -95,19 +109,12 @@ fn order_template_updates(
     let declaration_error = || Error::Declaration(result.to_string());
     // Replay prefixes instead of keeping a model per branch. Cap retries
     // to avoid factorial work on an unsatisfiable batch.
-    // Only roots read by either graph can affect template expansion.
-    let roots: BTreeSet<_> = nodes
-        .values()
-        .chain(previous_nodes.values())
-        .filter_map(|node| node["children"]["path"].as_str())
-        .map(|path| {
-            path.strip_prefix('/')
-                .unwrap_or(path)
-                .split('/')
-                .next()
-                .unwrap()
-        })
-        .collect();
+    let affects_template = path_overlap(
+        nodes
+            .values()
+            .chain(previous_nodes.values())
+            .filter_map(|node| node["children"]["path"].as_str()),
+    );
     let initial = data;
     let mut choices: Vec<usize> = Vec::new();
     let total = messages.len() - start + usize::from(component.is_some());
@@ -142,12 +149,7 @@ fn order_template_updates(
                 };
                 // Scalar replacements cannot unblock a branch.
                 let path = next["path"].as_str().unwrap();
-                if changed
-                    && (at + 1 < pending.len() || update.is_some())
-                    && (roots.contains("")
-                        || roots.contains(".")
-                        || path == "/"
-                        || roots.contains(path.split('/').nth(1).unwrap_or_default()))
+                if changed && (at + 1 < pending.len() || update.is_some()) && affects_template(path)
                 {
                     retry = ordered.len() + 1;
                 }

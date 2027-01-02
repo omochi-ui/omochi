@@ -36,6 +36,7 @@ export {
   validateTemplatePaths,
   orderTemplateComponents,
   templateUpdatesCommute,
+  mergePath,
   validateTemplateDataUpdates,
   type V1Message,
 } from './a2ui-snapshot.js';
