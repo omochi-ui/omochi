@@ -617,10 +617,7 @@ fn encode(
         let encoded = expression(
             value,
             scope,
-            (catalog == BASIC_V1
-                && matches!(site.as_str(), "Text.text" | "Button.action.event.context.*"))
-                || action
-                || in_action(".event.userMessage"),
+            catalog == BASIC_V1 || action || in_action(".event.userMessage"),
         );
         if path == "value" {
             scope.binding = encoded["@path"].as_str().map(str::to_owned);

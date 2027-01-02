@@ -1347,14 +1347,7 @@ def properties(
                             },
                         }
                     scope.hinted_checks.append(projected)
-            on_press = (
-                (
-                    catalog == BASIC_V1
-                    and site in ("Text.text", "Button.action.event.context.*")
-                )
-                or action
-                or in_action(".event.userMessage")
-            )
+            on_press = catalog == BASIC_V1 or action or in_action(".event.userMessage")
             encoded = expression(value, scope, on_press)
             if path == "value" and isinstance(encoded, dict) and "@path" in encoded:
                 scope.binding = encoded["@path"]

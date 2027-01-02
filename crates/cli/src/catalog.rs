@@ -2478,6 +2478,37 @@ mod tests {
     }
 
     #[test]
+    fn nested_selectors_and_non_ascii_names_must_exclude_open_calls() {
+        let named = |name: &str| {
+            json!({"allOf":[common_ref("FunctionCall"),{"properties":{
+                "@call":{"enum":[name]},"args":{"type":"object","properties":{"icon":common_ref("DataBinding")}}
+            }}]})
+        };
+        let generic = |pattern: &str| json!({"allOf":[common_ref("FunctionCall"),{"properties":{"@call":{"pattern":pattern}}}]});
+        let inner = json!({"oneOf":[named("getIcon"),named("getText")]});
+        for schema in [
+            json!({"oneOf":[inner,common_ref("FunctionCall")]}),
+            json!({"oneOf":[named("表示"),generic(r"^\W")]}),
+        ] {
+            let err = Property::analyze("content".into(), schema, false, false)
+                .err()
+                .unwrap();
+            assert!(
+                err.to_string()
+                    .contains("cannot select argument conversion"),
+                "{err:#}"
+            );
+        }
+        Property::analyze(
+            "content".into(),
+            json!({"oneOf":[inner,generic("^other")]}),
+            false,
+            false,
+        )
+        .unwrap();
+    }
+
+    #[test]
     fn patterned_call_arguments_cannot_become_global_validators() {
         let call = |name: Value, arg: &str| {
             json!({"allOf":[common_ref("FunctionCall"),

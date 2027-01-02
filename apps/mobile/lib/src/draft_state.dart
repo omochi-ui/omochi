@@ -13,6 +13,7 @@ typedef DraftSource = ({
   String? options,
   bool eligible,
 });
+typedef RowHistory = ({Object? confirmed, Object? displayed, bool indexed});
 typedef DraftOwner = ({String template, String collection, String row});
 typedef DraftOwnership = ({
   Set<String> maps,
@@ -229,11 +230,17 @@ bool lostDisplayedRow(
   core.DataModel next,
   String row, {
   bool compareValue = true,
-}) =>
-    !next.hasPath(row) ||
-    old != null &&
-        (next.get(row) == null ||
-            compareValue && replacedRowValue(old, next.get(row)));
+  bool? wasIndexed,
+  bool external = true,
+}) {
+  if (!next.hasPath(row)) return true;
+  final indexed = next.get(_parent(row)) is List;
+  if (wasIndexed != null && wasIndexed != indexed) return true;
+  final current = next.get(row);
+  if (old == null)
+    return compareValue && external && indexed && current != null;
+  return current == null || compareValue && replacedRowValue(old, current);
+}
 
 // Container kind and scalar values identify the row in both the confirmed
 // data and the projection before a local edit is rolled back.
@@ -472,18 +479,29 @@ class DraftState {
   // Candidate owners and their siblings can change on either side of reconnect.
   // Capture them once from the actual display. Omitted writes must never be
   // replayed into a possibly different server data structure.
-  Map<String, Object?> displayedRows(
+  Map<String, RowHistory> displayedRows(
     core.DataModel live,
     Iterable<String> candidates,
   ) {
-    final rows = <String, Object?>{};
+    final rows = <String, RowHistory>{};
     final arrays = <String>{};
     var remaining = maxSize;
     void capture(String row) {
       if (remaining <= 0 || rows.containsKey(row)) return;
-      final encoded = jsonEncode(live.get(row));
-      remaining -= row.length + encoded.length;
-      if (remaining >= 0) rows[row] = jsonDecode(encoded);
+      final original = confirmed.get(row);
+      final value = live.get(row);
+      final encoded = jsonEncode(value);
+      final different = sameValue(original, value)
+          ? null
+          : jsonEncode(original);
+      remaining -= row.length + encoded.length + (different?.length ?? 0);
+      if (remaining < 0) return;
+      final displayed = jsonDecode(encoded);
+      rows[row] = (
+        confirmed: different == null ? displayed : jsonDecode(different),
+        displayed: displayed,
+        indexed: live.get(_parent(row)) is List,
+      );
     }
 
     for (final key in candidates) {
@@ -674,25 +692,35 @@ class DraftState {
 
   // Removing the last child write can remove a locally created row and
   // in turn the child writes of other rows. Follow that chain in one pass.
-  static void _dropMissingOwners(
+  void _dropMissingOwners(
     Map<String, DraftChange> edits,
     core.DataModel server,
     core.DataModel projection,
     Object? Function(String) previous,
     Map<String, List<String>> dependents,
     String? ownWrite,
+    Set<String> inactive,
+    bool? Function(String) wasIndexed,
   ) {
     final pending = <String>[];
     final readers = <String, List<String>>{};
     final ends = <String, int?>{};
     for (final entry in edits.entries) {
       for (final owner in entry.value.owners) {
+        // Suspending the row's own value never transfers it to the
+        // replacement. Other bindings still belong to their old row.
+        if (entry.key == owner.row &&
+            changes.containsKey(entry.key) &&
+            inactive.contains(entry.key) != _inactive.contains(entry.key))
+          continue;
         final old = previous(owner.row);
         if (lostDisplayedRow(
           old,
           projection,
           owner.row,
           compareValue: entry.key != ownWrite,
+          external: !_covers(owner.row, entry.key),
+          wasIndexed: wasIndexed(owner.row),
         )) {
           pending.add(entry.key);
         } else if (!server.hasPath(owner.row)) {
@@ -797,6 +825,7 @@ class DraftState {
     Json? data, {
     required Object? Function(String) previous,
     Iterable<String> previousOwners = const [],
+    Map<String, RowHistory>? history,
     String? changedPath,
     DraftInvalidation invalidated = const DraftInvalidation(),
     Iterable<String> projectionMaps = const [],
@@ -852,6 +881,10 @@ class DraftState {
             previous,
             dependents,
             ownWrite,
+            inactive,
+            (row) => history == null
+                ? previous(_parent(row)) is List
+                : history[row]?.indexed,
           );
           if (edits.length != count) {
             inactive = {};
@@ -985,23 +1018,48 @@ class DraftState {
     Map<String, DraftChange> approved, {
     Iterable<String> collections = const [],
     Iterable<String> templateRows = const [],
-    Map<String, Object?>? displayedRows,
-  }) => _plan(
-    confirmed,
-    Map.of(approved),
-    null,
-    previous: displayedRows == null
-        ? confirmed.get
-        // A missing snapshot is unknown, distinct from a captured null.
-        : (row) => displayedRows.containsKey(row)
-              ? displayedRows[row]
-              : const Object(),
-    previousOwners: approved.values.expand(
-      (change) => change.owners.map((owner) => owner.row),
-    ),
-    projectionMaps: collections,
-    templateRows: templateRows,
-  );
+    Map<String, RowHistory>? displayedRows,
+  }) {
+    final edits = Map.of(approved);
+    final owners = approved.values
+        .expand((change) => change.owners.map((owner) => owner.row))
+        .toSet();
+    final maps = {
+      ...collections,
+      ...approved.values.expand((edit) => edit.maps),
+    };
+    var reset = const DraftInvalidation();
+    if (displayedRows != null) {
+      // A local value may mask a newly ambiguous confirmed row. Compare
+      // the two server snapshots before overlaying any approved edits.
+      final (rows, groups) = _invalidatedRows(
+        (row) => displayedRows[row]?.confirmed,
+        confirmed,
+        {...owners, ...approved.keys},
+        maps,
+        templateRows,
+      );
+      reset = DraftInvalidation.patch(rows, null, identifiedGroups: groups);
+      edits.removeWhere(
+        (key, edit) => _losesOwner(key, edit, reset.forMaps(edit.maps)),
+      );
+    }
+    return _plan(
+      confirmed,
+      edits,
+      null,
+      invalidated: reset,
+      previous: displayedRows == null
+          ? confirmed.get
+          : (row) => displayedRows.containsKey(row)
+                ? displayedRows[row]!.displayed
+                : const Object(),
+      history: displayedRows,
+      previousOwners: owners,
+      projectionMaps: maps,
+      templateRows: templateRows,
+    );
+  }
 
   DraftPlan edit(
     core.DataModel live,

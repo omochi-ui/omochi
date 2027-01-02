@@ -1384,6 +1384,13 @@ fn draft_delivery() {
             .to_string()
             .contains(history["error"].as_str().unwrap())
     );
+    assert!(
+        standalone
+            .render(screen(&history["label"]))
+            .unwrap_err()
+            .to_string()
+            .contains(history["error"].as_str().unwrap())
+    );
     standalone.render(screen(&history["static"])).unwrap();
     for unsafe_order in [true, false] {
         let mut runtime = Reconciler::with_version([], WireVersion::V1);

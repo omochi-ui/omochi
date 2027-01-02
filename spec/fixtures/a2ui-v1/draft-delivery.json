@@ -48,9 +48,11 @@
         {"key":"editor","component":"TextField","props":{"label":"Name","value":{"path":"name"}}}
       ]}
     ]},
+    "labelReader": {"key":"root","component":"TextField","props":{"label":{"path":"/rows/A/name"},"value":{"path":"/selection"}}},
     "reader": {"key":"root","component":"Text","props":{"text":{"path":"/rows/A/name"}}},
     "literal": {"key":"root","component":"Text","props":{"text":"/rows/A/name"}},
     "retainedMapHistory": {
+      "label": ["labelReader","namedFilled"],
       "display": ["reader","namedFilled"],
       "static": ["literal","namedFilled"],
       "history": [["standaloneWriter","named"], ["namedWriter","named"]],
