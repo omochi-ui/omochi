@@ -193,15 +193,16 @@ void main() {
     expect(live.get('/selection'), 'for B');
   });
 
-  for (final mode in ['self', 'vacant', 'collection']) {
+  for (final mode in ['self', 'self-null', 'vacant', 'collection']) {
     test('displayed row ownership across a temporary ID ($mode)', () {
-      final self = mode == 'self';
+      final self = mode.startsWith('self');
+      final initial = mode == 'self-null' ? null : 'Red';
       final vacant = mode == 'vacant';
       final live = core.DataModel({
         'groups': [
           {
             'id': 'A',
-            'choices': ['Red'],
+            'choices': [initial],
           },
         ],
         'flags': [
@@ -234,7 +235,7 @@ void main() {
       }
       write('/groups/0/id', 'B', '/flags');
       expect(live.get('/selection'), 'original');
-      if (self) expect(live.get('/groups/0/choices/0'), 'Red');
+      if (self) expect(live.get('/groups/0/choices/0'), initial);
       if (vacant) write('/selection', 'draft', '/choices');
       write('/groups/0/id', 'A', '/flags');
       expect(live.get('/selection'), 'original');
