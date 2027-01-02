@@ -2503,6 +2503,26 @@ mod tests {
     }
 
     #[test]
+    fn string_const_and_singleton_enum_generate_the_same_call_discriminator() {
+        let render = |selector: Value| {
+            Property::analyze(
+                "content".into(),
+                json!({
+                    "allOf":[common_ref("FunctionCall"), {"properties":{"@call":selector}}]
+                }),
+                false,
+                false,
+            )
+            .unwrap()
+            .kind
+            .render(Language::Ts)
+        };
+        let literal = render(json!({"type":"string","const":"getIcon"}));
+        assert!(literal.contains("\"getIcon\""), "{literal}");
+        assert_eq!(literal, render(json!({"enum":["getIcon"]})));
+    }
+
+    #[test]
     fn nested_selectors_and_non_ascii_names_must_exclude_open_calls() {
         let named = |name: &str| {
             json!({"allOf":[common_ref("FunctionCall"),{"properties":{

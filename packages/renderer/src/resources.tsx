@@ -232,11 +232,13 @@ function BasicView({
           'input[type=range]',
         ))
           if (!input.hasAttribute('step')) input.step = 'any';
-        restoreDraftControls(
-          element,
-          type,
-          path === undefined ? properties.value : data.dataModel.get(path),
-        );
+        // A function expression is rendered by Lit with its resolved value.
+        if (path !== undefined || typeof properties.value === 'number')
+          restoreDraftControls(
+            element,
+            type,
+            path === undefined ? properties.value : data.dataModel.get(path),
+          );
       },
     };
     element.addController(controller);

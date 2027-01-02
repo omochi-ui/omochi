@@ -909,7 +909,11 @@ test('render orders component prefixes and template capacity', () => {
     ],
   });
   {
-    const { full, half } = fixture('snapshot').templateBacktrack;
+    const { full, half, scalars } = fixture('snapshot').templateBacktrack;
+    const fields = (n: number) =>
+      Object.fromEntries(
+        Array.from({ length: scalars }, (_, i) => ['c' + i, n]),
+      );
     const b = list('b', leaf, '/b/0/old');
     declaration.root = {
       key: 'root',
@@ -923,12 +927,17 @@ test('render orders component prefixes and template capacity', () => {
         },
       ],
     };
-    declaration.data = { a: [], b: [{ old: [], new: Array(full).fill(null) }] };
+    declaration.data = {
+      ...fields(0),
+      a: [],
+      b: [{ old: [], new: Array(full).fill(null) }],
+    };
     const r = new Reconciler([], '1.0');
     const snapshot = new A2uiSnapshot();
     for (const message of r.render(declaration)) snapshot.apply(message);
     b.slots[0]!.dataPath = '/b/0/new';
     declaration.data = {
+      ...fields(1),
       a: Array(half).fill(null),
       b: [{ old: Array(half).fill(null), new: [] }],
     };

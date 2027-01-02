@@ -659,6 +659,9 @@ fn render_orders_component_prefixes_and_template_capacity() {
         };
         d.root = root("/b/0/old");
         d.data = model(json!({"a":[],"b":[{"old":[],"new":vec![Value::Null;rows("full")]}]}));
+        for i in 0..rows("scalars") {
+            d.data.insert(format!("c{i}"), json!(0));
+        }
         let mut r = Reconciler::with_version([], WireVersion::V1);
         let mut snapshot = omochi_ui::A2uiSnapshot::new();
         for message in r.render(d.clone()).unwrap() {
@@ -668,6 +671,9 @@ fn render_orders_component_prefixes_and_template_capacity() {
         d.data = model(
             json!({"a":vec![Value::Null;rows("half")],"b":[{"old":vec![Value::Null;rows("half")],"new":[]}]}),
         );
+        for i in 0..rows("scalars") {
+            d.data.insert(format!("c{i}"), json!(1));
+        }
         for message in r.render(d.clone()).unwrap() {
             snapshot.apply(&message).unwrap();
         }

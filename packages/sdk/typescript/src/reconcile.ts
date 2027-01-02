@@ -454,12 +454,7 @@ function inputPaths(
       const local = prefix === '/$local' || prefix.startsWith('/$local/');
       const rows =
         prefix === '/$local'
-          ? Object.fromEntries(
-              Object.entries(locals).map(([key, local]) => [
-                key,
-                local.initial,
-              ]),
-            )
+          ? locals
           : local
             ? localValue(locals, prefix)
             : lookup(data, prefix);
@@ -474,7 +469,7 @@ function inputPaths(
           const row = prefix + '/' + i;
           mount(edge, row);
         }
-      } else if (object(rows)) {
+      } else if (rows && typeof rows === 'object') {
         for (const key of Object.keys(rows)) {
           if (!key) continue;
           const segment = key.replaceAll('~', '~0').replaceAll('/', '~1');
@@ -1822,6 +1817,7 @@ function orderTemplateUpdates(
     for (let attempt = 0; attempt < 32; attempt++) {
       data = initialData;
       update = initialUpdate;
+      let retry = 0;
       const pending = [...updates];
       const ordered: A2UIMessage[] = [];
       let nodes = previousNodes;
@@ -1840,7 +1836,11 @@ function orderTemplateUpdates(
           )
             return false;
           try {
-            data = validateTemplateDataUpdates(nodes, data, [next]);
+            const candidate = validateTemplateDataUpdates(nodes, data, [next]);
+            // Scalar replacements preserve the model and cannot unblock a branch.
+            if (candidate !== data && (i + 1 < pending.length || update))
+              retry = ordered.length + 1;
+            data = candidate;
             return true;
           } catch {
             return false;
@@ -1867,14 +1867,8 @@ function orderTemplateUpdates(
         messages.splice(begin, messages.length - begin, ...ordered);
         return;
       }
-      choices.length = ordered.length;
-      while (
-        choices.length &&
-        choices[choices.length - 1]! >=
-          updates.length + Number(!!initialUpdate) - choices.length
-      )
-        choices.pop();
-      if (!choices.length) break;
+      if (!retry) break;
+      choices.length = retry;
       choices[choices.length - 1]!++;
     }
     throw new DeclarationError(String(cause));

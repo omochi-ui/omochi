@@ -1711,7 +1711,8 @@ pub(crate) fn validate_template_data_updates(
     nodes: &HashMap<&str, &Value>,
     data: &mut Option<Value>,
     updates: &[&Value],
-) -> Result<()> {
+) -> Result<bool> {
+    let mut changed = false;
     let scalar = |value: &Value| !value.is_null() && !is_container(value);
     let has_template = nodes.values().any(|node| node["children"].is_object());
     for update in updates {
@@ -1735,8 +1736,9 @@ pub(crate) fn validate_template_data_updates(
             validate_template_paths(nodes, candidate.as_ref())?;
         }
         *data = candidate;
+        changed = true;
     }
-    Ok(())
+    Ok(changed)
 }
 
 pub(crate) fn template_updates_commute(data: Option<&Value>, left: &str, right: &str) -> bool {
