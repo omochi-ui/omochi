@@ -938,6 +938,9 @@ test('render orders component prefixes and template capacity', () => {
     b.slots[0]!.dataPath = '/b/0/new';
     declaration.data = {
       ...fields(1),
+      ...Object.fromEntries(
+        Array.from({ length: scalars }, (_, i) => ['new' + i, 1]),
+      ),
       a: Array(half).fill(null),
       b: [{ old: Array(half).fill(null), new: [] }],
     };

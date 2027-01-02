@@ -1811,6 +1811,15 @@ function orderTemplateUpdates(
     // An invalid write waits for a commuting data patch or a graph change.
     // Replay prefixes instead of storing a model per branch. Bound retries
     // to avoid factorial work on an unsatisfiable batch.
+    // Only roots read by either graph can affect template expansion.
+    const roots = new Set<string>();
+    for (const graph of [previousNodes, delivered]) {
+      for (const node of graph.values()) {
+        const path = (node.children as JsonObject | undefined)?.path;
+        if (typeof path === 'string')
+          roots.add(path.replace(/^\//, '').split('/', 1)[0]!);
+      }
+    }
     const initialData = data,
       initialUpdate = update;
     const choices: number[] = [];
@@ -1838,7 +1847,13 @@ function orderTemplateUpdates(
           try {
             const candidate = validateTemplateDataUpdates(nodes, data, [next]);
             // Scalar replacements preserve the model and cannot unblock a branch.
-            if (candidate !== data && (i + 1 < pending.length || update))
+            if (
+              candidate !== data &&
+              (i + 1 < pending.length || update) &&
+              (roots.has('') ||
+                next.path === '/' ||
+                roots.has(next.path.split('/', 2)[1]!))
+            )
               retry = ordered.length + 1;
             data = candidate;
             return true;
