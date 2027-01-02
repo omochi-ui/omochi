@@ -79,85 +79,79 @@ impl SurfaceWire<'_> {
     }
 }
 
-pub(crate) fn flatten(root: &Node) -> (Vec<(String, JsonObject)>, BTreeMap<String, JsonObject>) {
-    fn visit(node: &Node, ordered: &mut Vec<(String, JsonObject)>) -> String {
+type Components = (Vec<(String, JsonObject)>, BTreeMap<String, JsonObject>);
+
+pub(crate) fn set_pointer(
+    target: &mut JsonObject,
+    pointer: &str,
+    value: Value,
+) -> crate::Result<()> {
+    let invalid = || crate::Error::Declaration(format!("invalid slot path {pointer}"));
+    let mut parts = pointer
+        .strip_prefix('/')
+        .filter(|p| !p.is_empty())
+        .ok_or_else(invalid)?
+        .split('/')
+        .peekable();
+    let mut root = Value::Object(std::mem::take(target));
+    let mut current = &mut root;
+    let index = |s: &str| {
+        s == "0" || (!s.starts_with('0') && !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()))
+    };
+    while let Some(raw) = parts.next() {
+        let key = raw.replace("~1", "/").replace("~0", "~");
+        current = match current {
+            Value::Array(items) if index(&key) => {
+                let i = key
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|&i| i < 100_000)
+                    .ok_or_else(invalid)?;
+                if items.len() <= i {
+                    items.resize(i + 1, Value::Null);
+                }
+                &mut items[i]
+            }
+            Value::Object(map) => map.entry(key).or_insert(Value::Null),
+            _ => return Err(invalid()),
+        };
+        if let Some(next) = parts.peek()
+            && current.is_null()
+        {
+            *current = if index(next) { json!([]) } else { json!({}) };
+        }
+    }
+    *current = value;
+    if let Value::Object(map) = root {
+        *target = map;
+    }
+    Ok(())
+}
+
+pub(crate) fn flatten(root: &Node) -> crate::Result<Components> {
+    fn visit(node: &Node, ordered: &mut Vec<(String, JsonObject)>) -> crate::Result<String> {
         let mut value = node.props.clone();
         value.insert("id".into(), node.key.clone().into());
         value.insert("component".into(), node.component.clone().into());
         for slot in &node.slots {
-            let ids: Vec<_> = slot
+            slot.validate()?;
+            let ids = slot
                 .nodes
                 .iter()
                 .map(|child| visit(child, ordered))
-                .collect();
+                .collect::<crate::Result<Vec<_>>>()?;
             let slot_value = match slot.kind.as_str() {
-                "single" if ids.len() == 1 => Value::String(ids[0].clone()),
-                "template" if ids.len() == 1 && slot.data_path.is_some() => {
-                    json!({ "componentId": ids[0], "path": slot.data_path.as_ref().unwrap() })
-                }
-                "list" => json!(ids),
-                _ => panic!("invalid slot {}", slot.path),
+                "single" => json!(ids[0]),
+                "template" => json!({"componentId":ids[0],"path":slot.data_path}),
+                _ => json!(ids),
             };
-            set_pointer(&mut value, &slot.path, slot_value);
+            set_pointer(&mut value, &slot.path, slot_value)?;
         }
         ordered.push((node.key.clone(), value));
-        node.key.clone()
-    }
-
-    fn set_pointer(target: &mut JsonObject, pointer: &str, value: Value) {
-        let parts: Vec<_> = pointer
-            .split('/')
-            .skip(1)
-            .map(|part| part.replace("~1", "/").replace("~0", "~"))
-            .collect();
-        assert!(
-            !parts.is_empty(),
-            "slot path must be a non-root JSON Pointer"
-        );
-        fn assign(current: &mut Value, parts: &[String], value: Value) {
-            let part = &parts[0];
-            if parts.len() == 1 {
-                match current {
-                    Value::Array(array) => {
-                        let position: usize =
-                            part.parse().expect("array slot path must use an index");
-                        if array.len() <= position {
-                            array.resize(position + 1, Value::Null);
-                        }
-                        array[position] = value;
-                    }
-                    Value::Object(object) => {
-                        object.insert(part.clone(), value);
-                    }
-                    _ => unreachable!(),
-                }
-                return;
-            }
-            let array_next = parts[1].parse::<usize>().is_ok();
-            let next = match current {
-                Value::Array(array) => {
-                    let position: usize = part.parse().expect("array slot path must use an index");
-                    if array.len() <= position {
-                        array.resize(position + 1, Value::Null);
-                    }
-                    if array[position].is_null() {
-                        array[position] = if array_next { json!([]) } else { json!({}) };
-                    }
-                    &mut array[position]
-                }
-                Value::Object(object) => object
-                    .entry(part)
-                    .or_insert_with(|| if array_next { json!([]) } else { json!({}) }),
-                _ => unreachable!(),
-            };
-            assign(next, &parts[1..], value);
-        }
-        let mut current = Value::Object(std::mem::take(target));
-        assign(&mut current, &parts, value);
-        *target = current.as_object().unwrap().clone();
+        Ok(node.key.clone())
     }
     let mut ordered = Vec::new();
-    visit(root, &mut ordered);
+    visit(root, &mut ordered)?;
     let lookup = ordered.iter().cloned().collect();
-    (ordered, lookup)
+    Ok((ordered, lookup))
 }
