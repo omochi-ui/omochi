@@ -212,14 +212,7 @@ function insideRow(binding: string, row: string) {
 function resolve(base: string, path: string): string {
   if (!path || path === '.') return base;
   const prefix = path.startsWith('/') ? '' : base;
-  return (
-    prefix +
-    path
-      .split('/')
-      .filter(Boolean)
-      .map((part) => '/' + part)
-      .join('')
-  );
+  return prefix + mergePath(path, true);
 }
 
 function indexedBelow(path: string, parent: string) {

@@ -910,9 +910,9 @@ fn resolve(base: &str, path: &str) -> String {
     } else {
         base.to_owned()
     };
-    for segment in path.split('/').filter(|s| !s.is_empty()) {
+    for segment in crate::snapshot::merge_path(path, true).into_iter().skip(1) {
         resolved.push('/');
-        resolved.push_str(segment);
+        resolved.push_str(&segment.replace('~', "~0").replace('/', "~1"));
     }
     resolved
 }

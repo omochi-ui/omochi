@@ -41,7 +41,7 @@ function formatPaths(value: JsonValue | undefined): string[] {
     // Only flat Basic calls with named path arguments have a known read set.
     if (path.endsWith(')')) {
       const open = path.indexOf('(');
-      const name = path.slice(0, open);
+      const name = path.slice(0, open).trimEnd();
       if (open < 1 || name === 'formatString' || !basicCallKind(name))
         return ['/'];
       for (const arg of path.slice(open + 1, -1).split(',')) {

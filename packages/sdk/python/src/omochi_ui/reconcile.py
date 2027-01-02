@@ -458,7 +458,11 @@ def _resolve(base: str, path: str) -> str:
     if path in ("", "."):
         return base
     prefix = "" if path.startswith("/") else base
-    return prefix + "".join("/" + part for part in path.split("/") if part)
+    return prefix + "".join(
+        "/" + part.replace("~", "~0").replace("/", "~1")
+        for part in _pointer_parts(path, relative=True)
+        if part
+    )
 
 
 def _indexed_below(path: str, parent: str) -> bool:

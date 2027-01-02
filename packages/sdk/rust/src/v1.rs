@@ -43,6 +43,7 @@ fn format_paths(value: &Value) -> Vec<String> {
             let Some((name, args)) = call.split_once('(') else {
                 return vec!["/".into()];
             };
+            let name = name.trim_end_matches(space);
             if name == "formatString" || extension(name) {
                 return vec!["/".into()];
             }
