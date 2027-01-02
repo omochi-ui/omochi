@@ -134,31 +134,31 @@ class DividerProps(CommonProps, total=False):
     axis: Literal["horizontal", "vertical"]
 
 
-class ButtonProps(CommonProps, total=False):
-    child: Required[str]
-    variant: Literal["default", "primary", "borderless"]
-    action: Required[dict[str, Any]]
+class CheckableOptions(CommonProps, total=False):
     checks: list[CheckRule]
     isValid: bool
     validationErrors: list[str]
 
 
-class TextFieldProps(CommonProps, total=False):
+class ButtonProps(CheckableOptions, total=False):
+    child: Required[str]
+    variant: Literal["default", "primary", "borderless"]
+    action: Required[dict[str, Any]]
+
+
+class TextFieldProps(CheckableOptions, total=False):
     label: Required[DynamicString]
     value: Required[DynamicString]
     variant: Literal["longText", "number", "shortText", "obscured"]
     validationRegexp: str
-    checks: list[CheckRule]
-    isValid: bool
-    validationErrors: list[str]
 
 
-class CheckBoxProps(CommonProps, total=False):
+class CheckBoxProps(CheckableOptions, total=False):
     label: Required[DynamicString]
     value: Required[DynamicBoolean]
 
 
-class ChoicePickerProps(CommonProps, total=False):
+class ChoicePickerProps(CheckableOptions, total=False):
     label: DynamicString
     variant: Literal["multipleSelection", "mutuallyExclusive"]
     options: Required[list[dict[str, Any]]]
@@ -167,14 +167,14 @@ class ChoicePickerProps(CommonProps, total=False):
     filterable: bool
 
 
-class SliderProps(CommonProps, total=False):
+class SliderProps(CheckableOptions, total=False):
     label: DynamicString
     min: float
     max: Required[float]
     value: Required[DynamicNumber]
 
 
-class DateTimeInputProps(CommonProps, total=False):
+class DateTimeInputProps(CheckableOptions, total=False):
     value: Required[DynamicString]
     enableDate: bool
     enableTime: bool
@@ -218,25 +218,13 @@ class ListOptions(CommonProps, total=False):
     listStyle: Literal["ordered", "unordered", "none"]
 
 
-class ButtonOptions(CommonProps, total=False):
+class ButtonOptions(CheckableOptions, total=False):
     variant: Literal["default", "primary", "borderless"]
-    checks: list[CheckRule]
-    isValid: bool
-    validationErrors: list[str]
 
 
-class TextFieldOptions(CommonProps, total=False):
+class TextFieldOptions(CheckableOptions, total=False):
     variant: Literal["longText", "number", "shortText", "obscured"]
     validationRegexp: str
-    checks: list[CheckRule]
-    isValid: bool
-    validationErrors: list[str]
-
-
-class CheckableOptions(CommonProps, total=False):
-    checks: list[CheckRule]
-    isValid: bool
-    validationErrors: list[str]
 
 
 class ChoicePickerOptions(CheckableOptions, total=False):

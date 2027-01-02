@@ -69,7 +69,7 @@ I = TypeVar("I")
 E = TypeVar("E")
 EventInput = Mapping[str, object] | list[object] | tuple[object, ...] | DynamicLocal
 STANDARD_CATALOG = BASIC_CATALOG.id
-_MISSING = object()
+_MISSING: Any = object()
 
 
 def _escape_pointer(value: str) -> str:
@@ -554,6 +554,8 @@ class UI:
         if bind is None:
             name = self._scoped(name)
             self._uncontrolled_inputs.add(name)
+            if name not in self._data["inputs"] and self.catalog.id == STANDARD_CATALOG:
+                v1.validate_input_literal(component, default)
             self._data["inputs"].setdefault(name, default)
             path = f"/inputs/{_escape_pointer(name)}"
         else:
@@ -606,7 +608,7 @@ class UI:
         name: str,
         *,
         label: DynamicString,
-        default: Any = _MISSING,
+        default: str = _MISSING,
         bind: ModelBinding[str] | Local[str] | DynamicLocal | None = None,
         key: str | None = None,
         **props: Unpack[TextFieldOptions],
@@ -620,7 +622,7 @@ class UI:
         name: str,
         *,
         label: DynamicString,
-        default: Any = _MISSING,
+        default: bool = _MISSING,
         bind: ModelBinding[bool] | Local[bool] | DynamicLocal | None = None,
         key: str | None = None,
         **props: Unpack[CheckableOptions],
@@ -634,7 +636,7 @@ class UI:
         name: str,
         *,
         options: list[dict[str, Any]],
-        default: Any = _MISSING,
+        default: list[str] = _MISSING,
         bind: ModelBinding[list[str]] | Local[list[str]] | DynamicLocal | None = None,
         key: str | None = None,
         **props: Unpack[ChoicePickerOptions],
@@ -649,7 +651,7 @@ class UI:
         minimum: float,
         maximum: float,
         *,
-        default: Any = _MISSING,
+        default: float = _MISSING,
         bind: ModelBinding[float] | Local[float] | DynamicLocal | None = None,
         key: str | None = None,
         **props: Unpack[SliderOptions],
@@ -668,7 +670,7 @@ class UI:
         self,
         name: str,
         *,
-        default: Any = _MISSING,
+        default: str = _MISSING,
         bind: ModelBinding[str] | Local[str] | DynamicLocal | None = None,
         key: str | None = None,
         **props: Unpack[DateTimeInputOptions],

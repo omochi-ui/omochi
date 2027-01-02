@@ -176,9 +176,26 @@ export const actionBinding = createFunctionImplementation(
     returnType: 'any',
     schema: z.object({ value: z.unknown(), caller: z.string().optional() }),
   },
-  ({ value, caller }) => {
+  ({ value, caller }, context) => {
     if (caller !== undefined) {
       assertResolvedInput(value, caller);
+      if (caller === 'formatString' && typeof value === 'string') {
+        const paths = new Set<string | null>();
+        const pending = new Set<string>();
+        interpolationReads(value, paths, pending);
+        for (const path of pending)
+          interpolationReads(
+            context.dataModel.get(context.resolvePath(path)),
+            paths,
+            pending,
+          );
+        for (const path of paths)
+          if (path !== null)
+            assertResolvedInput(
+              context.dataModel.get(context.resolvePath(path)),
+              caller,
+            );
+      }
       if (caller === '@index') {
         // TextField writes numeric edits as strings. Coerce just this
         // argument, leaving other references to the same data untouched.
@@ -255,6 +272,12 @@ export function guardActionInput(
         return value;
       if (name === 'formatString' && 'value' in value.args) {
         interpolationReads(value.args.value, interpolated, templates);
+        const template = value.args.value;
+        if (template && typeof template === 'object' && '@call' in template)
+          return {
+            ...value,
+            args: { ...value.args, value: binding(guard(template), name) },
+          };
       }
       // The built-in merger checks its operands recursively and reports
       // non-objects itself. Nested calls still guard their own arguments.

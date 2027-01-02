@@ -353,6 +353,12 @@ test('object merges are typed and require an explicit renderer capability', asyn
     Expr.reference<{ count: number }>('/$local/nested'),
   );
   assert.deepEqual(run.call(input).input, fixture.merge.expression);
+  const { UI } = await import('../src/index.js');
+  const custom = new UI('main', { id: 'urn:test:catalog', name: 'Custom' });
+  custom.button('Run', run.call(input));
+  const built = custom.build();
+  assert.deepEqual(built.requiredCapabilities, [MERGE_OBJECTS_CAPABILITY]);
+  assert.throws(() => new Reconciler([], '1.0').render(built), CapabilityError);
   // @ts-expect-error inferred merge output does not satisfy action input
   run.call(mergeObjects({ title: 'x' }, { count: 'wrong' }));
   app.surface('main', (ui) => ui.button('Run', run.call(input)));

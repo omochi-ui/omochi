@@ -25,22 +25,32 @@ def component_id(key: str) -> str:
 
 
 def _format_paths(value: Any) -> list[str]:
-    # A computed template or an embedded call can read any draft.
+    # Computed templates and unsupported call syntax can read any draft.
     if not isinstance(value, str):
         return ["/"]
     paths = []
     for part in value.replace(r"\${", "").split("${")[1:]:
         token, end, _ = part.partition("}")
+        if not end:
+            return ["/"]
         path = token.strip()
+        if path.endswith(")"):
+            name, _, args = path[:-1].partition("(")
+            if name == "formatString" or _extension(name):
+                return ["/"]
+            arguments = args.split(",")
+            for arg in arguments:
+                key, _, binding = arg.partition(":")
+                if not IDENTIFIER.fullmatch(key.strip()):
+                    return ["/"]
+                paths.append(binding.strip())
+            continue
+        paths.append(path)
+    for path in paths:
         # Prefix a valid start so the pinned identifier table checks every
         # non-separator as XID_Continue, including combining marks.
-        if (
-            not end
-            or not path
-            or not IDENTIFIER.fullmatch("_" + re.sub(r"[./-]", "", path))
-        ):
+        if not path or not IDENTIFIER.fullmatch("_" + re.sub(r"[./-]", "", path)):
             return ["/"]
-        paths.append(path)
     return paths
 
 
@@ -1286,10 +1296,11 @@ def properties(
                 _validate_calls(field_value, catalog, scope)
             return result
         site = component + "." + path
+        common = path in _COMMON and path.partition(".")[0] not in custom
         if (
             kind == "expression"
             or kind in _STRICT_EXPRESSION_SITES
-            or (path in _COMMON and path.partition(".")[0] not in custom)
+            or common
             or (catalog == BASIC_V1 and site in _DYNAMIC)
         ):
             if capabilities_only:
@@ -1347,7 +1358,12 @@ def properties(
                             },
                         }
                     scope.hinted_checks.append(projected)
-            on_press = catalog == BASIC_V1 or action or in_action(".event.userMessage")
+            on_press = (
+                catalog == BASIC_V1
+                or common
+                or action
+                or in_action(".event.userMessage")
+            )
             encoded = expression(value, scope, on_press)
             if path == "value" and isinstance(encoded, dict) and "@path" in encoded:
                 scope.binding = encoded["@path"]
@@ -1543,6 +1559,28 @@ def dynamic(v: Any) -> bool:
     )
 
 
+def validate_input_literal(component: str, value: Any) -> None:
+    if (
+        (component in ("TextField", "DateTimeInput") and not isinstance(value, str))
+        or (component == "CheckBox" and not isinstance(value, bool))
+        or (
+            component == "Slider"
+            and (
+                not isinstance(value, (int, float))
+                or isinstance(value, bool)
+                or (isinstance(value, float) and not math.isfinite(value))
+            )
+        )
+        or (
+            component == "ChoicePicker"
+            and not (
+                isinstance(value, list) and all(isinstance(item, str) for item in value)
+            )
+        )
+    ):
+        raise DeclarationError(f"invalid {component} value")
+
+
 def basic(component: str, props: dict[str, Any]) -> None:
     # Web Core rejects null expressions. A missing input resolves to null.
     if component == "Button":
@@ -1576,23 +1614,8 @@ def basic(component: str, props: dict[str, Any]) -> None:
                 if not math.isfinite(number):
                     raise DeclarationError(f"invalid Slider {name}")
                 props[name] = float(number)
-    if (
-        "value" in props
-        and not dynamic(value := props["value"])
-        and (
-            (component in ("TextField", "DateTimeInput") and not isinstance(value, str))
-            or (component == "CheckBox" and not isinstance(value, bool))
-            or (component == "Slider" and type(value) not in (int, float))
-            or (
-                component == "ChoicePicker"
-                and not (
-                    isinstance(value, list)
-                    and all(isinstance(item, str) for item in value)
-                )
-            )
-        )
-    ):
-        raise DeclarationError(f"invalid {component} value")
+    if "value" in props and not dynamic(props["value"]):
+        validate_input_literal(component, props["value"])
     if component == "TextField":
         if props.get("value") is None:
             raise DeclarationError("TextField requires value")

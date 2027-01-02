@@ -37,15 +37,26 @@ function formatPaths(value: JsonValue | undefined): string[] {
   for (const part of value.replaceAll('\\${', '').split('${').slice(1)) {
     const end = part.indexOf('}');
     const path = part.slice(0, end).trim();
+    if (end < 0) return ['/'];
+    // Only flat Basic calls with named path arguments have a known read set.
+    if (path.endsWith(')')) {
+      const open = path.indexOf('(');
+      const name = path.slice(0, open);
+      if (open < 1 || name === 'formatString' || !basicCallKind(name))
+        return ['/'];
+      for (const arg of path.slice(open + 1, -1).split(',')) {
+        const colon = arg.indexOf(':');
+        if (colon < 1 || !a2uiIdentifier.test(arg.slice(0, colon).trim()))
+          return ['/'];
+        paths.push(arg.slice(colon + 1).trim());
+      }
+    } else paths.push(path);
+  }
+  for (const path of paths) {
     // A valid first character lets the pinned table check the remaining
     // non-separators as XID_Continue, just as in the Python SDK.
-    if (
-      end < 0 ||
-      !path ||
-      !a2uiIdentifier.test('_' + path.replace(/[./-]/g, ''))
-    )
+    if (!path || !a2uiIdentifier.test('_' + path.replace(/[./-]/g, '')))
       return ['/'];
-    paths.push(path);
   }
   return paths;
 }
@@ -446,6 +457,9 @@ export function properties(
   if (catalog !== BASIC_V1) {
     for (const [name, field, kind] of sites)
       if (name === component) custom.set(field, kind);
+    // UI.button supplies an Action even without generated catalog metadata.
+    if (component === 'Button' && !custom.size)
+      custom.set('action.event.context', 'fields');
   }
   function child(value: JsonValue, template?: string): JsonValue {
     if (capabilitiesOnly || typeof value !== 'string') return value;
@@ -562,8 +576,10 @@ export function properties(
       return result;
     }
     const site = component + '.' + path;
+    const commonExpression =
+      common.has(path) && !custom.has(path.slice(0, path.indexOf('.')));
     if (
-      (common.has(path) && !custom.has(path.slice(0, path.indexOf('.')))) ||
+      commonExpression ||
       kind === 'expression' ||
       (kind !== undefined && strictExpressionSites.has(kind)) ||
       (catalog === BASIC_V1 && dynamic.has(site))
@@ -623,7 +639,10 @@ export function properties(
       const result = expression(
         value,
         scope,
-        catalog === BASIC_V1 || action || inAction('.event.userMessage'),
+        catalog === BASIC_V1 ||
+          commonExpression ||
+          action ||
+          inAction('.event.userMessage'),
       );
       if (
         path === 'value' &&

@@ -923,13 +923,20 @@ test('render orders component prefixes and template capacity', () => {
         {
           path: '/children',
           kind: 'list',
-          nodes: [list('a', { ...leaf, key: 'other' }, '/a'), b],
+          nodes: [
+            list(
+              'a',
+              { ...leaf, key: 'other' },
+              fixture('snapshot').templateBacktrack.path,
+            ),
+            b,
+          ],
         },
       ],
     };
     declaration.data = {
       ...fields(0),
-      a: [],
+      a: { rows: [] },
       b: [{ old: [], new: Array(full).fill(null) }],
     };
     const r = new Reconciler([], '1.0');
@@ -941,7 +948,7 @@ test('render orders component prefixes and template capacity', () => {
       ...Object.fromEntries(
         Array.from({ length: scalars }, (_, i) => ['new' + i, 1]),
       ),
-      a: Array(half).fill(null),
+      a: { rows: Array(half).fill(null), ...fields(1) },
       b: [{ old: Array(half).fill(null), new: [] }],
     };
     for (const message of r.render(declaration)) snapshot.apply(message);
@@ -1713,6 +1720,8 @@ test('generated Action calls protect arguments after the editor closes', () => {
       ['Form', 'onSave.event.context', 'fields'],
     ]);
   render(action.editor, action.before);
+  assert.throws(() => render(action.checkRead, action.rejected));
+  assert.throws(() => render(action.labelRead, action.rejected));
   assert.throws(() => render(action.confirmMessage, action.rejected));
   assert.throws(() => render(action.confirm, action.rejected));
   assert.deepEqual(render(action.confirm, action.after), action.messages);
@@ -1731,7 +1740,9 @@ test('drafts survive loading screens and each intermediate row update', () => {
     for (const message of independent.render({
       ...fixture('basic').declaration,
       root: cases.independentLists,
-      data: { query: '', a: Array(a).fill(null), z: Array(z).fill(null) },
+      data: {
+        page: { query: '', a: Array(a).fill(null), z: Array(z).fill(null) },
+      },
     }))
       replay.apply(message);
   }

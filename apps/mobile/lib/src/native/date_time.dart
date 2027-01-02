@@ -139,7 +139,14 @@ class _WallTimeInputState extends State<WallTimeInput> {
     return (current: stillCurrent, stop: stopWatching);
   }
 
+  bool get _boundsReady => resolvedBounds(
+    widget.node.context!.componentModel.properties,
+    widget.props.value('min'),
+    widget.props.value('max'),
+  );
+
   Future<void> _edit({bool clear = false}) async {
+    if (!clear && !_boundsReady) return;
     if (_picker != null || widget.node.disposed) return;
     final owner = widget.node.context!;
     final surface = owner.surface;
@@ -211,7 +218,7 @@ class _WallTimeInputState extends State<WallTimeInput> {
     final moment = props.string('value') == '' ? null : clock.initial;
     final labels = MaterialLocalizations.of(context);
     final writable = props.writable('value') != null;
-    final enabled = writable && !clock.hasEmptyRange;
+    final enabled = writable && _boundsReady && !clock.hasEmptyRange;
     final text = moment == null
         ? props.string('value') ?? ''
         : [

@@ -278,6 +278,20 @@ struct Snapshot {
     delivered_components: BTreeMap<String, Value>,
 }
 
+fn path_overlap<'a>(paths: impl Iterator<Item = &'a str>) -> impl Fn(&str) -> bool {
+    let targets: BTreeSet<_> = paths
+        .map(|path| crate::snapshot::merge_path(path, true))
+        .collect();
+    move |path| {
+        let key = crate::snapshot::merge_path(path, true);
+        (0..=key.len()).any(|i| targets.contains(&key[..i]))
+            || targets
+                .range(key.clone()..)
+                .next()
+                .is_some_and(|p| p.starts_with(&key))
+    }
+}
+
 fn order_template_updates(
     messages: &mut Vec<Value>,
     delivered: &BTreeMap<String, Value>,
@@ -349,42 +363,32 @@ fn order_template_updates(
     };
 
     // Keep writes to input and row roots in their replayed order.
-    fn root(path: &str) -> &str {
-        path.split('/').nth(1).unwrap_or_default()
-    }
     let mut protected = BTreeSet::new();
     for history in previous.map(|p| &p.inputs).into_iter().chain([inputs]) {
         if history.overflow {
             protected.insert("");
         }
         for (binding, occurrences) in &history.owners {
-            protected.insert(root(binding));
+            protected.insert(binding.as_str());
             for occurrence in occurrences {
                 for owner in &occurrence.chain {
-                    protected.insert(root(&owner.row));
+                    protected.insert(owner.row.as_str());
                 }
             }
         }
     }
-    let independent =
-        |path: &str| !protected.contains("") && path != "/" && !protected.contains(root(path));
+    let overlaps = path_overlap(protected.into_iter());
+    let independent = |path: &str| path != "/" && !overlaps(path);
     // An invalid write waits for a commuting data patch or a graph change.
     let declaration_error = || Error::Declaration(result.to_string());
     // Replay prefixes instead of keeping a model per branch. Cap retries
     // to avoid factorial work on an unsatisfiable batch.
-    // Only roots read by either graph can affect template expansion.
-    let roots: BTreeSet<_> = nodes
-        .values()
-        .chain(previous_nodes.values())
-        .filter_map(|node| node["children"]["path"].as_str())
-        .map(|path| {
-            path.strip_prefix('/')
-                .unwrap_or(path)
-                .split('/')
-                .next()
-                .unwrap()
-        })
-        .collect();
+    let affects_template = path_overlap(
+        nodes
+            .values()
+            .chain(previous_nodes.values())
+            .filter_map(|node| node["children"]["path"].as_str()),
+    );
     let initial = data;
     let mut choices: Vec<usize> = Vec::new();
     let total = messages.len() - start + usize::from(component.is_some());
@@ -419,12 +423,7 @@ fn order_template_updates(
                 };
                 // Scalar replacements cannot unblock a branch.
                 let path = next["path"].as_str().unwrap();
-                if changed
-                    && (at + 1 < pending.len() || update.is_some())
-                    && (roots.contains("")
-                        || roots.contains(".")
-                        || path == "/"
-                        || roots.contains(path.split('/').nth(1).unwrap_or_default()))
+                if changed && (at + 1 < pending.len() || update.is_some()) && affects_template(path)
                 {
                     retry = ordered.len() + 1;
                 }
@@ -517,7 +516,8 @@ impl Reconciler {
         if !missing.is_empty() {
             return Err(Error::Capability(missing.join(", ")));
         }
-        let (component_values, components) = flatten(&declaration.root);
+
+        let (component_values, components) = flatten(&declaration.root)?;
         if self.version == WireVersion::V1 {
             let catalog = Value::from(if declaration.catalog_id == crate::STANDARD_CATALOG {
                 crate::v1::BASIC_V1
@@ -2014,6 +2014,9 @@ fn input_paths(
                 owners: owners.clone(),
                 relative: !path.starts_with('/'),
             };
+            if prefix.is_empty() && data.get("$local").is_none() {
+                pending.push(edge.occurrence("/$local".into()));
+            }
             let local = prefix == "/$local" || prefix.starts_with("/$local/");
             // An editor can populate both local and server collections.
             for row in new_rows.get(&prefix).into_iter().flatten() {

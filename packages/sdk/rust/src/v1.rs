@@ -36,6 +36,29 @@ fn format_paths(value: &Value) -> Vec<String> {
             return vec!["/".into()];
         };
         let path = token.trim();
+        // Computed templates and unsupported argument syntax read the root.
+        if let Some(call) = path.strip_suffix(')') {
+            let Some((name, args)) = call.split_once('(') else {
+                return vec!["/".into()];
+            };
+            if name == "formatString" || extension(name) {
+                return vec!["/".into()];
+            }
+            for arg in args.split(',') {
+                let Some((key, binding)) = arg.split_once(':') else {
+                    return vec!["/".into()];
+                };
+                if key.trim().is_empty() || !key.trim().chars().all(unicode_ident::is_xid_continue)
+                {
+                    return vec!["/".into()];
+                }
+                paths.push(binding.trim().to_owned());
+            }
+        } else {
+            paths.push(path.to_owned());
+        }
+    }
+    for path in &paths {
         if path.is_empty()
             || !path
                 .chars()
@@ -43,7 +66,6 @@ fn format_paths(value: &Value) -> Vec<String> {
         {
             return vec!["/".into()];
         }
-        paths.push(path.to_owned());
     }
     paths
 }
@@ -492,7 +514,14 @@ fn encode(
     let kind = roles
         .iter()
         .find(|(field, _)| *field == path)
-        .map(|(_, kind)| *kind);
+        .map(|(_, kind)| *kind)
+        .or_else(|| {
+            (catalog != BASIC_V1
+                && roles.is_empty()
+                && component == "Button"
+                && path == "action.event.context")
+                .then_some("fields")
+        });
     if kind == Some("fields") {
         if !scope.capabilities_only {
             check_bindings(path, value, roles, catalog, scope)?;
@@ -511,20 +540,21 @@ fn encode(
         return Ok(());
     }
     let site = format!("{component}.{path}");
+    let common = matches!(
+        path,
+        "@accessibility.label"
+            | "@accessibility.description"
+            | "@accessibility.hidden"
+            | "@checks.*.condition"
+            | "accessibility.label"
+            | "accessibility.description"
+            | "accessibility.hidden"
+            | "checks.*.condition"
+    ) && !roles
+        .iter()
+        .any(|(field, _)| Some(*field) == path.split('.').next());
     if kind.is_some_and(|kind| kind == "expression" || strict_expression_site(kind))
-        || matches!(
-            path,
-            "@accessibility.label"
-                | "@accessibility.description"
-                | "@accessibility.hidden"
-                | "@checks.*.condition"
-                | "accessibility.label"
-                | "accessibility.description"
-                | "accessibility.hidden"
-                | "checks.*.condition"
-        ) && !roles
-            .iter()
-            .any(|(field, _)| Some(*field) == path.split('.').next())
+        || common
         || catalog == BASIC_V1
             && matches!(
                 site.as_str(),
@@ -617,7 +647,7 @@ fn encode(
         let encoded = expression(
             value,
             scope,
-            catalog == BASIC_V1 || action || in_action(".event.userMessage"),
+            catalog == BASIC_V1 || common || action || in_action(".event.userMessage"),
         );
         if path == "value" {
             scope.binding = encoded["@path"].as_str().map(str::to_owned);
@@ -1044,6 +1074,7 @@ fn visit(
         if matches!(head.as_str(), "id" | "component" | "@catalogId") {
             return Err(Error::Declaration("reserved slot".into()));
         }
+        crate::wire::set_pointer(&mut node.props, &slot.path, Value::Null)?;
     }
     let mut scope = IndexScope::default();
     node.props = properties(&node.props, &node.component, catalog, sites, &mut scope)?;

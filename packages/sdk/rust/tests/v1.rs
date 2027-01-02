@@ -655,10 +655,11 @@ fn render_orders_component_prefixes_and_template_capacity() {
         let mut d = declaration.clone();
         let rows = |key: &str| cases["templateBacktrack"][key].as_u64().unwrap() as usize;
         let root = |path: &str| {
-            serde_json::from_value(json!({"key":"root","component":"Column","props":{},"slots":[{"path":"/children","kind":"list","nodes":[list("a",json!({"key":"other","component":"Text","props":{"text":"row"}}),"/a"),list("b",leaf.clone(),path)]}]})).unwrap()
+            serde_json::from_value(json!({"key":"root","component":"Column","props":{},"slots":[{"path":"/children","kind":"list","nodes":[list("a",json!({"key":"other","component":"Text","props":{"text":"row"}}),cases["templateBacktrack"]["path"].as_str().unwrap()),list("b",leaf.clone(),path)]}]})).unwrap()
         };
         d.root = root("/b/0/old");
-        d.data = model(json!({"a":[],"b":[{"old":[],"new":vec![Value::Null;rows("full")]}]}));
+        d.data =
+            model(json!({"a":{"rows":[]},"b":[{"old":[],"new":vec![Value::Null;rows("full")]}]}));
         for i in 0..rows("scalars") {
             d.data.insert(format!("c{i}"), json!(0));
         }
@@ -669,9 +670,10 @@ fn render_orders_component_prefixes_and_template_capacity() {
         }
         d.root = root("/b/0/new");
         d.data = model(
-            json!({"a":vec![Value::Null;rows("half")],"b":[{"old":vec![Value::Null;rows("half")],"new":[]}]}),
+            json!({"a":{"rows":vec![Value::Null;rows("half")]},"b":[{"old":vec![Value::Null;rows("half")],"new":[]}]}),
         );
         for i in 0..rows("scalars") {
+            d.data["a"][format!("x{i}")] = json!(i);
             d.data.insert(format!("c{i}"), json!(1));
             d.data.insert(format!("new{i}"), json!(1));
         }
@@ -1325,6 +1327,8 @@ fn generated_action_protects_arguments_after_editor_closes() {
         reconciler.render_with_sites(declaration, &sites)
     };
     render("editor", "before").unwrap();
+    assert!(render("checkRead", "rejected").is_err());
+    assert!(render("labelRead", "rejected").is_err());
     assert!(render("confirmMessage", "rejected").is_err());
     assert!(render("confirm", "rejected").is_err());
     assert_eq!(
@@ -1359,7 +1363,7 @@ fn draft_delivery() {
     for (a, z) in [(50, 120), (120, 50)] {
         let view = declaration(
             &cases["independentLists"],
-            &json!({"query":"","a":vec![Value::Null;a],"z":vec![Value::Null;z]}),
+            &json!({"page":{"query":"","a":vec![Value::Null;a],"z":vec![Value::Null;z]}}),
         );
         for message in independent.render(view).unwrap() {
             replay.apply(&message).unwrap();

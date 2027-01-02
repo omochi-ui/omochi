@@ -79,9 +79,10 @@ ComponentProps guardFormBinding(
   observe();
   var version = draftVersion(model);
   var expected = binding.value;
-  final single =
-      node.type == 'ChoicePicker' &&
-      props.string('variant') != 'multipleSelection';
+  final choice = node.type == 'ChoicePicker'
+      ? ChoiceRule(props.list('options'), props.string('variant'))
+      : null;
+  final single = choice != null && !choice.multiple;
   final display = single && expected is List && expected.length > 1
       ? const <String>[]
       : expected;
@@ -109,9 +110,21 @@ ComponentProps guardFormBinding(
       try {
         // The catalog toggles from the original list, including options
         // removed by an update. Keep only choices still shown in this row.
-        if (node.type == 'ChoicePicker' && value is List) {
-          final available = choiceValues(props.list('options'));
-          value = value.where(available.contains).toList();
+        if (choice != null && value is List) {
+          final current = context.surface.componentsModel
+              .get(node.componentId)
+              ?.properties;
+          if (current == null ||
+              !choice.matches(
+                ChoiceRule(
+                  context.dataContext.resolveDynamicValue(current['options']),
+                  current['variant'],
+                ),
+              )) {
+            return;
+          }
+          value = value.where(choice.values.contains).toList();
+          if (!choice.accepts(value)) return;
         }
         final beforeWrite = draftVersion(model);
         writing = true;

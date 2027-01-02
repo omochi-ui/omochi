@@ -220,6 +220,7 @@ function BasicView({
   useLayoutEffect(() => {
     if (type !== 'Slider' || !host.current) return;
     const element = host.current as HTMLElement & {
+      controller?: { props?: { value?: unknown } };
       addController(controller: { hostUpdated(): void }): void;
       removeController(controller: { hostUpdated(): void }): void;
     };
@@ -232,13 +233,12 @@ function BasicView({
           'input[type=range]',
         ))
           if (!input.hasAttribute('step')) input.step = 'any';
-        // A function expression is rendered by Lit with its resolved value.
-        if (path !== undefined || typeof properties.value === 'number')
-          restoreDraftControls(
-            element,
-            type,
-            path === undefined ? properties.value : data.dataModel.get(path),
-          );
+        const resolved =
+          path !== undefined
+            ? data.dataModel.get(path)
+            : (element.controller?.props?.value ?? properties.value);
+        if (typeof resolved === 'number')
+          restoreDraftControls(element, type, resolved);
       },
     };
     element.addController(controller);

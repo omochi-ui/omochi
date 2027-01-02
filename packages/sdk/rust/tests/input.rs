@@ -909,31 +909,33 @@ fn merge_matches_shared_fixture_and_requires_capability() {
     let run = app
         .action::<Form, _, _>("run", |_, _| async { Ok(()) })
         .unwrap();
-    let mut ui = omochi_ui::Ui::new("main", omochi_ui::STANDARD_CATALOG);
-    let nested = ui.local("nested", Nested { count: 3 }).unwrap();
-    let call = run
-        .call(FormInput {
-            title: "x".into(),
-            nested: nested.value().into(),
-        })
-        .unwrap();
+    for catalog in [omochi_ui::STANDARD_CATALOG, "urn:test:catalog"] {
+        let mut ui = omochi_ui::Ui::new("main", catalog);
+        let nested = ui.local("nested", Nested { count: 3 }).unwrap();
+        let call = run
+            .call(FormInput {
+                title: "x".into(),
+                nested: nested.value().into(),
+            })
+            .unwrap();
 
-    ui.button("Run", call, Default::default()).unwrap();
-    let declaration = ui.build();
-    assert_eq!(
-        declaration.root.slots[0].nodes[0].props["action"]["event"]["context"]["input"],
-        fixture["merge"]["expression"]
-    );
-    assert!(
-        declaration
-            .required_capabilities
-            .contains(omochi_ui::MERGE_OBJECTS_CAPABILITY)
-    );
-    assert!(
-        omochi_ui::Reconciler::default()
-            .render(declaration)
-            .is_err()
-    );
+        ui.button("Run", call, Default::default()).unwrap();
+        let declaration = ui.build();
+        assert_eq!(
+            declaration.root.slots[0].nodes[0].props["action"]["event"]["context"]["input"],
+            fixture["merge"]["expression"]
+        );
+        assert!(
+            declaration
+                .required_capabilities
+                .contains(omochi_ui::MERGE_OBJECTS_CAPABILITY)
+        );
+        assert!(
+            omochi_ui::Reconciler::default()
+                .render(declaration)
+                .is_err()
+        );
+    }
 }
 
 #[derive(Serialize, Deserialize, ActionInput)]

@@ -810,7 +810,7 @@ fn can_be_boolean(value: &Value, basic: bool) -> bool {
 }
 
 // Keep scope separate and split before decoding so escaped slashes stay in keys.
-fn merge_path(path: &str, at_root: bool) -> Vec<String> {
+pub(crate) fn merge_path(path: &str, at_root: bool) -> Vec<String> {
     let scope = if at_root || path.starts_with('/') {
         "/"
     } else {
