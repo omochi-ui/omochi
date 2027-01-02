@@ -1,3 +1,4 @@
+import { isV1Client } from '@omochi-ui/core';
 import { A2uiSnapshot } from '../src/node/snapshot.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -691,6 +692,28 @@ test('invalid Basic calls preserve sibling data for a corrected retry', () => {
     path: '/',
     value: { ...declaration.data, $local: {} },
   });
+});
+
+test('snapshot measures binding paths before normalizing relative paths', () => {
+  const { messages, bindingPathLengths } = fixture('snapshot');
+  for (const { absolute, bytes, accepted } of bindingPathLengths) {
+    const snapshot = new A2uiSnapshot();
+    snapshot.apply(messages[0]);
+    const prefix = (absolute ? '/' : '') + ('x'.repeat(1024) + '/').repeat(7);
+    const path = prefix + 'x'.repeat(bytes - prefix.length);
+    const apply = () =>
+      snapshot.apply({
+        version: '1.0',
+        updateComponents: {
+          surfaceId: 'main',
+          components: [
+            { id: 'root', component: 'Text', text: { '@path': path } },
+          ],
+        },
+      });
+    if (accepted) assert.doesNotThrow(apply);
+    else assert.throws(apply);
+  }
 });
 
 test('snapshot validates row keys reached by template expansion before committing', () => {
@@ -1394,6 +1417,14 @@ test('custom catalog static fields survive replay verbatim', () => {
     version: '1.0',
     updateComponents: { surfaceId: 's', components },
   });
+});
+
+test('1.0 client timestamps match Gateway acceptance', () => {
+  const [frame] = fixture('actions');
+  for (const { value, valid } of fixture('invalid').timestamps) {
+    frame.action.timestamp = value;
+    assert.equal(isV1Client(frame), valid);
+  }
 });
 
 test('1.0 treats undefined optional properties as omitted without accepting null', () => {

@@ -14,6 +14,8 @@ export function* encodeReplay(
 /** One connection's writer. Publication never waits for a slow connection. */
 export class OutboundWriter {
   private readonly pending: string[] = [];
+  readonly retired = new Set<string>();
+  private retiredBytes = 0;
   private bytes = 0;
   private active = false;
   private stopped = false;
@@ -27,6 +29,16 @@ export class OutboundWriter {
     private readonly disconnect: () => void,
     private readonly limit = MAX_OUTBOUND_BYTES,
   ) {}
+
+  // A transport write (including a WebSocket Pong) does not confirm
+  // that the UI has applied the new generation.
+  canPublish(created?: string, deleted?: string): boolean {
+    if (created !== undefined) return !this.retired.has(created);
+    if (deleted === undefined) return true;
+    this.retired.add(deleted);
+    this.retiredBytes += Buffer.byteLength(deleted);
+    return this.retired.size <= 1024 && this.retiredBytes <= 64 * 1024;
+  }
 
   start(replay: Iterable<string>): void {
     this.replay = replay[Symbol.iterator]();

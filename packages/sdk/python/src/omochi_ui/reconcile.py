@@ -347,6 +347,25 @@ class Reconciler:
         )
         return messages
 
+    def has_component(self, surface_id: str, source: str) -> bool | None:
+        surface = self._surfaces.get(surface_id)
+        return None if surface is None else source in surface.components
+
+    def matches_action(
+        self, surface_id: str, source: str, event_name: str
+    ) -> bool | None:
+        surface = self._surfaces.get(surface_id)
+        if surface is None:
+            return None
+        node = surface.components.get(source)
+        if node is None:
+            return False
+        if surface.catalog_id not in (STANDARD_CATALOG, BASIC_V1):
+            return True
+        return node["component"] == "Button" and bool(
+            node["action"].get("event", {}).get("name") == event_name
+        )
+
     def close(self, surface_id: str) -> list[dict[str, Any]]:
         if self._surfaces.pop(surface_id, None) is None:
             return []

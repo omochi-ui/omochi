@@ -5,8 +5,18 @@ import {
 import { validCheckPattern } from './validation-pattern.js';
 import { identifier } from './xid.js';
 import { isCalendarDate, isClockTime, isDateTime } from './clock-format.js';
-import { isArrayIndex, pointerParts, updateAtPointer } from './data-model.js';
-import { PROHIBITED_KEYS } from './data-path.js';
+import {
+  fitsV1PathSegment,
+  isArrayIndex,
+  MAX_V1_PATH_SEGMENTS,
+  updateAtPointer,
+  v1PointerParts,
+} from './data-model.js';
+import {
+  MAX_REPLAY_DEPTH,
+  REPLAY_BODY_DEPTH,
+  PROHIBITED_KEYS,
+} from './data-path.js';
 import {
   A2uiMessageSchema,
   type A2uiMessage,
@@ -30,6 +40,11 @@ export type V1Message = { version: '1.0' } & (
 );
 type Message = A2uiMessage | V1Message;
 
+declare const parsedSurfaceMessage: unique symbol;
+export type ParsedSurfaceMessage = Message & {
+  readonly [parsedSurfaceMessage]: true;
+};
+
 function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
@@ -51,7 +66,7 @@ function replayContainer(value: unknown, depth: number): value is object {
     typeof (value as { toJSON?: unknown }).toJSON === 'function'
   )
     throw new Error('non-JSON model value');
-  if (depth >= 127) throw new Error('replay depth exceeded');
+  if (depth >= MAX_REPLAY_DEPTH) throw new Error('replay depth exceeded');
   const proto = Object.getPrototypeOf(value);
   if (!Array.isArray(value) && proto !== null && proto !== Object.prototype)
     throw new Error('non-JSON model object');
@@ -59,7 +74,10 @@ function replayContainer(value: unknown, depth: number): value is object {
 }
 
 // Include the service frame and the two update envelope levels.
-export function validateReplayDepth(value: unknown, depth = 3): void {
+export function validateReplayDepth(
+  value: unknown,
+  depth = REPLAY_BODY_DEPTH,
+): void {
   if (replayContainer(value, depth))
     for (const child of Object.values(value))
       validateReplayDepth(child, depth + 1);
@@ -877,7 +895,7 @@ const basicFields = new Map<string, { required: string[]; optional: string[] }>(
     },
   }),
 );
-const basicCatalog =
+export const basicCatalog =
   'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json';
 // A binding or call may supply the value at render time. Only literals
 // can be checked against the consuming Dynamic* type before publication.
@@ -1323,18 +1341,12 @@ export function basicChildren(
   if (Array.isArray(node.tabs)) for (const tab of node.tabs) visit(tab.child);
 }
 
-const pathEncoder = new TextEncoder();
 function validBindingSegment(part: string): boolean {
-  return !PROHIBITED_KEYS.has(part) && pathEncoder.encode(part).length <= 1024;
+  return !PROHIBITED_KEYS.has(part) && fitsV1PathSegment(part);
 }
-
 function checkBindingPath(path: string): string[] {
-  if (pathEncoder.encode(path).length > 8192)
-    throw new Error('invalid data binding path');
-  const parts = pointerParts(path.startsWith('/') ? path : '/' + path).filter(
-    Boolean,
-  );
-  if (parts.length > 127 || !parts.every(validBindingSegment))
+  const parts = v1PointerParts(path, 'binding');
+  if (parts.some((part) => PROHIBITED_KEYS.has(part)))
     throw new Error('invalid data binding path');
   return parts;
 }
@@ -1402,7 +1414,7 @@ export function validateTemplatePaths(
       }
       const parts = path === '.' ? [] : checkBindingPath(path);
       const resolved = path.startsWith('/') ? parts : [...base, ...parts];
-      if (resolved.length > 127)
+      if (resolved.length > MAX_V1_PATH_SEGMENTS)
         throw new Error('invalid resolved template path');
       const rows = readTemplateModel(data, resolved);
       const keys = Array.isArray(rows)
@@ -1413,7 +1425,10 @@ export function validateTemplatePaths(
       for (const key of keys) {
         const segment = String(key);
         if (!segment) continue;
-        if (resolved.length >= 127 || !validBindingSegment(segment))
+        if (
+          resolved.length >= MAX_V1_PATH_SEGMENTS ||
+          !validBindingSegment(segment)
+        )
           throw new Error('invalid resolved template path');
         add(child, [...resolved, segment]);
       }
@@ -1433,7 +1448,7 @@ export function validateTemplateDataUpdates(
     typeof value === 'boolean';
   const hasTemplate = [...nodes.values()].some((node) => record(node.children));
   for (const { path, value } of updates) {
-    if (scalar(value) && scalar(readTemplateModel(data, pointerParts(path))))
+    if (scalar(value) && scalar(readTemplateModel(data, v1PointerParts(path))))
       continue;
     data = updateAtPointer(data, path, value !== null, value, true);
     if (hasTemplate) validateTemplatePaths(nodes, data);
@@ -1447,8 +1462,8 @@ export function templateUpdatesCommute(
   right: string,
 ) {
   if (left === '/' || right === '/') return false;
-  const a = pointerParts(left);
-  const b = pointerParts(right);
+  const a = v1PointerParts(left);
+  const b = v1PointerParts(right);
   const at = a.findIndex((part, i) => i < b.length && part !== b[i]);
   return at >= 0 && record(readTemplateModel(data, a.slice(0, at)));
 }
@@ -1757,7 +1772,7 @@ const fields = new Map([
   ['deleteSurface', ['surfaceId']],
 ]);
 
-export function parseSurfaceMessage(value: unknown): Message {
+export function parseSurfaceMessage(value: unknown): ParsedSurfaceMessage {
   if (!record(value) || value.version !== '1.0') {
     const parsed = A2uiMessageSchema.safeParse(value);
     if (!parsed.success || parsed.data.version !== 'v0.9')
@@ -1766,7 +1781,7 @@ export function parseSurfaceMessage(value: unknown): Message {
           ? 'unsupported version'
           : (parsed.error.issues[0]?.message ?? 'invalid A2UI v0.9 message'),
       );
-    return value as A2uiMessage;
+    return value as ParsedSurfaceMessage;
   }
   const keys = Object.keys(value).filter((key) => key !== 'version');
   const kind = keys[0]!;
@@ -1799,7 +1814,7 @@ export function parseSurfaceMessage(value: unknown): Message {
     const ids = new Set<string>();
     for (const node of payload.components) {
       // Account for the service frame, message, body and components array.
-      validateReplayDepth(node, 4);
+      validateReplayDepth(node, REPLAY_BODY_DEPTH + 1);
       if (
         !record(node) ||
         typeof node.id !== 'string' ||
@@ -1819,7 +1834,7 @@ export function parseSurfaceMessage(value: unknown): Message {
       ('path' in payload && typeof payload.path !== 'string'))
   )
     throw new Error('invalid updateDataModel');
-  return value as V1Message;
+  return value as ParsedSurfaceMessage;
 }
 
 interface SurfaceSnapshot {
@@ -1830,7 +1845,7 @@ interface SurfaceSnapshot {
 }
 
 // Duplicate shared references just as encoding and decoding the wire JSON does.
-function modelCopy(value: unknown, depth = 3): unknown {
+function modelCopy(value: unknown, depth = REPLAY_BODY_DEPTH): unknown {
   if (!replayContainer(value, depth)) return value;
   if (Array.isArray(value)) {
     // Array.map also visits inherited indices. Keep holes out of the model.
@@ -1853,6 +1868,14 @@ function clone<T>(value: T): T {
 /** Materializes one shared A2UI stream so a new renderer can join without replaying its history. */
 export class A2uiSnapshot {
   private readonly surfaces = new Map<string, SurfaceSnapshot>();
+
+  hasComponent(surfaceId: string, id: string) {
+    return this.surfaces.get(surfaceId)?.components.has(id) ?? false;
+  }
+
+  catalog(surfaceId: string) {
+    return this.surfaces.get(surfaceId)?.create.createSurface.catalogId;
+  }
 
   version(surfaceId: string) {
     return this.surfaces.get(surfaceId)?.create.version;

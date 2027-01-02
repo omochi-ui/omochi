@@ -98,10 +98,30 @@ export class LocalServerTransport implements Transport {
   }
 
   async send(message: A2UIMessage | ResourceFrame): Promise<void> {
-    if (!isResourceFrame(message)) this.snapshot.apply(message);
+    let deleted: string | undefined;
+    let created: string | undefined;
+    if (!isResourceFrame(message)) {
+      const epoch = this.snapshot.deletionEpoch;
+      const applied = this.snapshot.apply(message, this.received);
+      if ('deleteSurface' in applied) {
+        if (epoch !== this.snapshot.deletionEpoch)
+          deleted = applied.deleteSurface.surfaceId;
+        else if (applied.version === '1.0') return;
+      }
+      if ('createSurface' in applied) created = applied.createSurface.surfaceId;
+    }
     const encoded = `${JSON.stringify(message)}\n`;
-    for (const client of this.clients) {
-      this.outbound.get(client)?.send(encoded);
+    for (const socket of this.clients) {
+      const writer = this.outbound.get(socket)!;
+      // No JSONL acknowledgement can distinguish an unread old click from
+      // the same action on a replacement. Reconnect with a fresh snapshot.
+      if (!writer.canPublish(created, deleted)) {
+        this.clients.delete(socket);
+        writer.close();
+        socket.destroy();
+        continue;
+      }
+      writer.send(encoded);
     }
   }
 
@@ -110,7 +130,7 @@ export class LocalServerTransport implements Transport {
     while (true) {
       const result = await this.nextMessage();
       if (result.done) return;
-      yield result.value;
+      if (this.snapshot.isCurrent(result.value)) yield result.value;
     }
   }
 
@@ -205,29 +225,28 @@ export class LocalServerTransport implements Transport {
             outbound.send(`${JSON.stringify(this.resources.respond(value))}\n`);
           return true;
         }
-        const parsed = A2uiClientMessageSchema.safeParse(value);
-        if (!parsed.success || parsed.data.version !== 'v0.9') {
-          throw new Error(
-            parsed.success
-              ? `unsupported version: ${parsed.data.version}`
-              : 'expected an A2UI v0.9 client message',
-          );
-        }
+        if (!this.snapshot.checkClient(value)) return true;
         const message = value as JsonObject;
-        if ('error' in message) {
-          // The schema can omit a missing generic code or strip an extra action.
+        if (message.version !== '1.0') {
+          const parsed = A2uiClientMessageSchema.safeParse(value);
           if (
-            'action' in message ||
-            !('error' in parsed.data) ||
-            !('code' in parsed.data.error)
-          ) {
-            throw new Error('invalid client error report');
-          }
-          // Valid client error reports carry no action; keep the connection open.
-          return true;
+            !parsed.success ||
+            parsed.data.version !== 'v0.9' ||
+            ('error' in message &&
+              ('action' in message ||
+                !('error' in parsed.data) ||
+                !('code' in parsed.data.error)))
+          )
+            throw new Error('invalid client frame');
         }
-        // Preserve metadata/extensions, but do not dispatch legacy Runtime commands
-        // from an otherwise valid A2UI envelope.
+        if (
+          'error' in message ||
+          outbound.retired.has(
+            (message.action as JsonObject).surfaceId as string,
+          )
+        )
+          return true;
+        // Never dispatch legacy commands from client extensions.
         delete message.type;
         this.enqueue(message);
         return true;

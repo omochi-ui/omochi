@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from '@omochi-ui/core/testing';
-import { jsonBytes, type A2uiMessage } from '@omochi-ui/core/browser';
+import {
+  jsonBytes,
+  parseSurfaceMessage,
+  SessionFault,
+  type A2uiMessage,
+  type ParsedSurfaceMessage,
+  type V1Message,
+} from '@omochi-ui/core/browser';
 import { A2uiSnapshot } from '../../../../packages/core/src/a2ui-snapshot.js';
 import { BoundedSnapshot } from '../src/snapshot.js';
 import { BytePool, RenderDeliveryPool, LIMITS } from '../src/budget.js';
@@ -18,6 +25,20 @@ const update = (path: string, value?: unknown): A2uiMessage => ({
     ...(value === undefined ? {} : { value }),
   },
 });
+// Build test messages as if they came from the stream boundary. Some snapshot
+// parity cases use catalog IDs outside the browser transport allowlist.
+class TestSnapshot extends BoundedSnapshot {
+  override apply(message: A2uiMessage | V1Message): void {
+    let parsed: ParsedSurfaceMessage;
+    try {
+      parsed = parseSurfaceMessage(message);
+    } catch {
+      throw new SessionFault('ProtocolError');
+    }
+    super.apply(parsed);
+  }
+}
+
 function setup(
   capacity = LIMITS.snapshots,
   deliveryCapacity = LIMITS.delivery,
@@ -27,7 +48,7 @@ function setup(
   return {
     snapshots,
     delivery,
-    state: new BoundedSnapshot({ snapshots, delivery }),
+    state: new TestSnapshot({ snapshots, delivery }),
   };
 }
 
@@ -154,7 +175,7 @@ test('old+candidate reservation rejects before materialization and preserves old
       return backing.reserve(bytes);
     },
   };
-  const state = new BoundedSnapshot({
+  const state = new TestSnapshot({
     snapshots,
     delivery: new RenderDeliveryPool(),
   });
@@ -245,4 +266,206 @@ test('delivery exact/+1 counts route escaping and synthetic initialization', () 
   });
   assert.equal(short.delivery.usedBytes, 0);
   short.state.dispose();
+});
+
+test('1.0 inline replay charges exact bytes, rejects mixed updates and keeps nulls', async () => {
+  const { state, snapshots, delivery } = setup();
+  const native = new A2uiSnapshot();
+  const { messages } = await Bun.file(
+    new URL('../../../../spec/fixtures/a2ui-v1/snapshot.json', import.meta.url),
+  ).json();
+  for (const message of messages) {
+    state.apply(message);
+    native.apply(message);
+    assert.equal(
+      state.byteSize,
+      native.messages().reduce((sum, m) => sum + jsonBytes(m), 0),
+    );
+  }
+  assert.throws(() => state.apply(update('/x', 4)));
+  const payload = state.renderPayload(prefix);
+  assert.deepEqual(
+    payload.messages,
+    JSON.parse(
+      JSON.stringify(native.messages(), (key, value) =>
+        key === 'surfaceId' ? prefix + value : value,
+      ),
+    ),
+  );
+  payload.release();
+  state.dispose();
+  assert.equal(snapshots.usedBytes, 0);
+  assert.equal(delivery.usedBytes, 0);
+});
+
+test('1.0 rejects mixed catalogs and out-of-range array edits without charges', () => {
+  const { state, snapshots } = setup();
+  state.apply({
+    version: '1.0',
+    createSurface: {
+      surfaceId: 'main',
+      catalogId: 'demo',
+      dataModel: { orders: {}, items: [] },
+    },
+  });
+  const patch = (path: string, value: unknown) =>
+    state.apply({
+      version: '1.0',
+      updateDataModel: { surfaceId: 'main', path, value },
+    });
+  patch('/orders/123456', 3);
+  const bytes = state.byteSize,
+    used = snapshots.usedBytes;
+  assert.throws(() => patch('/items/10001/x', null));
+  assert.throws(() => patch('/items/123456', 1));
+  assert.throws(() =>
+    state.apply({
+      version: '1.0',
+      updateComponents: {
+        surfaceId: 'main',
+        components: [
+          { id: 'root', component: 'Text', text: 'fresh' },
+          { id: 'other', component: 'Text', '@catalogId': 'wrong' },
+        ],
+      },
+    }),
+  );
+  assert.equal(state.byteSize, bytes);
+  assert.equal(snapshots.usedBytes, used);
+  const payload = state.renderPayload(prefix);
+  assert.equal(payload.messages.length, 2);
+  payload.release();
+  state.dispose();
+});
+
+test('Basic creation and patches validate the candidate before replacing the replay', async () => {
+  const { messages, graph, indexScope } = await Bun.file(
+    new URL('../../../../spec/fixtures/a2ui-v1/snapshot.json', import.meta.url),
+  ).json();
+  const { surfaceId, catalogId } = messages[0].createSurface;
+  for (const { initial, invalid } of [
+    indexScope,
+    { ...graph, invalid: graph.cycle },
+  ]) {
+    const { state, snapshots } = setup();
+    const createTree = (components: typeof initial) =>
+      state.apply({
+        version: '1.0',
+        createSurface: { surfaceId, catalogId, components },
+      });
+    const patch = (components: typeof initial) =>
+      state.apply({
+        version: '1.0',
+        updateComponents: { surfaceId, components },
+      });
+    const replay = () => {
+      const payload = state.renderPayload(prefix);
+      try {
+        return [...payload.messages];
+      } finally {
+        payload.release();
+      }
+    };
+    const protocolError = { code: 'ProtocolError' };
+    for (const node of invalid) {
+      const tree = initial.map((item: { id: string }) =>
+        item.id === node.id ? node : item,
+      );
+      assert.throws(() => createTree(tree), protocolError);
+      assert.equal(snapshots.usedBytes, 0);
+    }
+    createTree(initial);
+    const before = replay(),
+      used = snapshots.usedBytes;
+    assert.equal(before.length, 2);
+    for (const node of invalid) {
+      assert.throws(() => patch([node]), protocolError);
+      assert.deepEqual(replay(), before);
+      assert.equal(snapshots.usedBytes, used);
+    }
+    if (initial === graph.initial) patch(graph.reversed);
+    state.dispose();
+  }
+});
+
+test('Basic replay shares resolved template validation and rolls back reservations', async () => {
+  const { messages, templatePathKeyLengths } = await Bun.file(
+    new URL('../../../../spec/fixtures/a2ui-v1/snapshot.json', import.meta.url),
+  ).json();
+  const { surfaceId, catalogId } = messages[0].createSurface;
+  const components = [
+    {
+      id: 'root',
+      component: 'Column',
+      children: { path: '/rows', componentId: 'inner' },
+    },
+    {
+      id: 'inner',
+      component: 'Column',
+      children: { path: 'items', componentId: 'leaf' },
+    },
+    { id: 'leaf', component: 'Text', text: 'Leaf' },
+  ];
+  const create = {
+    version: '1.0' as const,
+    createSurface: { surfaceId, catalogId },
+  };
+  const nodes = {
+    version: '1.0' as const,
+    updateComponents: { surfaceId, components },
+  };
+  for (const { length, accepted } of templatePathKeyLengths) {
+    const dataModel = { rows: { ['あ'.repeat(length)]: { items: [{}] } } };
+    const model = {
+      version: '1.0' as const,
+      updateDataModel: { surfaceId, path: '/', value: dataModel },
+    };
+    const inline = {
+      ...create,
+      createSurface: { ...create.createSurface, components, dataModel },
+    };
+    for (const [initial, update] of [
+      [[], inline],
+      [[create, nodes], model],
+      [[create, model], nodes],
+    ] as const) {
+      const native = new A2uiSnapshot();
+      const { state, snapshots } = setup();
+      const replay = () => {
+        const payload = state.renderPayload(prefix);
+        try {
+          return [...payload.messages];
+        } finally {
+          payload.release();
+        }
+      };
+      for (const message of initial) {
+        native.apply(message);
+        state.apply(message);
+      }
+      const before = replay();
+      const bytes = state.byteSize;
+      const reserved = snapshots.usedBytes;
+      if (accepted) {
+        native.apply(update);
+        state.apply(update);
+        assert.deepEqual(
+          replay(),
+          JSON.parse(
+            JSON.stringify(native.messages(), (key, value) =>
+              key === 'surfaceId' ? prefix + value : value,
+            ),
+          ),
+        );
+      } else {
+        assert.throws(() => native.apply(update), /resolved template path/);
+        assert.throws(() => state.apply(update), { code: 'ProtocolError' });
+        assert.deepEqual(replay(), before);
+        assert.equal(state.byteSize, bytes);
+        assert.equal(snapshots.usedBytes, reserved);
+      }
+      state.dispose();
+      assert.equal(snapshots.usedBytes, 0);
+    }
+  }
 });

@@ -74,12 +74,14 @@ async function runtimeDir(
 
 function connectClient(socketPath: string): {
   socket: Socket;
+  reader: ReturnType<typeof createInterface>;
   next: () => Promise<JsonObject>;
 } {
   const socket = createConnection(socketPath);
   const pending: JsonObject[] = [];
   const waiters: Array<(message: JsonObject) => void> = [];
-  createInterface({ input: socket, crlfDelay: Infinity }).on('line', (line) => {
+  const reader = createInterface({ input: socket, crlfDelay: Infinity });
+  reader.on('line', (line) => {
     if (!line.trim()) return;
     const message = JSON.parse(line) as JsonObject;
     if (message.omochi === 'resources/1') return;
@@ -89,6 +91,7 @@ function connectClient(socketPath: string): {
   });
   return {
     socket,
+    reader,
     next: () => {
       const message = pending.shift();
       return message
@@ -313,3 +316,81 @@ function socketPath(transport: LocalServerTransport): string {
   assert.ok(endpoint?.kind === 'unix');
   return endpoint.path;
 }
+
+test('queued and unread actions expire at surface recreation', async (t) => {
+  const transport = new LocalServerTransport({
+    serviceId: 'app',
+    runtimeDir: await runtimeDir(t),
+  });
+  t.after(() => transport.close());
+  await transport.ready;
+  const { socket, reader, next } = connectClient(socketPath(transport));
+  t.after(() => {
+    socket.destroy();
+  });
+  const send = (name: string) =>
+    socket.write(JSON.stringify(action(name)) + '\n');
+  const create = {
+    version: '1.0' as const,
+    createSurface: {
+      surfaceId: 'main',
+      catalogId: 'test',
+      components: [{ id: 'go', component: 'Button' }],
+    },
+  };
+  const action = (name: string) => ({
+    version: '1.0',
+    action: {
+      surfaceId: 'main',
+      name,
+      sourceComponentId: 'go',
+      timestamp: '2026-12-17T00:00:00Z',
+      context: {},
+    },
+  });
+  const sibling = {
+    version: '1.0' as const,
+    createSurface: { surfaceId: 'other', catalogId: 'test' },
+  };
+  const deletion = {
+    version: '1.0' as const,
+    deleteSurface: { surfaceId: 'main' },
+  };
+  await transport.send(sibling);
+  assert.deepEqual(await next(), sibling);
+  await transport.send(deletion); // The first create must not require a reconnect.
+  await transport.send(create);
+  assert.deepEqual(await next(), create);
+  const iterator = transport[Symbol.asyncIterator]();
+  send('first');
+  send('expired');
+  while (transport['received'].length < 2) await Bun.sleep(1);
+  assert.deepEqual((await iterator.next()).value, action('first'));
+  const closed = new Promise<void>((resolve) =>
+    socket.once('close', () => resolve()),
+  );
+  // Closing with unread bytes may reset the socket instead of returning EOF.
+  // Readline forwards the same input error to its own listeners.
+  const expectReset = (error: NodeJS.ErrnoException) => {
+    assert.equal(error.code, 'ECONNRESET');
+  };
+  socket.once('error', expectReset);
+  reader.once('error', expectReset);
+  send('unread');
+  await transport.send(deletion);
+  await transport.send(create);
+  await closed;
+
+  const fresh = connectClient(socketPath(transport));
+  t.after(() => {
+    fresh.socket.destroy();
+  });
+  assert.deepEqual(await fresh.next(), sibling);
+  assert.deepEqual((await fresh.next()).createSurface, {
+    surfaceId: 'main',
+    catalogId: 'test',
+  });
+  await fresh.next();
+  fresh.socket.write(JSON.stringify(action('fresh')) + '\n');
+  assert.deepEqual((await iterator.next()).value, action('fresh'));
+});

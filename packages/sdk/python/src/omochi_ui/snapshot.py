@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterator
-from datetime import date
 from graphlib import TopologicalSorter
 from typing import Any
 
@@ -22,6 +21,9 @@ from .v1 import (
     _non_condition_call,
     _operand_args,
     _Path,
+    _valid_calendar_date,
+    _valid_clock_time,
+    _valid_date_time,
     _valid_pattern,
     _wire_expression,
     valid_metadata,
@@ -280,23 +282,10 @@ def _child_id(value: Any) -> bool:
 def _valid_clock_bound(value: Any) -> bool:
     if not isinstance(value, str):
         return _basic_expression(value, "string")
-    if re.match(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
-        try:
-            date.fromisoformat(value[:10])
-        except ValueError:
-            return False
-        if len(value) == 10:
-            return True
-        if value[10] not in "Tt ":
-            return False
-        value = value[11:]
     return (
-        re.fullmatch(
-            r"(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:[Zz]|[+-](?:[01]\d|2[0-3]):[0-5]\d)",
-            value,
-            re.ASCII,
-        )
-        is not None
+        _valid_calendar_date(value)
+        or _valid_clock_time(value)
+        or _valid_date_time(value, "Tt ")
     )
 
 
@@ -520,10 +509,18 @@ def validate_message_surface_id(message: dict[str, Any]) -> None:
                 raise ValueError("Surface ID must be a nonempty string")
 
 
-def _pointer_parts(path: str) -> list[str]:
-    if not path.startswith("/"):
+def _pointer_parts(path: str, *, relative: bool = False) -> list[str]:
+    if path.startswith("/"):
+        path = path[1:]
+    elif not relative:
         raise ValueError(f"data model path must start with '/': {path!r}")
-    return [part.replace("~1", "/").replace("~0", "~") for part in path[1:].split("/")]
+    return [part.replace("~1", "/").replace("~0", "~") for part in path.split("/")]
+
+
+def _bounded_parts(parts: list[str]) -> list[str]:
+    if len(parts) > 127 or any(len(part.encode()) > 1024 for part in parts):
+        raise ValueError("path limit exceeded")
+    return parts
 
 
 def _is_container(value: Any) -> bool:
@@ -552,9 +549,7 @@ def _update_at_pointer(
     if path in ("", "/"):
         return _clone(value) if present else _MISSING
 
-    parts = _pointer_parts(path)
-    if len(parts) > 127 or any(len(part.encode()) > 1024 for part in parts):
-        raise ValueError("path limit exceeded")
+    parts = _bounded_parts(_pointer_parts(path))
     budget = 100000
 
     def index_of(key: str) -> int:
@@ -775,7 +770,7 @@ def _valid_binding_segment(part: str) -> bool:
 def _check_binding_path(path: str) -> list[str]:
     if len(path.encode()) > 8192:
         raise ValueError("invalid data binding path")
-    parts = [part for part in _pointer_parts("/" + path.lstrip("/")) if part]
+    parts = [part for part in _pointer_parts(path, relative=True) if part]
     if len(parts) > 127 or not all(map(_valid_binding_segment, parts)):
         raise ValueError("invalid data binding path")
     return parts
@@ -996,7 +991,8 @@ def _validate_template_data_updates(
 def _template_updates_commute(data: Any, left: str, right: str) -> bool:
     if "/" in (left, right):
         return False
-    left_parts, right_parts = _pointer_parts(left), _pointer_parts(right)
+    left_parts = [part for part in _pointer_parts(left) if part]
+    right_parts = [part for part in _pointer_parts(right) if part]
     for at, (a, b) in enumerate(zip(left_parts, right_parts)):
         if a != b:
             return isinstance(_read_template_model(data, left_parts[:at]), dict)
@@ -1221,6 +1217,12 @@ class A2uiSnapshot:
 
     def __init__(self) -> None:
         self._surfaces: dict[str, _SurfaceSnapshot] = {}
+
+    def has_component(self, surface_id: str, source: str) -> bool:
+        return source in self._surface(surface_id).components
+
+    def catalog(self, surface_id: str) -> str:
+        return self._surface(surface_id).create["createSurface"]["catalogId"]
 
     def version(self, surface_id: str) -> str | None:
         surface = self._surfaces.get(surface_id)

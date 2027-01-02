@@ -170,3 +170,57 @@ test('raw form metadata is retained by validation and JSON-like missing drafts a
     { code: 'ProtocolError' },
   );
 });
+
+test('accepts 1.0 surfaces and client actions while rejecting malformed envelopes', () => {
+  const read = (name: string) =>
+    JSON.parse(
+      readFileSync(
+        new URL(
+          '../../../spec/fixtures/a2ui-v1/' + name + '.json',
+          import.meta.url,
+        ),
+        'utf8',
+      ),
+    );
+  for (const message of read('snapshot').messages)
+    assert.deepEqual(validateServerMessage(message), message);
+  for (const message of read('invalid').schema)
+    assert.throws(() => validateServerMessage(message));
+  const [action] = read('actions');
+  for (const invalid of read('invalid').inbound)
+    assert.throws(() => validateClientMessage(invalid));
+  assert.deepEqual(validateClientMessage(action), action);
+  assert.throws(() =>
+    validateClientMessage({
+      ...action,
+      action: { ...action.action, unknown: 1 },
+    }),
+  );
+  assert.throws(() => validateClientMessage({ ...action, type: 'invoke' }));
+});
+
+test('1.0 service frames count nonempty keys and bound the original pointer', () => {
+  const frame = (path: string) => ({
+    kind: 'message',
+    message: {
+      version: '1.0',
+      updateDataModel: { surfaceId: 'main', path, value: 42 },
+    },
+  });
+  for (const path of [
+    '/'.repeat(129) + 'x',
+    '//x'.repeat(127),
+    '/'.repeat(8191) + 'x',
+    '//' + '~1'.repeat(1024),
+  ])
+    assert.deepEqual(parseServiceFrame(frame(path)), frame(path));
+  for (const path of [
+    '//x'.repeat(128),
+    '/'.repeat(8192) + 'x',
+    '//' + 'é'.repeat(513),
+    '/'.repeat(129) + 'constructor',
+  ])
+    assert.throws(() => parseServiceFrame(frame(path)), {
+      code: 'ProtocolError',
+    });
+});

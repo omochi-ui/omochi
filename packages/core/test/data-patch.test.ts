@@ -1,8 +1,72 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from '../src/testing.js';
 import { planDataPatch } from '../src/data-patch.js';
 import { jsonBytes } from '../src/json-size.js';
 import { A2uiSnapshot } from '../src/a2ui-snapshot.js';
+
+test('1.0 direct patches and snapshots use the same replay depth and sparse allocation limits', () => {
+  const fixture = JSON.parse(
+    readFileSync(
+      new URL('../../../spec/fixtures/a2ui-v1/snapshot.json', import.meta.url),
+      'utf8',
+    ),
+  );
+  for (const { root, path, accepted } of [
+    { root: {}, path: '/a'.repeat(124), accepted: true },
+    { root: {}, path: '/a'.repeat(125), accepted: false },
+    ...fixture.sparsePatches,
+  ]) {
+    const snapshot = new A2uiSnapshot();
+    snapshot.apply({
+      version: '1.0',
+      createSurface: { surfaceId: 's', catalogId: 'test', dataModel: root },
+    });
+    const plan = () => planDataPatch(root, path, true, 5, true);
+    const apply = () =>
+      snapshot.apply({
+        version: '1.0',
+        updateDataModel: { surfaceId: 's', path, value: 5 },
+      });
+    if (accepted) {
+      apply();
+      const last = snapshot.messages().at(-1)!;
+      assert.ok('updateDataModel' in last);
+      assert.deepEqual(plan().materialize(), last.updateDataModel.value);
+    } else {
+      const before = snapshot.messages();
+      assert.throws(apply);
+      assert.throws(plan, { code: 'ProtocolError' });
+      assert.deepEqual(snapshot.messages(), before);
+    }
+  }
+});
+
+test('1.0 checks deletion depth even when the path has no parent', () => {
+  const snapshot = new A2uiSnapshot();
+  snapshot.apply({
+    version: '1.0',
+    createSurface: { surfaceId: 's', catalogId: 'test', dataModel: {} },
+  });
+  const before = snapshot.messages();
+  for (const depth of [125, 126, 127, 128]) {
+    const path = '/a'.repeat(depth);
+    const plan = () => planDataPatch({}, path, false, null, true);
+    const apply = () =>
+      snapshot.apply({
+        version: '1.0',
+        updateDataModel: { surfaceId: 's', path, value: null },
+      });
+    if (depth <= 127) {
+      apply();
+      assert.deepEqual(plan().materialize(), {});
+    } else {
+      assert.throws(plan, { code: 'ProtocolError' });
+      assert.throws(apply);
+    }
+    assert.deepEqual(snapshot.messages(), before);
+  }
+});
 
 test('pointer patches match native snapshot semantics including holes and empty segments', () => {
   const fixtures: [unknown, string, boolean, unknown][] = [

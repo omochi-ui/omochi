@@ -3,13 +3,11 @@ import {
   basicCallKind,
   basicArgumentRole,
   isNonConditionCall,
-  validMetadata,
   validCheckPattern,
   validIndex,
 } from '@omochi-ui/core/browser';
-import type { WireSites } from './catalog.js';
-import { DeclarationError, ProtocolError } from './errors.js';
-import { BASIC_CATALOG, checkResultHints } from './catalog.js';
+import { BASIC_CATALOG, checkResultHints, type WireSites } from './catalog.js';
+import { DeclarationError } from './errors.js';
 import { buttonContexts } from './expression.js';
 import type { JsonObject, JsonValue, NodeIR } from './types.js';
 
@@ -684,70 +682,6 @@ function dynamicValue(v: JsonValue | undefined) {
     record(v) &&
     (typeof v['@path'] === 'string' || typeof v['@call'] === 'string')
   );
-}
-export function validateClient(
-  message: JsonObject,
-  views: ReadonlyMap<string, unknown>,
-  catalog: string,
-): void {
-  const invalid = () => new ProtocolError('invalid A2UI 1.0 client message');
-  const payload = message.action ?? message.error;
-  if (
-    Object.keys(message).length !== 2 ||
-    !payload ||
-    typeof payload !== 'object' ||
-    Array.isArray(payload) ||
-    typeof payload.surfaceId !== 'string'
-  )
-    throw invalid();
-  if (Object.hasOwn(message, 'error')) {
-    if (
-      typeof payload.code !== 'string' ||
-      typeof payload.message !== 'string' ||
-      'functionCallId' in payload
-    )
-      throw invalid();
-    if (
-      ['VALIDATION_FAILED', 'UNALLOWED_PARENT', 'UNALLOWED_CHILD'].includes(
-        payload.code,
-      ) &&
-      (typeof payload.path !== 'string' || Object.keys(payload).length !== 4)
-    )
-      throw invalid();
-    return;
-  }
-  if (
-    !views.has(payload.surfaceId) ||
-    ['name', 'sourceComponentId', 'timestamp'].some(
-      (key) => typeof payload[key] !== 'string',
-    ) ||
-    !payload.context ||
-    typeof payload.context !== 'object' ||
-    Array.isArray(payload.context)
-  )
-    throw invalid();
-  if (
-    Object.keys(payload).some(
-      (key) =>
-        ![
-          'name',
-          'surfaceId',
-          'sourceComponentId',
-          'timestamp',
-          'context',
-          'userMessage',
-          'catalogId',
-          'metadata',
-        ].includes(key),
-    )
-  )
-    throw invalid();
-  if (
-    ('metadata' in payload && !validMetadata(payload.metadata)) ||
-    ('catalogId' in payload && payload.catalogId !== catalog) ||
-    ('userMessage' in payload && typeof payload.userMessage !== 'string')
-  )
-    throw invalid();
 }
 
 export function validateInputLiteral(component: string, value: unknown) {

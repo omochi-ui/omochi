@@ -11,9 +11,11 @@ import {
   routeClientMessage,
   splitRouteId,
   validateClientMessage,
-  type A2uiMessage,
+  type A2uiMessage as LegacyMessage,
+  type V1Message,
   type ApplyResult,
   type ClientMessage,
+  type ParsedSurfaceMessage,
   type GatewayService,
   type LiveEvent,
   type LiveSession,
@@ -44,6 +46,7 @@ import {
 } from './scopes.js';
 import { PngResources } from './resource.js';
 
+type A2uiMessage = LegacyMessage | V1Message;
 export interface GatewayRecord {
   nodeId: string;
   name: string;
@@ -496,6 +499,10 @@ class BrowserSession implements LiveSession {
       if (
         !routed ||
         routed.channelId !== run.actor.key ||
+        !run.snapshot?.acceptsClient(
+          scoped.lease.surfaceId.slice(run.actor.key.length + 1),
+          validated,
+        ) ||
         surfaceIdForClient(validated) !== scoped.lease.surfaceId
       )
         throw new SessionFault('ScopeExpired');
@@ -1040,8 +1047,21 @@ class BrowserSession implements LiveSession {
       this.scheduleRender();
     });
   }
-  private enqueue(run: ServiceRun, message: A2uiMessage, bytes: number): void {
+  private enqueue(
+    run: ServiceRun,
+    message: ParsedSurfaceMessage,
+    bytes: number,
+  ): void {
     if (!this.active(run)) throw cancelled();
+    // Keep validation on the snapshot path even for an absent delete.
+    // It consumes neither a render slot nor a delivery reservation.
+    if (
+      'deleteSurface' in message &&
+      run.snapshot!.version(surfaceId(message)) === undefined
+    ) {
+      run.snapshot!.apply(message);
+      return;
+    }
     if (
       this.renderCount >= LIMITS.renderQueueCount ||
       bytes > this.renderBytes.availableBytes

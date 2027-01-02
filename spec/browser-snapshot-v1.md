@@ -118,7 +118,12 @@ For each apply:
 
 1. Validate operation ordering, IDs, path and JSON tree restrictions without
    modifying current state. Decode JSON-pointer escapes as in core. Check
-   depth<=128 and combined numeric path indices<=100000 before array expansion.
+   JSON depth before array expansion. A2UI 1.0 permits 124 nested data
+   containers after reserving three levels for the service frame, message
+   and body. Every array index must be at most 10,000. Sum only the new
+   null placeholders, `max(0, index - length)` per array, up to 100,000
+   per patch. Numeric object keys do not count. In v0.9 the combined numeric
+   path indices must not exceed 100,000.
 2. Build a virtual candidate descriptor, not a copied candidate. It references
    the old immutable state plus the bounded input and edit path. Traversal visits
    existing entries with a replacement/deletion overlay. Component overlays keep

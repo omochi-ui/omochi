@@ -289,14 +289,41 @@ async fn get_surface_returns_full_snapshot_after_render() {
     );
 }
 
+fn v1_basic() -> Value {
+    serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap()
+}
+
 #[tokio::test]
 async fn v1_actions() {
-    let basic: Value =
-        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let basic = v1_basic();
     let actions: Vec<Value> = serde_json::from_str(include_str!(
         "../../../../spec/fixtures/a2ui-v1/actions.json"
     ))
     .unwrap();
+    let mut invalid = actions[0].clone();
+    invalid["action"]["sourceComponentId"] = json!("missing");
+    let mut direct = runtime_for(omochi_ui::WireVersion::V1).unwrap();
+    assert!(matches!(
+        direct.handle(invalid.clone()).await,
+        Err(Error::Protocol(_))
+    ));
+    assert_eq!(direct.read(|s| s.temperature).await, 50.0);
+    let first = direct.handle(actions[0].clone()).await.unwrap();
+    assert!(first[0].get("createSurface").is_some());
+    assert_eq!(direct.read(|s| s.temperature).await, 75.0);
+    assert!(matches!(
+        direct.handle(invalid.clone()).await,
+        Err(Error::Protocol(_))
+    ));
+    assert_eq!(direct.app_revision(), 1);
+    let mut receiving = runtime_for(omochi_ui::WireVersion::V1).unwrap();
+    assert!(matches!(
+        receiving
+            .start_with(messages_transport(vec![invalid], Arc::default()))
+            .await,
+        Err(Error::Protocol(_))
+    ));
+    assert_eq!(receiving.read(|s| s.temperature).await, 50.0);
     let mut runtime = runtime_for(omochi_ui::WireVersion::V1).unwrap();
     assert_eq!(
         Value::Array(runtime.surface("main").await.unwrap()),
@@ -321,4 +348,68 @@ async fn v1_actions() {
         .cloned()
         .collect();
     assert_eq!(&sent.lock().unwrap()[1..], expected);
+}
+
+#[tokio::test]
+async fn queued_clicks_are_stale_only_in_receive_loop() {
+    for replace in ["removed", "reassigned", "text"] {
+        stale_click(replace).await;
+    }
+}
+async fn stale_click(replace: &'static str) {
+    let mut app = App::new(Vec::<String>::new()).with_version(omochi_ui::WireVersion::V1);
+    let hit = app
+        .action::<String, _, _>("hit", |input, ctx| async move {
+            ctx.update(move |calls| calls.push(input)).await
+        })
+        .unwrap();
+    let cancel = app
+        .action::<String, _, _>("cancel", |_, _| async {
+            panic!("stale click was redirected")
+        })
+        .unwrap();
+    for id in ["main", "sibling"] {
+        let cancel = cancel.clone();
+        let hit = hit.clone();
+        app.surface(id, move |ui, calls| {
+            ui.add(Text::new("Ready").key("title"))?;
+            if id == "sibling" || calls.is_empty() {
+                ui.add(
+                    Button::new("Hit")
+                        .key("go")
+                        .on_press(hit.call(id.to_owned())?),
+                )?;
+            } else if replace == "text" {
+                ui.add(Text::new("Done").key("go"))?;
+            } else if replace == "reassigned" {
+                ui.add(
+                    Button::new("Cancel")
+                        .key("go")
+                        .on_press(cancel.call(id.to_owned())?),
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
+    let [main, sibling]: [Value; 2] =
+        serde_json::from_value(v1_basic()["queuedClicks"].take()).unwrap();
+    let mut runtime = app.build();
+    let mut unknown = main.clone();
+    unknown["action"]["name"] = json!("unknown");
+    runtime
+        .start_with(messages_transport(
+            vec![unknown, main.clone(), main.clone(), sibling],
+            Arc::default(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        runtime.read(|calls| calls.clone()).await,
+        ["main", "sibling"]
+    );
+    assert!(matches!(
+        runtime.handle(main).await,
+        Err(Error::Protocol(_))
+    ));
 }

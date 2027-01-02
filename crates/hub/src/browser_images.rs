@@ -1,6 +1,12 @@
 //! Opt-in browser image transport. Only the WS adapter can issue a fetch reference.
 //! References are one-use, short-lived and bound to the exact rendering subscription.
-use crate::{Hub, capacity::CapacityError, dashboards::ApiError, scoped::SurfaceHandle};
+use crate::{
+    Hub,
+    capacity::CapacityError,
+    dashboards::ApiError,
+    http::{MAX_HANDLE_BYTES, MAX_HANDLES, browser_action},
+    scoped::SurfaceHandle,
+};
 use axum::{
     Extension,
     body::Body,
@@ -25,8 +31,6 @@ const TTL: Duration = Duration::from_secs(60);
 const MAX_REFERENCES: usize = 512;
 const MAX_OWNER_REFERENCES: usize = 64;
 const MAX_REFERENCE_BYTES: usize = 4 * 1024 * 1024;
-const MAX_HANDLES: usize = 4096;
-const MAX_HANDLE_BYTES: usize = 8 * 1024 * 1024;
 
 struct Reference {
     owner: String,
@@ -225,6 +229,9 @@ pub(crate) async fn browser(socket: WebSocket, hub: Hub, references: References)
         return;
     }
     let mut handles: BTreeMap<String, (String, SurfaceHandle)> = BTreeMap::new();
+    // A new handle becomes an action target only once the browser has
+    // acknowledged applying the batch that introduced it.
+    let mut pending_surface: Option<String> = None;
     let mut waiting = None;
     let mut deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     let code = loop {
@@ -241,13 +248,17 @@ pub(crate) async fn browser(socket: WebSocket, hub: Hub, references: References)
                 };
                 let Ok(value) = serde_json::from_str::<Value>(&text) else { break 1002 };
                 if value["omochi"] != "images/1" {
-                    if hub.action(value).await.is_err() { break 1002 }
+                    let Some(id) = value.get("action").or_else(|| value.get("error")).and_then(|v| v["surfaceId"].as_str()) else { break 1002 };
+                    let handle = handles.get(id).filter(|_| pending_surface.as_deref() != Some(id))
+                        .map(|(_, handle)| handle);
+                    if let Err(code) = browser_action(value, handle).await { break code }
                     continue;
                 }
                 match value["kind"].as_str() {
                     Some("ack") => {
                         let Some(sequence) = value["sequence"].as_u64() else { break 1002 };
                         if waiting != Some(sequence) || subscription.acknowledge(sequence).is_err() { break 1002 }
+                        pending_surface = None;
                         waiting = None;
                     }
                     Some("release") => {
@@ -281,6 +292,7 @@ pub(crate) async fn browser(socket: WebSocket, hub: Hub, references: References)
                     let surface = handle.surface_id();
                     if !handles.contains_key(surface) {
                         if handles.len() >= MAX_HANDLES || handles.keys().map(String::len).sum::<usize>() + surface.len() > MAX_HANDLE_BYTES { break 1009 }
+                        pending_surface = Some(surface.to_owned());
                         handles.insert(surface.into(), (uuid::Uuid::new_v4().simple().to_string(), handle.clone()));
                     }
                     handles.get(surface).map(|(token, _)| token.clone())
@@ -350,6 +362,17 @@ mod tests {
         tokio::task::JoinHandle<anyhow::Result<()>>,
         tempfile::TempDir,
     ) {
+        connect_ws(hub, true).await
+    }
+
+    async fn connect_ws(
+        hub: &Hub,
+        images: bool,
+    ) -> (
+        Socket,
+        tokio::task::JoinHandle<anyhow::Result<()>>,
+        tempfile::TempDir,
+    ) {
         let root = tempfile::tempdir().unwrap();
         let (address, server) = serve(
             HttpState {
@@ -363,11 +386,13 @@ mod tests {
         )
         .await
         .unwrap();
-        let (mut socket, _) =
-            tokio_tungstenite::connect_async(format!("ws://{address}/ws?images=1"))
-                .await
-                .unwrap();
-        assert_eq!(recv(&mut socket).await["kind"], "hello");
+        let query = if images { "?images=1" } else { "" };
+        let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{address}/ws{query}"))
+            .await
+            .unwrap();
+        if images {
+            assert_eq!(recv(&mut socket).await["kind"], "hello");
+        }
         (socket, server, root)
     }
 
@@ -477,6 +502,180 @@ mod tests {
         }
         socket.close(None).await.unwrap();
         hub.shutdown();
+        server.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn malformed_action_is_rejected_even_without_a_live_generation() {
+        for version in ["v0.9", "1.0"] {
+            let hub = Hub::new();
+            let (mut socket, server, _root) = connect_browser(&hub).await;
+            assert_eq!(recv(&mut socket).await["snapshotEnd"], true);
+            send(
+                &mut socket,
+                json!({"version":version,"action":{"surfaceId":"deleted"}}),
+            )
+            .await;
+            assert_close(&mut socket, 1002).await;
+            hub.shutdown();
+            server.await.unwrap().unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn plain_ws_renews_before_delivering_a_reused_surface_id() {
+        let (sdk, bridge) = tokio::io::duplex(65536);
+        let (input, output) = tokio::io::split(bridge);
+        let (hub, backend) = Hub::attach_stdio(input, output);
+        let (input, output) = tokio::io::split(sdk);
+        let mut input = FramedRead::new(input, LinesCodec::new());
+        let mut output = FramedWrite::new(output, LinesCodec::new());
+        let mut updates = hub.subscribe().await.events;
+        let create = json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test","components":[{"id":"go","component":"Button"}]}});
+        let action = |name: &str| json!({"version":"1.0","action":{"surfaceId":"main","sourceComponentId":"go","name":name,"timestamp":"2026-12-17T00:00:00Z","context":{}}});
+        output.send(create.to_string()).await.unwrap();
+        updates.recv().await.unwrap();
+        let (mut socket, server, _root) = connect_ws(&hub, false).await;
+        assert_eq!(
+            recv(&mut socket).await["createSurface"]["surfaceId"],
+            "main"
+        );
+        let delete = json!({"version":"1.0","deleteSurface":{"surfaceId":"main"}});
+        output.send(delete.to_string()).await.unwrap();
+        updates.recv().await.unwrap();
+        while recv(&mut socket).await != delete {}
+        // The old connection must never be allowed to act on the new generation.
+        output.send(create.to_string()).await.unwrap();
+        updates.recv().await.unwrap();
+        send(&mut socket, action("stale")).await;
+        assert_close(&mut socket, 1012).await;
+        let (mut fresh, second, _root2) = connect_ws(&hub, false).await;
+        assert_eq!(recv(&mut fresh).await["createSurface"]["surfaceId"], "main");
+        send(&mut fresh, action("current")).await;
+        let line = tokio::time::timeout(Duration::from_secs(3), input.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&line).unwrap(),
+            action("current")
+        );
+        fresh.close(None).await.unwrap();
+        hub.shutdown();
+        backend.await.unwrap().unwrap();
+        server.await.unwrap().unwrap();
+        second.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn absent_deletes_do_not_overflow_a_stalled_stdio_subscription() {
+        let (sdk, input) = tokio::io::duplex(65536);
+        let (hub, backend) = Hub::attach_stdio(input, tokio::io::sink());
+        let mut output = FramedWrite::new(sdk, LinesCodec::new());
+        let mut events = hub.subscribe().await.events;
+        output
+            .send(
+                json!({"version":"1.0","createSurface":{"surfaceId":"B","catalogId":"test"}})
+                    .to_string(),
+            )
+            .await
+            .unwrap();
+        events.recv().await.unwrap();
+        let (mut socket, server, _root) = connect_browser(&hub).await;
+        let mut batch = recv(&mut socket).await;
+        for _ in 0..33 {
+            output
+                .send(json!({"version":"1.0","deleteSurface":{"surfaceId":"A"}}).to_string())
+                .await
+                .unwrap();
+        }
+        let update = json!({"version":"1.0","updateDataModel":{"surfaceId":"B","path":"/status","value":"ready"}});
+        output.send(update.to_string()).await.unwrap();
+        assert_eq!(*events.recv().await.unwrap(), update);
+        loop {
+            send(
+                &mut socket,
+                json!({"omochi":"images/1","kind":"ack","sequence":batch["sequence"]}),
+            )
+            .await;
+            batch = recv(&mut socket).await;
+            if batch["message"] == update {
+                break;
+            }
+        }
+        socket.close(None).await.unwrap();
+        hub.shutdown();
+        backend.await.unwrap().unwrap();
+        server.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn browser_and_stdio_actions_cannot_follow_a_reused_id() {
+        let (sdk, bridge) = tokio::io::duplex(65536);
+        let (input, output) = tokio::io::split(bridge);
+        let (hub, backend) = Hub::attach_stdio(input, output);
+        let (input, output) = tokio::io::split(sdk);
+        let mut input = FramedRead::new(input, LinesCodec::new());
+        let mut output = FramedWrite::new(output, LinesCodec::new());
+        let mut updates = hub.subscribe().await.events;
+        let create = json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test","components":[{"id":"go","component":"Button"}]}});
+        let action = |name: &str| json!({"version":"1.0","action":{"surfaceId":"main","sourceComponentId":"go","name":name,"timestamp":"2026-12-17T00:00:00Z","context":{}}});
+        output.send(create.to_string()).await.unwrap();
+        updates.recv().await.unwrap();
+        let (mut socket, server, _root) = connect_browser(&hub).await;
+        let mut batch = recv(&mut socket).await;
+        // Stall the first ACK while the service replaces the same Surface.
+        for update in [
+            json!({"version":"1.0","deleteSurface":{"surfaceId":"main"}}),
+            create,
+        ] {
+            output.send(update.to_string()).await.unwrap();
+            updates.recv().await.unwrap();
+        }
+        send(&mut socket, action("stale")).await;
+        loop {
+            send(
+                &mut socket,
+                json!({"omochi":"images/1","kind":"ack","sequence":batch["sequence"]}),
+            )
+            .await;
+            batch = recv(&mut socket).await;
+            if batch["message"].get("createSurface").is_some() {
+                break;
+            }
+        }
+        send(&mut socket, action("before-ack")).await;
+        send(
+            &mut socket,
+            json!({"omochi":"images/1","kind":"ack","sequence":batch["sequence"]}),
+        )
+        .await;
+        send(&mut socket, action("current")).await;
+        let read = async |input: &mut FramedRead<_, LinesCodec>| {
+            let line = tokio::time::timeout(Duration::from_secs(3), input.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            serde_json::from_str::<Value>(&line).unwrap()
+        };
+        assert_eq!(read(&mut input).await, action("current"));
+        // On the current-thread runtime the writer cannot poll between the
+        // enqueue and the uncontended state update simulating a replacement.
+        hub.action(action("queued")).await.unwrap();
+        {
+            let mut state = hub.standalone.as_ref().unwrap().state.try_lock().unwrap();
+            let scope = state.scopes.get_mut("main").unwrap();
+            scope.stop.cancel();
+            scope.stop = CancellationToken::new();
+            scope.generation += 1;
+        }
+        hub.action(action("after")).await.unwrap();
+        assert_eq!(read(&mut input).await, action("after"));
+        socket.close(None).await.unwrap();
+        hub.shutdown();
+        backend.await.unwrap().unwrap();
         server.await.unwrap().unwrap();
     }
 

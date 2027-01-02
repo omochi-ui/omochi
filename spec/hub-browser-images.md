@@ -2,7 +2,9 @@
 
 The Rust Hub supports opt-in `images/1` on `/ws?images=1` (also `/?images=1` for a stdio preview). The renderer requests this version. A server without the extension keeps the legacy image behavior; it is outside the new image policy. There is no per-image fallback once the server announces the extension.
 
-The new transport uses the common `SurfaceHandle::image` resolver for Image components and Markdown images in Text. Service icons are currently not rendered. Video, audio, custom catalogs, application assets and explicitly opened links are separate paths. Browser actions continue to use the existing route-based API; image handles do not upgrade their guarantees. Existing `/ws` messages, dashboard APIs and `/resources` GET/HEAD, Range and ETag behavior are unchanged.
+The new transport uses the common `SurfaceHandle::image` resolver for Image components and Markdown images in Text. Service icons are currently not rendered. Video, audio, custom catalogs, application assets and explicitly opened links are separate paths. Browser actions keep the existing route-based wire API. The adapter dispatches them through the Surface handle acknowledged on this connection. It drops actions for expired or not yet acknowledged generations. Existing `/ws` messages, dashboard APIs and `/resources` GET/HEAD, Range and ETag behavior are unchanged.
+
+Plain `/ws` has no application acknowledgement. Each connection binds a Surface ID to its first delivered generation. Before sending a second creation with the same ID, the Hub closes the connection with 1012. Reconnect for a fresh snapshot and discard pending actions. The connection also renews before its retained IDs (including deleted IDs) exceed 4096 entries or 8 MiB.
 
 ## Subscription
 

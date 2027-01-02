@@ -145,7 +145,11 @@ export function createA2uiSession(source: LiveSession): RendererSession {
       if (event.kind === 'remove') retract(event.service);
       else if (event.kind === 'commit') {
         const previous = services.get(event.service) ?? new Set<string>();
-        const attempted = event.messages
+        const messages = event.messages.map((message) => {
+          if (message.version === '1.0') throw new SessionFault('RenderError');
+          return message;
+        });
+        const attempted = messages
           .filter(
             (
               message,
@@ -158,11 +162,12 @@ export function createA2uiSession(source: LiveSession): RendererSession {
         services.set(event.service, new Set([...previous, ...attempted]));
         for (const id of previous) forgetSurface(id);
         for (const lease of event.leases) bind(lease);
-        for (const message of event.messages) checkCatalog(message);
-        renderer.apply(event.messages);
+        for (const message of messages) checkCatalog(message);
+        renderer.apply(messages);
         services.set(event.service, new Set(attempted));
       } else {
         const message = event.message;
+        if (message.version === '1.0') throw new SessionFault('RenderError');
         if (source.imagePolicy === 'sdk-png' && !event.budget)
           throw new SessionFault('RenderError');
         checkCatalog(message);

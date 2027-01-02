@@ -301,20 +301,39 @@ test('start sends a full snapshot even after pre-render and exposes lifecycle', 
   await runtime.waitClosed();
 });
 
-test('1.0 App preserves version across startup, rejects cross-version actions and dispatches typed input', async () => {
-  const read = (file: string) =>
-    JSON.parse(
-      readFileSync(
-        new URL(
-          '../../../../spec/fixtures/a2ui-v1/' + file + '.json',
-          import.meta.url,
-        ),
-        'utf8',
+const readV1 = (file: string) =>
+  JSON.parse(
+    readFileSync(
+      new URL(
+        '../../../../spec/fixtures/a2ui-v1/' + file + '.json',
+        import.meta.url,
       ),
-    );
+      'utf8',
+    ),
+  );
+
+test('1.0 App preserves version across startup, rejects cross-version actions and dispatches typed input', async () => {
   const { runtime, state } = makeRuntime('1.0');
-  const basic = read('basic');
-  const [action] = read('actions');
+  const basic = readV1('basic');
+  const [action] = readV1('actions');
+  const invalid = {
+    ...action,
+    action: { ...action.action, sourceComponentId: 'missing' },
+  };
+  const direct = makeRuntime('1.0');
+  await assert.rejects(direct.runtime.handle(invalid), ProtocolError);
+  assert.equal(direct.state.temperature, 50);
+  const first = await direct.runtime.handle(action);
+  assert.ok(first[0]?.createSurface);
+  assert.equal(direct.state.temperature, 75);
+  await assert.rejects(direct.runtime.handle(invalid), ProtocolError);
+  assert.equal(direct.runtime.appRevision, 1);
+  const receiving = makeRuntime('1.0');
+  await assert.rejects(
+    receiving.runtime.start(messagesTransport([invalid])),
+    ProtocolError,
+  );
+  assert.equal(receiving.state.temperature, 50);
   await assert.rejects(
     runtime.handle({ action: action.action }),
     ProtocolError,
@@ -346,4 +365,96 @@ test('1.0 App preserves version across startup, rejects cross-version actions an
     ...basic.afterActionMessages,
   ]);
   assert.equal(state.temperature, 75);
+});
+
+for (const replace of ['removed', 'reassigned', 'text'])
+  test(`a queued click is stale only in the receive loop (replacement: ${replace})`, async () => {
+    const state = { calls: [] as string[] };
+    const app = new App(state, undefined, undefined, '1.0');
+    const hit = app.action('hit', schema.string(), async (input, context) => {
+      await context.update((state) => {
+        state.calls.push(input);
+      });
+    });
+    const cancel = app.action('cancel', schema.string(), () => {
+      assert.fail('stale click was redirected');
+    });
+    for (const id of ['main', 'sibling'])
+      app.surface(id, (ui, state) => {
+        ui.text('Ready', { key: 'title' });
+        if (id === 'sibling' || !state.calls.length)
+          ui.button('Hit', hit.call(id), { key: 'go' });
+        else if (replace === 'text') ui.text('Done', { key: 'go' });
+        else if (replace === 'reassigned')
+          ui.button('Cancel', cancel.call(id), { key: 'go' });
+      });
+    const [main, sibling] = readV1('basic').queuedClicks;
+    const runtime = app.build();
+    const unknown = { ...main, action: { ...main.action, name: 'unknown' } };
+    await runtime.start(messagesTransport([unknown, main, main, sibling]));
+    assert.deepEqual(state.calls, ['main', 'sibling']);
+    await assert.rejects(runtime.handle(main), ProtocolError);
+  });
+
+test('a queued update cannot consume the first render before hello', async () => {
+  const { runtime } = makeRuntime('1.0');
+  const sent: unknown[] = [];
+  const pending = runtime.update((s) => {
+    s.temperature = 75;
+  });
+  await Promise.resolve();
+  await runtime.start(
+    new CallbackTransport(
+      async (m) => {
+        sent.push(m);
+      },
+      async function* () {
+        yield* [];
+      },
+    ),
+  );
+  await pending;
+  assert.deepEqual(sent[0], { omochi: 'resources/1', kind: 'hello' });
+  assert.ok('createSurface' in (sent[1] as object));
+});
+test('updates during initial publication retain stale click history', async () => {
+  const app = new App({ visible: false }, undefined, undefined, '1.0');
+  const hit = app.action('hit', schema.string(), () => {
+    assert.fail('removed button');
+  });
+  app.surface('main', (ui, state) => {
+    ui.text('Ready', { key: 'title' });
+    if (state.visible) ui.button('Hit', hit.call('main'), { key: 'go' });
+  });
+  const runtime = app.build();
+  let resume!: () => void, published!: () => void, receive!: () => void;
+  const gate = new Promise<void>((resolve) => (resume = resolve)),
+    sending = new Promise<void>((resolve) => (published = resolve)),
+    ready = new Promise<void>((resolve) => (receive = resolve));
+  const started = runtime.start(
+    new CallbackTransport(
+      async (message) => {
+        if ('createSurface' in message) {
+          published();
+          await gate;
+        }
+      },
+      async function* () {
+        await ready;
+        yield readV1('basic').queuedClicks[0];
+      },
+    ),
+  );
+  await sending;
+  const updated = runtime.update((state) => {
+    state.visible = true;
+  });
+  await Promise.resolve();
+  resume();
+  await updated;
+  await runtime.update((state) => {
+    state.visible = false;
+  });
+  receive();
+  await started;
 });

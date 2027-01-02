@@ -20,10 +20,12 @@ export {
   withComponentType,
   ownComponentType,
 } from './surface-message.js';
+export { isV1Client, type V1Client } from './client-frame.js';
 export {
   A2uiSnapshot,
   parseSurfaceMessage,
   validateCatalog,
+  basicCatalog,
   validateBasicTree,
   basicCallKind,
   basicArgumentRole,
@@ -39,5 +41,6 @@ export {
   basicChildren,
   mergePath,
   validateTemplateDataUpdates,
+  type ParsedSurfaceMessage,
   type V1Message,
 } from './a2ui-snapshot.js';

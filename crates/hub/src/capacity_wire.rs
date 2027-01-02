@@ -192,12 +192,34 @@ async fn two_gateway_streams_admit_eight_stably_and_withdraw_only_the_oversized_
             .all(|s| s["detail"] == "service capacity reached")
     );
     let bad = format!("{}~app0", ids[0]);
+    let mut events = hub.subscribe().await.events;
+    // The next event must be the first create, even for a sender that
+    // forwards redundant deletes.
+    updates
+        .send((
+            bad.clone(),
+            Arc::new(json!({"version":"1.0","deleteSurface":{"surfaceId":"absent"}})),
+        ))
+        .unwrap();
     // Six independently valid 3 MiB Surface models exceed one service's 16 MiB
     // retained snapshot. Neither a whole wire frame nor a single model is oversized.
     for index in 0..6 {
         updates.send((bad.clone(),Arc::new(json!({"version":"v0.9","createSurface":{"surfaceId":format!("large{index}"),"catalogId":"test"}})))).unwrap();
         updates.send((bad.clone(),Arc::new(json!({"version":"v0.9","updateDataModel":{"surfaceId":format!("large{index}"),"path":"/","value":"x".repeat(3*1024*1024)}})))).unwrap();
     }
+    // Keep the burst intact. Verify that the first 15 MiB were admitted,
+    // bounding each wait for progress separately from the final withdrawal.
+    for index in 0..5 {
+        let surface = format!("{bad}/large{index}");
+        for kind in ["createSurface", "updateDataModel"] {
+            let message = tokio::time::timeout(Duration::from_secs(10), events.recv())
+                .await
+                .unwrap_or_else(|_| panic!("timed out waiting for {kind} on {surface}"))
+                .unwrap();
+            assert_eq!(message[kind]["surfaceId"], surface);
+        }
+    }
+    drop(events);
     wait_for(&hub, |services| {
         services
             .iter()
@@ -249,4 +271,143 @@ async fn two_gateway_streams_admit_eight_stably_and_withdraw_only_the_oversized_
         fixture.close().await;
     }
     assert!(hub.services().await.is_empty());
+}
+
+// A valid Gateway frame can grow past the /ws limit when the Hub adds its
+// route. A new subscription to this fixture always returns a small snapshot.
+#[cfg(feature = "browser")]
+#[tokio::test]
+async fn plain_hub_retries_only_the_route_that_exceeded_live_or_replay_capacity() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("plain.sock");
+    let node = "a".repeat(64);
+    let route = format!("{node}~app0");
+    let other = format!("{node}~app1");
+    let hub = Hub::new();
+    let (updates, _) = broadcast::channel::<Update>(16);
+    let (actions, _received) = mpsc::channel(4);
+    let opens = Arc::new(Mutex::new(Vec::new()));
+    let fixture = Fixture::start(
+        path.clone(),
+        node.clone(),
+        Duration::ZERO,
+        updates.clone(),
+        actions,
+        opens.clone(),
+    )
+    .await;
+    let client = hub.clone();
+    let attached = tokio::spawn(async move {
+        client
+            .run_until(
+                Connection::Local(omochi_local::LocalEndpoint::Unix { path }),
+                Some(node),
+                true,
+                client.stop.child_token(),
+            )
+            .await
+    });
+    wait_for(&hub, |services| services.len() == 6).await;
+    let mut browser = hub.subscribe_browser().await.unwrap();
+    for case in ["inline", "merged", "images"] {
+        let send = |target: &str, value| {
+            updates.send((target.to_owned(), Arc::new(value))).unwrap();
+        };
+        if case == "images" {
+            // Fits both the Gateway and the routed /ws body. It is the
+            // additional scope of an image subscription that overflows.
+            let update = json!({"version":"1.0","updateDataModel":{
+                "surfaceId":"large","path":"/","value":{"a":"x".repeat(4_194_087)}
+            }});
+            omochi_protocol::session::validate_service_message_frame(&update).unwrap();
+            let routed = routing::prefix(&route, update.clone()).unwrap();
+            assert!(serde_json::to_vec(&routed).unwrap().len() < omochi_protocol::MAX_FRAME_BYTES);
+            send(
+                &route,
+                json!({"version":"1.0","createSurface":{"surfaceId":"large","catalogId":"test"}}),
+            );
+            send(&route, update);
+        } else if case == "inline" {
+            let mut message = json!({"version":"1.0","createSurface":{
+                "surfaceId":"large","catalogId":"test",
+                "components":[{"id":"root","component":"Text","text":"x".repeat(2 * 1024 * 1024)}],
+                "dataModel":{"text":""}
+            }});
+            let frame = ServiceFrame::Message {
+                message: message.clone(),
+            };
+            let available =
+                omochi_protocol::MAX_FRAME_BYTES - serde_json::to_vec(&frame).unwrap().len();
+            message["createSurface"]["dataModel"]["text"] = "x".repeat(available).into();
+            omochi_protocol::session::validate_service_message_frame(&message).unwrap();
+            send(&route, message);
+        } else {
+            send(
+                &route,
+                json!({"version":"1.0","createSurface":{"surfaceId":"large","catalogId":"test"}}),
+            );
+            for path in ["/a", "/b"] {
+                send(
+                    &route,
+                    json!({"version":"1.0","updateDataModel":{
+                        "surfaceId":"large","path":path,"value":"x".repeat(2_097_088)
+                    }}),
+                );
+            }
+        }
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let mut retracted = false;
+            let mut recovered = false;
+            let mut sibling_received = false;
+            while !recovered || !sibling_received {
+                let batch = if case == "images" {
+                    browser.next_batch().await.unwrap()
+                } else {
+                    browser.next_plain_frame().await.unwrap()
+                };
+                browser.acknowledge(batch.sequence).unwrap();
+                if batch.snapshot {
+                    continue;
+                }
+                let message = batch.message.as_deref().unwrap();
+                if message["deleteSurface"]["surfaceId"] == format!("{route}/main") {
+                    retracted = true;
+                    send(
+                        &other,
+                        json!({"version":"1.0","createSurface":{
+                            "surfaceId":format!("sibling-{case}"),"catalogId":"test"
+                        }}),
+                    );
+                }
+                if message["createSurface"]["surfaceId"] == format!("{route}/main") {
+                    assert!(retracted);
+                    recovered = true;
+                }
+                if message["createSurface"]["surfaceId"] == format!("{other}/sibling-{case}") {
+                    sibling_received = true;
+                }
+            }
+        })
+        .await
+        .expect("same generation should recover after the route shrinks");
+        wait_for(&hub, |services| {
+            services.len() == 6 && services.iter().all(|s| s["status"] == "connected")
+        })
+        .await;
+        let fresh = hub.subscribe().await;
+        for expected in [format!("{route}/main"), format!("{other}/sibling-{case}")] {
+            assert!(
+                fresh
+                    .snapshot
+                    .iter()
+                    .any(|m| m["createSurface"]["surfaceId"] == expected)
+            );
+        }
+    }
+    let opened = opens.lock().await.clone();
+    assert_eq!(opened.iter().filter(|s| **s == route).count(), 4);
+    assert_eq!(opened.iter().filter(|s| **s == other).count(), 1);
+    hub.shutdown();
+    attached.await.unwrap().unwrap();
+    fixture.close().await;
 }

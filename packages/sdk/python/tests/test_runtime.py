@@ -19,6 +19,7 @@ from omochi_ui import (
 
 ROOT = Path(__file__).parents[4]
 FIXTURE = json.loads((ROOT / "spec/fixtures/basic.json").read_text())
+V1_BASIC = json.loads((ROOT / "spec/fixtures/a2ui-v1/basic.json").read_text())
 CLIENT_ERRORS = json.loads((ROOT / "spec/fixtures/client-errors.json").read_text())
 
 
@@ -72,11 +73,74 @@ def make_runtime(version="v0.9"):
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_updates_around_publication(self):
+        async def scenario():
+            runtime, _ = make_runtime("1.0")
+            entered, release, published, resume, done = (
+                asyncio.Event() for _ in range(5)
+            )
+            sent = []
+
+            async def mutate(state):
+                entered.set()
+                await release.wait()
+                state["temperature"] = 75
+
+            async def send(message):
+                sent.append(message)
+                if "createSurface" in message:
+                    published.set()
+                    await resume.wait()
+
+            async def receive():
+                await done.wait()
+                for message in ():
+                    yield message
+
+            pending = asyncio.create_task(runtime.update(mutate))
+            await entered.wait()
+            start = asyncio.create_task(runtime.start(CallbackTransport(send, receive)))
+            await asyncio.sleep(0)
+            release.set()
+            await published.wait()
+            self.assertEqual(sent[0]["kind"], "hello")
+            await pending
+            updating = asyncio.create_task(
+                runtime.update(lambda state: state.update(temperature=50))
+            )
+            await asyncio.sleep(0)
+            resume.set()
+            await updating
+            done.set()
+            await start
+            self.assertEqual(sum("createSurface" in m for m in sent), 1)
+            self.assertIn("updateDataModel", sent[-1])
+
+        asyncio.run(asyncio.wait_for(scenario(), 5))
+
     def test_v1_actions(self):
         async def scenario():
             base = ROOT / "spec/fixtures/a2ui-v1"
-            basic = json.loads((base / "basic.json").read_text())
+            basic = V1_BASIC
             action = json.loads((base / "actions.json").read_text())[0]
+            invalid = {
+                **action,
+                "action": {**action["action"], "sourceComponentId": "missing"},
+            }
+            direct, current = make_runtime("1.0")
+            with self.assertRaises(ProtocolError):
+                await direct.handle(invalid)
+            self.assertEqual(current["temperature"], 50)
+            first = await direct.handle(action)
+            self.assertIn("createSurface", first[0])
+            self.assertEqual(current["temperature"], 75)
+            with self.assertRaises(ProtocolError):
+                await direct.handle(invalid)
+            self.assertEqual(direct.app_revision, 1)
+            receiving, current = make_runtime("1.0")
+            with self.assertRaises(ProtocolError):
+                await receiving.start(messages_transport([invalid]))
+            self.assertEqual(current["temperature"], 50)
             runtime, state = make_runtime("1.0")
             self.assertEqual(runtime.surface("main"), basic["initialMessages"])
             with self.assertRaises(ProtocolError):
@@ -301,6 +365,49 @@ class RuntimeTests(unittest.TestCase):
 
         with self.assertRaises(DeclarationError):
             app.build().render()
+
+
+class StaleActionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_queued_clicks_are_stale_only_in_receive_loop(self):
+        for replace in ("removed", "reassigned", "text"):
+            with self.subTest(replace=replace):
+                await self._stale_click(replace)
+
+    async def _stale_click(self, replace):
+        state = {"calls": []}
+        app = App(state, version="1.0")
+
+        @app.action("hit", schema=schema.string())
+        async def hit(input, context):
+            await context.update(lambda s: s["calls"].append(input))
+
+        @app.action("cancel", schema=schema.string())
+        async def cancel(input, context):
+            self.fail("stale click was redirected")
+
+        @app.surface("main")
+        def main(ui, state):
+            ui.text("Ready", key="title")
+            if not state["calls"]:
+                ui.button("Hit", hit.call("main"), key="go")
+            elif replace == "text":
+                ui.text("Done", key="go")
+            elif replace == "reassigned":
+                ui.button("Cancel", cancel.call("main"), key="go")
+
+        @app.surface("sibling")
+        def sibling(ui, state):
+            ui.button("Hit", hit.call("sibling"), key="go")
+
+        main_click, sibling_click = V1_BASIC["queuedClicks"]
+        runtime = app.build()
+        unknown = {**main_click, "action": {**main_click["action"], "name": "unknown"}}
+        await runtime.start(
+            messages_transport([unknown, main_click, main_click, sibling_click])
+        )
+        self.assertEqual(state["calls"], ["main", "sibling"])
+        with self.assertRaises(ProtocolError):
+            await runtime.handle(main_click)
 
 
 if __name__ == "__main__":

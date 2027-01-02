@@ -109,11 +109,18 @@ struct OutboundFrame {
     _permit: OwnedSemaphorePermit,
 }
 
+#[derive(Default)]
+struct RetiredSurfaces {
+    ids: BTreeSet<String>,
+    bytes: usize,
+}
+
 #[derive(Clone)]
 struct ClientSender {
     queue: mpsc::UnboundedSender<OutboundFrame>,
     budget: Arc<Semaphore>,
     cancelled: watch::Sender<()>,
+    retired: Arc<std::sync::Mutex<RetiredSurfaces>>,
 }
 
 impl ClientSender {
@@ -129,6 +136,7 @@ impl ClientSender {
                 queue,
                 budget: Arc::new(Semaphore::new(MAX_OUTBOUND_BYTES)),
                 cancelled,
+                retired: Arc::default(),
             },
             receiver,
             cancellation,
@@ -146,9 +154,27 @@ impl ClientSender {
         }
         // Dropping a sender alone cannot interrupt a blocked socket write. Signal
         // the connection directly and permanently reject any subsequent frames.
+        self.abort();
+        None
+    }
+
+    fn abort(&self) {
         self.budget.close();
         self.cancelled.send_replace(());
-        None
+    }
+
+    fn retire(&self, id: &str) {
+        let mut retired = self.retired.lock().unwrap();
+        if retired.ids.insert(id.into()) {
+            retired.bytes += id.len();
+        }
+        if retired.ids.len() > 1024 || retired.bytes > 64 * 1024 {
+            self.abort();
+        }
+    }
+
+    fn retired(&self, id: &str) -> bool {
+        self.retired.lock().unwrap().ids.contains(id)
     }
 
     fn send(&self, line: &str) -> bool {
@@ -379,9 +405,41 @@ impl Transport for LocalServerTransport {
         // a new client receives each update either in replay or live, exactly once.
         let mut publication = self.shared.publication.lock().await;
         if !is_resource(message) {
+            let deleted = message
+                .pointer("/deleteSurface/surfaceId")
+                .and_then(Value::as_str);
+            let existed = deleted.is_some_and(|id| publication.snapshot.version(id).is_some());
             publication.snapshot.apply(message)?;
+            if let Some(id) = deleted {
+                if !existed && message["version"] == "1.0" {
+                    return Ok(());
+                }
+                if existed {
+                    for client in &publication.clients {
+                        client.retire(id);
+                    }
+                }
+                let mut state = self.inbound.state.lock().unwrap();
+                state
+                    .entries
+                    .retain(|(v, _)| v["action"]["surfaceId"] != id);
+                state.bytes = state.entries.iter().map(|(_, bytes)| bytes).sum();
+            } else if let Some(id) = message
+                .pointer("/createSurface/surfaceId")
+                .and_then(Value::as_str)
+            {
+                // JSONL has no acknowledgement. A buffered click may still
+                // target the old surface after its replacement is written.
+                for client in &publication.clients {
+                    if client.retired(id) {
+                        client.abort();
+                    }
+                }
+            }
         }
-        publication.clients.retain(|client| client.send(&line));
+        publication
+            .clients
+            .retain(|client| !client.budget.is_closed() && client.send(&line));
         Ok(())
     }
 
@@ -397,33 +455,6 @@ impl Transport for LocalServerTransport {
 struct ServiceConnection {
     stream: LocalStream,
     _publication: Arc<ServicePublication>,
-}
-
-/// Validate the v0.9 envelope before it can reach the shared Runtime.
-fn is_client_message(value: &Value) -> bool {
-    let Some(message) = value.as_object() else {
-        return false;
-    };
-    if message.get("version").and_then(Value::as_str) != Some("v0.9")
-        || message.contains_key("action") == message.contains_key("error")
-    {
-        return false;
-    }
-    if let Some(action) = message.get("action") {
-        return action.as_object().is_some_and(|action| {
-            ["name", "surfaceId", "sourceComponentId", "timestamp"]
-                .iter()
-                .all(|key| action.get(*key).is_some_and(Value::is_string))
-                && action.get("context").is_some_and(Value::is_object)
-        });
-    }
-    message["error"].as_object().is_some_and(|error| {
-        error.contains_key("code")
-            && error.get("surfaceId").is_some_and(Value::is_string)
-            && error.get("message").is_some_and(Value::is_string)
-            && (error.get("code").and_then(Value::as_str) != Some("VALIDATION_FAILED")
-                || (error.len() == 4 && error.get("path").is_some_and(Value::is_string)))
-    })
 }
 
 async fn serve_connection(
@@ -505,11 +536,25 @@ async fn serve_connection(
                 }
                 continue;
             }
-            if !is_client_message(&value) {
+            let publication = shared.publication.lock().await;
+            // Cancellation may have raced this lock after the frame was read.
+            if sender.budget.is_closed() {
+                break;
+            }
+            if publication.snapshot.is_expired_client(&value) {
+                continue;
+            }
+            if (value["version"] != "1.0" && !A2uiSnapshot::is_legacy_client_message(&value))
+                || publication.snapshot.check_client(&value, None).is_err()
+            {
                 break;
             }
             // Valid client error reports carry no action; keep the connection open.
-            if value.get("error").is_some() {
+            if value.get("error").is_some()
+                || value["action"]["surfaceId"]
+                    .as_str()
+                    .is_some_and(|id| sender.retired(id))
+            {
                 continue;
             }
             // A2UI extensions must not select the Runtime's legacy command API.
