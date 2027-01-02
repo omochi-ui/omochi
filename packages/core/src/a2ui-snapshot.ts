@@ -1516,15 +1516,18 @@ export function orderTemplateComponents<T extends Record<string, unknown>>(
     // definition can still leave no safe continuation, so undo that choice
     // and try the next independent definition within a bounded search.
     const remaining: T[] = [];
-    const unchanged: T[] = [];
+    const deferred: T[] = [];
     for (const node of updates) {
       const previous = nodes.get(node.id as string);
-      // A missing definition already counts as one occurrence. Defining
-      // a leaf without relative bindings leaves traversal unchanged.
-      const neutral = previous
-        ? sameTraversal(previous, node)
-        : edges(node).length === 0 && relativeBindingDepth(node) === 0;
-      (neutral ? unchanged : remaining).push(node);
+      // Once edges are fixed, increasing depth can only tighten validation.
+      // Apply these definitions last and validate their strictest prefix once.
+      const defer = previous
+        ? sameTraversal(previous, node) ||
+          (edges(previous).length === 0 &&
+            edges(node).length === 0 &&
+            relativeBindingDepth(previous) <= relativeBindingDepth(node))
+        : edges(node).length === 0;
+      (defer ? deferred : remaining).push(node);
     }
     remaining.reverse();
     const accepted: { node: T; previous?: T; position: number }[] = [];
@@ -1553,7 +1556,8 @@ export function orderTemplateComponents<T extends Record<string, unknown>>(
         position = last.position + 1;
         continue;
       }
-      if (--probes < 0) throw cause;
+      if (--probes < 0)
+        throw new Error('component ordering search limit exceeded');
       const node = remaining[position]!;
       const previous = candidate.get(node.id as string);
       put(node);
@@ -1568,7 +1572,9 @@ export function orderTemplateComponents<T extends Record<string, unknown>>(
       remaining.splice(position, 1);
       position = 0;
     }
-    return [...accepted.map(({ node }) => node), ...unchanged];
+    for (const node of deferred) put(node);
+    validateTemplatePaths(candidate, data);
+    return [...accepted.map(({ node }) => node), ...deferred];
   }
 }
 
