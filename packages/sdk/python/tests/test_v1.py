@@ -903,7 +903,9 @@ class WireTests(unittest.TestCase):
                     "version": "1.0",
                     "updateComponents": {
                         "surfaceId": "main",
-                        "components": [{"id": "root", "component": "Text", "text": {"@path": path}}],
+                        "components": [
+                            {"id": "root", "component": "Text", "text": {"@path": path}}
+                        ],
                     },
                 }
                 if entry["accepted"]:
