@@ -128,18 +128,21 @@ export function flatten(
       templates: [],
     };
     const id = modern ? v1.componentId(node.key) : node.key;
+    const props = structuredClone(node.props);
+    if (modern)
+      for (const slot of node.slots ?? []) setPointer(props, slot.path, null);
     const value: JsonObject = {
       id,
       component: node.component,
       ...(modern
         ? v1.properties(
-            node.props,
+            props,
             node.component,
             catalogId === BASIC_CATALOG.id ? v1.BASIC_V1 : catalogId,
             scope,
             sites,
           )
-        : structuredClone(node.props)),
+        : props),
     };
     for (const slot of node.slots ?? []) {
       const ids = slot.nodes.map(visit);
