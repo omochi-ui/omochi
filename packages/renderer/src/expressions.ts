@@ -49,10 +49,11 @@ export const actionVersion = createFunctionImplementation(
       mount: z.number(),
       reads: z.array(z.string().nullable()),
       templates: z.array(z.string()),
+      interpolated: z.array(z.string().nullable()),
     }),
   },
-  ({ shifted, button, mount, reads, templates }, context) => {
-    const inputs = new Set(reads);
+  ({ shifted, button, mount, reads, templates, interpolated }, context) => {
+    const inputs = new Set(interpolated);
     // Reading a format string can reveal another format binding. Follow
     // each binding once, resolving it against the row at click time.
     const pending = new Set(templates);
@@ -62,8 +63,17 @@ export const actionVersion = createFunctionImplementation(
         inputs,
         pending,
       );
+    // Web Core turns failed interpolation into an empty string. Capture
+    // missing bindings before that coercion, afresh for each click.
+    const resolved = [...inputs].every(
+      (path) =>
+        path === null ||
+        context.dataModel.get(context.resolvePath(path)) !== undefined,
+    );
     return new ActionVersion(
-      draftsFor(context.dataModel).capture(context, [...inputs]),
+      resolved
+        ? draftsFor(context.dataModel).capture(context, [...inputs, ...reads])
+        : () => false,
       shifted,
       button,
       context.path === '/' ? undefined : mount,
@@ -205,6 +215,7 @@ export function guardActionInput(
   let changed = false;
   const reads = new Set<string | null>();
   const templates = new Set<string>();
+  const interpolated = new Set<string | null>();
   let calls = false;
   function binding(value: unknown, caller?: string) {
     changed = true;
@@ -243,7 +254,7 @@ export function guardActionInput(
       if (!('args' in value) || !value.args || typeof value.args !== 'object')
         return value;
       if (name === 'formatString' && 'value' in value.args) {
-        interpolationReads(value.args.value, reads, templates);
+        interpolationReads(value.args.value, interpolated, templates);
       }
       // The built-in merger checks its operands recursively and reports
       // non-objects itself. Nested calls still guard their own arguments.
@@ -280,7 +291,7 @@ export function guardActionInput(
     ('@path' in summary || '@call' in summary)
       ? binding(guard(summary))
       : summary;
-  if (calls || button || reads.size) {
+  if (calls || button || reads.size || interpolated.size || templates.size) {
     // Integer names are evaluated first. Shift the contiguous prefix one
     // place, preserving both expression order and all caller-supplied names.
     context ??= {};
@@ -296,6 +307,7 @@ export function guardActionInput(
         mount: 0,
         reads: [...reads],
         templates: [...templates],
+        interpolated: [...interpolated],
       },
     };
     changed = true;

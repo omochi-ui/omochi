@@ -238,14 +238,22 @@ function BasicView({
     // model's value did not change and Lit would skip the value binding.
     const controller = {
       hostUpdated: () => {
-        if (path !== undefined)
-          restoreDraftControls(element, type, data.dataModel.get(path));
+        // A missing HTML step defaults to 1, snapping fractional model values.
+        for (const input of element.querySelectorAll<HTMLInputElement>(
+          'input[type=range]',
+        ))
+          if (!input.hasAttribute('step')) input.step = 'any';
+        restoreDraftControls(
+          element,
+          type,
+          path === undefined ? properties.value : data.dataModel.get(path),
+        );
       },
     };
     element.addController(controller);
     controller.hostUpdated();
     return () => element.removeController(controller);
-  }, [type, path, data]);
+  }, [type, path, data, properties.value]);
   // Lit also renders when a filter changes without a React update.
   // Scope the group to the mounted occurrence, even for non-ASCII row keys.
   useLayoutEffect(() => {
