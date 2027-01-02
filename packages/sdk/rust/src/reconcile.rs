@@ -44,7 +44,7 @@ impl Reconciler {
         }
         let surface_id = declaration.surface_id.clone();
         let wire = SurfaceWire(&surface_id);
-        let (component_values, components) = flatten(&declaration.root);
+        let (component_values, components) = flatten(&declaration.root)?;
         let mut previous = self.surfaces.get(&surface_id).cloned();
         let mut messages = vec![];
         if previous

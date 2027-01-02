@@ -4,6 +4,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
 
+from .errors import DeclarationError
 from .ir import Node
 
 PROTOCOL_VERSION = "v0.9"
@@ -60,28 +61,33 @@ def flatten(surface_id: str, root: Node) -> dict[str, dict[str, Any]]:
             part.replace("~1", "/").replace("~0", "~")
             for part in pointer.split("/")[1:]
         ]
-        if not parts:
-            raise ValueError("slot path must be a non-root JSON Pointer")
+        if not pointer.startswith("/") or pointer == "/":
+            raise DeclarationError("slot path must be a non-root JSON Pointer")
+
+        def is_index(key: str) -> bool:
+            return key == "0" or (
+                key.isascii() and key.isdecimal() and not key.startswith("0")
+            )
+
         current: Any = target
-        for index, part in enumerate(parts[:-1]):
-            next_value: Any = [] if parts[index + 1].isdigit() else {}
+        for index, part in enumerate(parts):
+            last = index == len(parts) - 1
+            key: Any = part
             if isinstance(current, list):
-                position = int(part)
-                while len(current) <= position:
+                if not is_index(part) or len(part) > 5:
+                    raise DeclarationError("invalid array slot index")
+                key = int(part)
+                while len(current) <= key:
                     current.append(None)
-                if current[position] is None:
-                    current[position] = next_value
-                current = current[position]
+            elif isinstance(current, dict):
+                current.setdefault(key, None)
             else:
-                current = current.setdefault(part, next_value)
-        last = parts[-1]
-        if isinstance(current, list):
-            position = int(last)
-            while len(current) <= position:
-                current.append(None)
-            current[position] = value
-        else:
-            current[last] = value
+                raise DeclarationError("invalid slot parent")
+            if last:
+                current[key] = value
+            elif current[key] is None:
+                current[key] = [] if is_index(parts[index + 1]) else {}
+            current = current[key]
 
     def visit(node: Node) -> str:
         node_id = _component_id(surface_id, node.key)
@@ -94,13 +100,13 @@ def flatten(surface_id: str, root: Node) -> dict[str, dict[str, Any]]:
             ids = [visit(child) for child in slot.nodes]
             if slot.kind == "single":
                 if len(ids) != 1:
-                    raise ValueError(
+                    raise DeclarationError(
                         f"single slot {slot.path} must contain exactly one node"
                     )
                 slot_value: Any = ids[0]
             elif slot.kind == "template":
-                if len(ids) != 1 or slot.data_path is None:
-                    raise ValueError(
+                if len(ids) != 1 or not slot.data_path:
+                    raise DeclarationError(
                         f"template slot {slot.path} requires one node and data_path"
                     )
                 slot_value = {"componentId": ids[0], "path": slot.data_path}

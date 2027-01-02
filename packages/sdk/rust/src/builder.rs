@@ -382,7 +382,7 @@ impl Ui {
         Ok(nodes.len() - 1)
     }
 
-    fn add_slot<F>(&mut self, node_index: usize, path: &str, kind: &str, build: F) -> Result<usize>
+    fn add_slot<F>(&mut self, node_index: usize, path: &str, kind: &str, build: F) -> Result<()>
     where
         F: FnOnce(&mut Self) -> Result<()>,
     {
@@ -399,10 +399,9 @@ impl Ui {
         };
         self.target_path.push((node_index, slot_index));
         let result = build(self);
-        let count = self.target_mut().len();
         self.target_path.pop();
         result?;
-        Ok(count)
+        self.target_mut()[node_index].slots[slot_index].validate()
     }
 
     pub fn component<P: ComponentProps>(&mut self, key: impl Into<String>, props: P) -> Result<()> {
@@ -501,11 +500,7 @@ impl Ui {
         F: FnOnce(&mut Self) -> Result<()>,
     {
         let index = self.append("Card", Map::new(), key)?;
-        if self.add_slot(index, "/child", "single", build)? != 1 {
-            return Err(Error::Declaration(
-                "Card must contain exactly one child".into(),
-            ));
-        }
+        self.add_slot(index, "/child", "single", build)?;
         Ok(())
     }
 
@@ -523,17 +518,12 @@ impl Ui {
             key,
         )?;
         for (tab_index, tab) in tabs.into_iter().enumerate() {
-            if self.add_slot(
+            self.add_slot(
                 index,
                 &format!("/tabs/{tab_index}/child"),
                 "single",
                 tab.content,
-            )? != 1
-            {
-                return Err(Error::Declaration(
-                    "each tab must contain exactly one child".into(),
-                ));
-            }
+            )?;
         }
         Ok(())
     }
@@ -543,13 +533,8 @@ impl Ui {
         C: FnOnce(&mut Self) -> Result<()>,
     {
         let index = self.append("Modal", Map::new(), key)?;
-        if self.add_slot(index, "/trigger", "single", trigger)? != 1
-            || self.add_slot(index, "/content", "single", content)? != 1
-        {
-            return Err(Error::Declaration(
-                "modal trigger and content must each contain exactly one child".into(),
-            ));
-        }
+        self.add_slot(index, "/trigger", "single", trigger)?;
+        self.add_slot(index, "/content", "single", content)?;
         Ok(())
     }
 
