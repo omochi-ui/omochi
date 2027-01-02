@@ -3282,6 +3282,81 @@ void _ownershipTests() {
     );
   }
 
+  test('restore checks expansion after a temporary ID hides a shrink', () {
+    final fields = <Json>[
+      {
+        'id': 'root',
+        'component': 'Column',
+        'children': ['groups', 'b', 'flags', 'memo', 'layer0'],
+      },
+      for (final (list, child) in [('groups', 'a'), ('flags', 'identity')])
+        {
+          'id': list,
+          'component': 'List',
+          'children': {'componentId': child, 'path': '/$list'},
+        },
+      {...component('field'), 'id': 'memo'},
+      {
+        ...component('field'),
+        'id': 'identity',
+        'value': {'@path': '/groups/0/id'},
+      },
+      for (final id in ['a', 'b'])
+        {
+          'id': id,
+          'component': 'ChoicePicker',
+          'variant': 'multipleSelection',
+          'value': {'@path': '/$id'},
+          'options': [
+            for (final v in ['1', '2']) {'value': v, 'label': v},
+          ],
+        },
+      ..._layers((i) => ['/a', '/b', '/c'][i % 3]),
+    ];
+    data.addAll({
+      'a': ['1', '2'],
+      'b': ['1'],
+      'c': ['1'],
+      'groups': [
+        {'id': 'A'},
+      ],
+      'flags': [
+        {'id': 'X'},
+      ],
+    });
+    client.onMessage(_create(fields, data: data));
+    final surface = hub.contextForSurface(counterId);
+    final drafts = FormDrafts();
+    void write(String id, String path, Object value, [String? list]) =>
+        drafts.edit(
+          counterId,
+          surface,
+          surface.componentsModel.get(id)!,
+          path,
+          list == null ? '/' : '/$list/0',
+          value,
+          owners: [
+            if (list != null)
+              (template: list, collection: '/$list', row: '/$list/0'),
+          ],
+        );
+    write('a', '/a', ['1'], 'groups');
+    write('b', '/b', ['1', '2']);
+    write('identity', '/groups/0/id', 'B', 'flags');
+    write('memo', '/selection', 'draft');
+    expect(surface.dataModel.get('/a'), ['1', '2']);
+    drafts.retract(counterId, surface);
+    surface.dataModel.set('/', {
+      ...data,
+      'c': ['1', '2'],
+    });
+    expect(drafts.canRestore(counterId, surface), isTrue);
+    expect(drafts.skipped(counterId, surface), contains('/b'));
+    drafts.decide(counterId, surface, restore: true);
+    expect(surface.dataModel.get('/b'), ['1']);
+    expect(surface.dataModel.get('/selection'), 'draft');
+  });
+
   test(
     'dropping a restored selection can make another exceed the node budget',
     () {
