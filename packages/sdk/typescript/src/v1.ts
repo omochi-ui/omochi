@@ -623,7 +623,8 @@ export function properties(
       const result = expression(
         value,
         scope,
-        (catalog === BASIC_V1 && site === 'Button.action.event.context.*') ||
+        (catalog === BASIC_V1 &&
+          (site === 'Text.text' || site === 'Button.action.event.context.*')) ||
           action ||
           inAction('.event.userMessage'),
       );

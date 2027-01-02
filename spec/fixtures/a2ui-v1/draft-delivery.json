@@ -48,7 +48,11 @@
         {"key":"editor","component":"TextField","props":{"label":"Name","value":{"path":"name"}}}
       ]}
     ]},
+    "reader": {"key":"root","component":"Text","props":{"text":{"path":"/rows/A/name"}}},
+    "literal": {"key":"root","component":"Text","props":{"text":"/rows/A/name"}},
     "retainedMapHistory": {
+      "display": ["reader","namedFilled"],
+      "static": ["literal","namedFilled"],
       "history": [["standaloneWriter","named"], ["namedWriter","named"]],
       "next": ["standaloneWriter","namedFilled"],
       "error": "edited row identity changed"

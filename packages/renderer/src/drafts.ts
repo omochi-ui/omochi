@@ -1312,7 +1312,10 @@ class SurfaceDrafts {
         return owners.some(({ row }) => {
           const next = lookup(projection, row);
           // A child edit can materialize an entire row in a vacant slot.
-          if (missingRow(next, live.get(row) == null)) return true;
+          const prior = readBefore(row);
+          if (missingRow(next, prior == null)) return true;
+          // A dormant write can change a scalar row without leaving edits.
+          if (prior != null && replacedRowValue(prior, next)) return true;
           for (let parent = row; ; parent = parentPath(parent)) {
             if (previous.has(parent) && !edits.has(parent))
               return (
@@ -1327,8 +1330,27 @@ class SurfaceDrafts {
         if (expired(key, draft)) edits.delete(key);
       if (edits.size !== before) continue;
       dropEditors(edits, (editor) => expired(editor.path, editor));
+      // In-progress controls cannot be suspended like stored drafts. Check
+      // every record on both the binding and its enclosing template rows.
+      function changedIdentity(target: string, maps: ReadonlySet<string>) {
+        for (let record = target; ; record = parentPath(record)) {
+          const id = record + '/id';
+          if (
+            id !== path &&
+            !dictionary(record, maps) &&
+            recordId(readBefore(id)) !== recordId(readAfter(id))
+          )
+            return true;
+          if (!record) return false;
+        }
+      }
       for (const field of this.fields)
-        if (expired(field.path, field)) reset.add(field);
+        if (
+          expired(field.path, field) ||
+          changedIdentity(field.path, field.maps) ||
+          field.owners.some(({ row }) => changedIdentity(row, field.maps))
+        )
+          reset.add(field);
       return {
         projection,
         inactive,
@@ -2134,7 +2156,13 @@ class SurfaceDrafts {
         [...edit.vacantRows].some(
           (row) => !covers(row, path) && fillsVacancy(row),
         ) ||
-        edit.localIds.has(update)
+        (edit.localIds.has(update) &&
+          !(
+            firstNamedId &&
+            edit.maps.has(parentPath(affected)) &&
+            edit.localIds.get(update) === recordId(readCandidate(update)) &&
+            recordId(this.model.get(update)) === recordId(readCandidate(update))
+          ))
       );
     };
     const fields = new Set(

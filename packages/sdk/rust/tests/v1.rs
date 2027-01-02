@@ -841,7 +841,7 @@ fn component_order_revisits_a_prefix_without_a_continuation() {
             (
                 format!("b{bit}"),
                 json!([{
-                    "a0":[items(&format!("{bit}0"))], "a1":[items(&format!("{bit}1"))],
+                    "name":bit.to_string(), "a0":[items(&format!("{bit}0"))], "a1":[items(&format!("{bit}1"))],
                 }]),
             )
         })
@@ -859,12 +859,24 @@ fn component_order_revisits_a_prefix_without_a_continuation() {
             ]
         })
     };
-    let tree = |bit, add_text| {
+    let tree = |bit, add_text, relative| {
+        let text = if relative {
+            fixture["templateComponentOrdering"]["relativeText"].clone()
+        } else {
+            json!(format!("{bit}"))
+        };
         let count = if add_text && bit == 0 { 0 } else { texts };
         let children: Vec<_> = (0..count)
-            .map(|i| json!({"key":format!("text{i}"),"component":"Text","props":{"text":format!("{bit}")}}))
-            .chain([list("a", format!("a{bit}"), list("c", format!("c{bit}"),
-                json!({"key":"leaf","component":"Text","props":{"text":"row"}})))])
+            .map(|i| json!({"key":format!("text{i}"),"component":"Text","props":{"text":text}}))
+            .chain([list(
+                "a",
+                format!("a{bit}"),
+                list(
+                    "c",
+                    format!("c{bit}"),
+                    json!({"key":"leaf","component":"Text","props":{"text":"row"}}),
+                ),
+            )])
             .collect();
         let column = json!({"key":"column","component":"Column","props":{},"slots":[
             {"path":"/children","kind":"list","nodes":children}
@@ -872,14 +884,14 @@ fn component_order_revisits_a_prefix_without_a_continuation() {
         serde_json::from_value(list("root", format!("/b{bit}"), column)).unwrap()
     };
     declaration.data = model;
-    for add_text in [false, true] {
-        declaration.root = tree(0, add_text);
+    for (add_text, relative) in [(false, false), (true, false), (false, true)] {
+        declaration.root = tree(0, add_text, false);
         let mut r = Reconciler::with_version([], WireVersion::V1);
         let mut snapshot = omochi_ui::A2uiSnapshot::new();
         for message in r.render(declaration.clone()).unwrap() {
             snapshot.apply(&message).unwrap();
         }
-        declaration.root = tree(1, add_text);
+        declaration.root = tree(1, add_text, relative);
         let batch = r.render(declaration.clone()).unwrap();
         let updates = batch[0]["updateComponents"]["components"]
             .as_array()
@@ -890,7 +902,10 @@ fn component_order_revisits_a_prefix_without_a_continuation() {
             .collect();
         assert_eq!(paths, ["a1", "c1", "/b1"]);
         assert_eq!(
-            updates.iter().filter(|node| node["text"] == "1").count() as u64,
+            updates
+                .iter()
+                .filter(|node| node["component"] == "Text")
+                .count() as u64,
             texts
         );
         for node in updates {
@@ -1362,6 +1377,14 @@ fn draft_delivery() {
             .unwrap()
             .is_empty()
     );
+    assert!(
+        standalone
+            .render(screen(&history["display"]))
+            .unwrap_err()
+            .to_string()
+            .contains(history["error"].as_str().unwrap())
+    );
+    standalone.render(screen(&history["static"])).unwrap();
     for unsafe_order in [true, false] {
         let mut runtime = Reconciler::with_version([], WireVersion::V1);
         let root = &cases["views"]["nested"]["root"];

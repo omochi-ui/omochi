@@ -193,6 +193,14 @@ async fn two_gateway_streams_admit_eight_stably_and_withdraw_only_the_oversized_
     );
     let bad = format!("{}~app0", ids[0]);
     let mut events = hub.subscribe().await.events;
+    // The next event must be the first create, even for a sender that
+    // forwards redundant deletes.
+    updates
+        .send((
+            bad.clone(),
+            Arc::new(json!({"version":"1.0","deleteSurface":{"surfaceId":"absent"}})),
+        ))
+        .unwrap();
     // Six independently valid 3 MiB Surface models exceed one service's 16 MiB
     // retained snapshot. Neither a whole wire frame nor a single model is oversized.
     for index in 0..6 {
