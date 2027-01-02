@@ -1,6 +1,25 @@
 use omochi_ui::{Declaration, Reconciler, WireVersion};
 use serde_json::{Value, json};
 #[test]
+fn literal_button_action() {
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let mut declaration: Declaration =
+        serde_json::from_value(basic["declaration"].clone()).unwrap();
+    declaration.root = serde_json::from_value(basic["literalButton"].clone()).unwrap();
+    declaration.catalog_id = "urn:custom".into();
+    let mut sites = omochi_ui::CatalogSites::new();
+    sites.insert("Button", &[("action", "literal"), ("child", "child")]);
+    let messages = Reconciler::with_version([], WireVersion::V1)
+        .render_with_sites(declaration, &sites)
+        .unwrap();
+    assert_eq!(
+        messages[1]["updateComponents"]["components"][1]["action"],
+        basic["literalButton"]["props"]["action"]
+    );
+}
+
+#[test]
 fn catalog_sites() {
     use omochi_ui::{ComponentProps, JsonObject, Ui};
     struct Badge(JsonObject);

@@ -28,6 +28,9 @@ pub struct Slot {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Node {
+    /// Ui::button supplies an expression context independently of catalog sites.
+    #[serde(skip)]
+    pub button_context: bool,
     pub key: String,
     pub component: String,
     #[serde(default)]

@@ -213,6 +213,7 @@ class UI:
             build(self)
         finally:
             self._targets.pop()
+        slot.validate()
         return slot
 
     @overload
@@ -387,8 +388,7 @@ class UI:
             yield
         finally:
             self._targets.pop()
-            if kind == "single" and len(slot.nodes) != 1:
-                raise DeclarationError(f"{component} must contain exactly one child")
+        slot.validate()
 
     def row(
         self, *, key: str | None = None, **props: Unpack[LayoutOptions]
@@ -423,9 +423,7 @@ class UI:
             "Tabs", {**props, "tabs": [{"title": tab.title} for tab in tabs]}, key
         )
         for index, tab in enumerate(tabs):
-            slot = self._slot(node, f"/tabs/{index}/child", "single", tab.content)
-            if len(slot.nodes) != 1:
-                raise DeclarationError("each tab must build exactly one child")
+            self._slot(node, f"/tabs/{index}/child", "single", tab.content)
 
     def modal(
         self,
@@ -436,13 +434,8 @@ class UI:
         **props: Unpack[CommonProps],
     ) -> None:
         node = self._append("Modal", props, key)
-        if (
-            len(self._slot(node, "/trigger", "single", trigger).nodes) != 1
-            or len(self._slot(node, "/content", "single", content).nodes) != 1
-        ):
-            raise DeclarationError(
-                "modal trigger and content must each build exactly one child"
-            )
+        self._slot(node, "/trigger", "single", trigger)
+        self._slot(node, "/content", "single", content)
 
     @overload
     def button(

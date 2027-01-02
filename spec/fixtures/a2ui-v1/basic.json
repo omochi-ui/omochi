@@ -189,6 +189,7 @@
     },
     "requiredCapabilities": []
   },
+  "literalButton":{"key":"root","component":"Button","props":{"action":{"event":{"name":"click","context":{"input":{"path":"/ordinary"}}}}},"slots":[{"path":"/child","kind":"single","nodes":[{"key":"root:label","component":"Text","props":{"text":"Go"}}]}]},
   "references": {
     "key": "root",
     "component": "Column",
@@ -249,12 +250,11 @@
           {
             "key": "l",
             "component": "List",
-            "props": {},
+            "props": {"children":{"path":"/items","componentId":"placeholder"}},
             "slots": [
               {
-                "path": "/children",
-                "kind": "template",
-                "dataPath": "/items",
+                "path": "/children/componentId",
+                "kind": "single",
                 "nodes": [
                   {
                     "key": "s",
