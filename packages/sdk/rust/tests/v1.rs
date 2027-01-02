@@ -819,6 +819,9 @@ fn component_order_revisits_a_prefix_without_a_continuation() {
     let blocked = fixture["templateComponentOrdering"]["blockedPrefixes"]
         .as_array()
         .unwrap();
+    let texts = fixture["templateComponentOrdering"]["unrelatedTexts"]
+        .as_u64()
+        .unwrap();
     let items = |prefix: &str| {
         Value::Object(
             (0..=1)
@@ -857,20 +860,15 @@ fn component_order_revisits_a_prefix_without_a_continuation() {
         })
     };
     let tree = |bit| {
-        serde_json::from_value(list(
-            "root",
-            format!("/b{bit}"),
-            list(
-                "a",
-                format!("a{bit}"),
-                list(
-                    "c",
-                    format!("c{bit}"),
-                    json!({"key":"leaf","component":"Text","props":{"text":"row"}}),
-                ),
-            ),
-        ))
-        .unwrap()
+        let children: Vec<_> = (0..texts)
+            .map(|i| json!({"key":format!("text{i}"),"component":"Text","props":{"text":format!("{bit}")}}))
+            .chain([list("a", format!("a{bit}"), list("c", format!("c{bit}"),
+                json!({"key":"leaf","component":"Text","props":{"text":"row"}})))])
+            .collect();
+        let column = json!({"key":"column","component":"Column","props":{},"slots":[
+            {"path":"/children","kind":"list","nodes":children}
+        ]});
+        serde_json::from_value(list("root", format!("/b{bit}"), column)).unwrap()
     };
     declaration.data = model;
     declaration.root = tree(0);
@@ -886,9 +884,13 @@ fn component_order_revisits_a_prefix_without_a_continuation() {
         .unwrap();
     let paths: Vec<_> = updates
         .iter()
-        .map(|node| node["children"]["path"].as_str().unwrap())
+        .filter_map(|node| node["children"]["path"].as_str())
         .collect();
     assert_eq!(paths, ["a1", "c1", "/b1"]);
+    assert_eq!(
+        updates.iter().filter(|node| node["text"] == "1").count() as u64,
+        texts
+    );
     for node in updates {
         snapshot
             .apply(&json!({
@@ -1333,6 +1335,19 @@ fn draft_delivery() {
             .contains("edited row identity changed")
     );
     assert!(standalone.render(old_field).unwrap().is_empty());
+    let intermediate = declaration(&vacancies["namedWriter"], &vacancies["named"]);
+    standalone.render(intermediate.clone()).unwrap();
+    assert!(
+        standalone
+            .render(declaration(
+                &vacancies["standaloneWriter"],
+                &vacancies["namedFilled"]
+            ))
+            .unwrap_err()
+            .to_string()
+            .contains("edited row identity changed")
+    );
+    assert!(standalone.render(intermediate).unwrap().is_empty());
     for unsafe_order in [true, false] {
         let mut runtime = Reconciler::with_version([], WireVersion::V1);
         let root = &cases["views"]["nested"]["root"];

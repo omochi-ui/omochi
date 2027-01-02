@@ -1212,6 +1212,9 @@ fn select_conversions<'a>(
             .clone()
             .any(|(_, scope)| scope.has_named_calls(kind));
     let alternatives = alternatives_in_kind;
+    let expression = alternatives
+        .clone()
+        .any(|(_, scope)| scope.expression_shape(kind & analysis::OBJECT));
     let binding = alternatives
         .clone()
         .any(|(_, scope)| scope.admits_binding(kind));
@@ -1252,6 +1255,12 @@ fn select_conversions<'a>(
         let shapes = scope.kinds() & kind;
         if sites.is_empty() && shapes & (analysis::OBJECT | analysis::ARRAY) == 0 {
             literal_string |= shapes & analysis::STRING != 0;
+            continue;
+        }
+        // The expression encoder traverses arrays. An array of unchanged
+        // literals is compatible, whereas child IDs or expression sites
+        // need their own conversion to remain reachable.
+        if expression && sites.is_empty() && scope.preserves_expression_literals(kind) {
             continue;
         }
         if binding && expression_fields(branch, &sites, path) {
@@ -2401,6 +2410,54 @@ mod tests {
         ] {
             let schema = json!({"allOf":[common_ref("FunctionCall"),{"properties":{"args":{"properties":{"file":file}}}}]});
             Property::analyze("item".into(), schema, false, false).unwrap();
+        }
+    }
+
+    #[test]
+    fn named_call_can_alternate_with_literal_arrays() {
+        let named = json!({"allOf": [common_ref("FunctionCall"),
+            {"properties":{"@call":{"enum":["foo"]}}}]});
+        let literals = json!({"type":"array", "items":{"type":"string"}});
+        for alternatives in [json!([named, literals]), json!([literals, named])] {
+            let decl =
+                Property::analyze("value".into(), json!({"anyOf":alternatives}), false, false)
+                    .unwrap();
+            assert_eq!(decl.sites, Sites::from([("value".into(), "call-value")]));
+        }
+        for items in [common_ref("Child"), common_ref("DataBinding")] {
+            let schema = json!({"anyOf":[named, {"type":"array","items":items}]});
+            assert!(Property::analyze("value".into(), schema, false, false).is_err());
+        }
+    }
+
+    #[test]
+    fn known_call_constraints_keep_their_selector_beside_an_open_call() {
+        let named = json!({"allOf": [common_ref("FunctionCall"), {"properties":{
+            "@call":{"enum":["getIcon"]},
+            "args":{"type":"object","properties":{"icon": common_ref("DataBinding")}}
+        }}]});
+        for generic in [
+            common_ref("FunctionCall"),
+            json!({"allOf":[common_ref("FunctionCall"), {"properties":{
+                "@call":{"pattern":"^getText"}
+            }}]}),
+        ] {
+            for alternatives in [json!([named, generic]), json!([generic, named])] {
+                let decl = Property::analyze(
+                    "content".into(),
+                    json!({"oneOf":alternatives}),
+                    false,
+                    false,
+                )
+                .unwrap();
+                assert_eq!(
+                    decl.sites,
+                    Sites::from([
+                        ("content".into(), "call"),
+                        ("content.~6.getIcon.args.icon".into(), "binding"),
+                    ])
+                );
+            }
         }
     }
 

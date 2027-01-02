@@ -754,7 +754,17 @@ class FormDrafts {
     List<Json> components,
   ) {
     final active = _active[id];
-    final plan = active?.state.components(currentModel(), components);
+    final current = currentModel();
+    final prior = _bindings[current];
+    final plan = active?.state.components(
+      current,
+      components,
+      collections: [
+        ...?prior?.collections,
+        ...?prior?._templateMaps.values.expand((maps) => maps),
+      ],
+      templateRows: prior?.rows ?? const [],
+    );
     if (active == null || plan == null) return null;
     return (
       data: plan.data,
@@ -968,13 +978,13 @@ class FormDrafts {
 
   bool pending(String id) => _pending.containsKey(id);
 
-  ({Map<String, DraftChange> fields, _Bindings bindings}) _restorable(
+  ({DraftPlan? plan, _Bindings bindings}) _restorable(
     String id,
     core.SurfaceModel surface,
   ) {
     final draft = _pending[id];
     if (draft == null || draft.form == null || draft.form != _form(surface)) {
-      return (fields: {}, bindings: _Bindings());
+      return (plan: null, bindings: _Bindings());
     }
     final result = <String, DraftChange>{};
     var bindings = _Bindings();
@@ -1026,6 +1036,7 @@ class FormDrafts {
     // Dropping an edit can grow a collection. Replay from the server on
     // every pass so each remaining edit must still fit the expansion budget.
     // Each pass removes at least one of the (at most 32) edits or finishes.
+    final state = DraftState(surface.dataModel.get('/'));
     while (result.isNotEmpty) {
       Object? model = surface.dataModel.get('/');
       result.removeWhere((path, change) {
@@ -1046,6 +1057,25 @@ class FormDrafts {
           if (!entry.value.dependencies.values.every(result.containsKey))
             entry.key,
       };
+      if (rejected.isNotEmpty) {
+        result.removeWhere((path, _) => rejected.contains(path));
+        continue;
+      }
+      if (result.isEmpty) break;
+      final projection = state.restore(
+        result,
+        collections: bindings.templates.map((scope) => scope.collection),
+      );
+      if (projection.state.changes.length != result.length) {
+        result.removeWhere(
+          (path, _) => !projection.state.changes.containsKey(path),
+        );
+        continue;
+      }
+      // Capacity is checked on each write above. Validate constraints
+      // against the exact display that the restore decision will install.
+      model = projection.data;
+      bindings = _index(surface, data: model);
       for (final saved in retained) {
         if (!result.keys.any((path) => overlappingDraftPaths(path, saved.path)))
           continue;
@@ -1077,12 +1107,12 @@ class FormDrafts {
           candidate.dispose();
         }
       }
-      if (rejected.isEmpty) break;
+      if (rejected.isEmpty) return (plan: projection, bindings: bindings);
       for (final path in rejected) {
         result.remove(path);
       }
     }
-    return (fields: result, bindings: bindings);
+    return (plan: null, bindings: bindings);
   }
 
   // The last writer can be an unconstrained alias of a date or number.
@@ -1179,21 +1209,21 @@ class FormDrafts {
   }
 
   bool canRestore(String id, core.SurfaceModel surface) =>
-      _restorable(id, surface).fields.isNotEmpty;
+      _restorable(id, surface).plan != null;
 
   List<String> skipped(String id, core.SurfaceModel surface) {
-    final kept = _restorable(id, surface).fields;
+    final kept = _restorable(id, surface).plan?.state.changes;
     return [
       for (final path in _pending[id]?.edits.keys ?? const <String>[])
-        if (!kept.containsKey(path)) path,
+        if (kept?.containsKey(path) != true) path,
       if (_pending[id]?.omitted == true) '…',
     ];
   }
 
   void decide(String id, core.SurfaceModel surface, {required bool restore}) {
     if (restore) {
-      final (:fields, :bindings) = _restorable(id, surface);
-      if (fields.isEmpty) throw StateError('Form changed');
+      final (:plan, :bindings) = _restorable(id, surface);
+      if (plan == null) throw StateError('Form changed');
       final model = surface.dataModel;
       // Compare confirmed rows before replaying any unrelated restored edits.
       final rows = _ReconnectRows(model);
@@ -1205,12 +1235,16 @@ class FormDrafts {
           ))
             entry.key,
       ];
-      final plan = DraftState(model.get('/')).restore(fields);
       core.batch(() {
         model.set('/', plan.data);
         _active[id] = _LiveForm(_pending[id]!.form, plan.state);
-        bindings.install(surface, plan.state, restored: restored);
-        advanceDraftVersion(model);
+        bindings.install(
+          surface,
+          plan.state,
+          restored: restored,
+          invalidated: plan.invalidated,
+        );
+        advanceDraftVersion(model, invalidated: plan.invalidated);
       });
     }
     _pending.remove(id);

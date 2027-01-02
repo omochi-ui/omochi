@@ -4289,6 +4289,98 @@ void _ownershipTests() {
     });
   }
 
+  for (final changedOwner in [false, true]) {
+    testWidgets('restored drafts recheck sibling collisions ($changedOwner)', (
+      tester,
+    ) async {
+      control('original', {
+        'value': {'@path': '/selection'},
+      });
+      data['groups'] = [
+        {'name': 'A'},
+        {'name': 'B'},
+      ];
+      data['flags'] = [
+        {'id': 'X'},
+      ];
+      data['memo'] = 'initial';
+      component('root')['children'] = [
+        'flags',
+        'second',
+        'groups',
+        'memo',
+        'save',
+      ];
+      components.addAll([
+        {
+          'id': 'flags',
+          'component': 'List',
+          'children': {'path': '/flags', 'componentId': 'first'},
+        },
+        {
+          'id': 'groups',
+          'component': 'List',
+          'children': {'path': '/groups', 'componentId': 'field'},
+        },
+        {
+          ...component('field'),
+          'id': 'first',
+          'value': {'@path': '/groups/0/name'},
+        },
+        {
+          ...component('field'),
+          'id': 'second',
+          'value': {'@path': '/groups/1/name'},
+        },
+        {
+          ...component('field'),
+          'id': 'memo',
+          'value': {'@path': '/memo'},
+        },
+      ]);
+      await mount(tester);
+      await edit(tester, index: 0, value: 'C');
+      await edit(tester, index: 1, value: 'A');
+      await edit(tester, index: 3, value: 'draft');
+      await edit(tester, index: 4, value: 'memo');
+      await tester.pumpWidget(const SizedBox());
+      client.onRetract(channelOf(counterId));
+      client.scope = TestScope('new');
+      if (changedOwner)
+        data['flags'] = [
+          {'id': 'Y'},
+        ];
+      client.onMessage(_create(components, data: data));
+      expect(
+        hub.skippedDrafts(counterId),
+        unorderedEquals(
+          changedOwner
+              ? ['/groups/0/name', '/groups/1/name', '/selection']
+              : [],
+        ),
+      );
+      expect(hub.canRestore(counterId), isTrue);
+      hub.reviewInput(counterId, restore: true);
+      await _mount(tester, hub);
+      await save(tester);
+      final model = hub.contextForSurface(counterId).dataModel;
+      expect(model.get('/memo'), 'memo');
+      expect(
+        model.get('/groups'),
+        changedOwner
+            ? [
+                {'name': 'A'},
+                {'name': 'B'},
+              ]
+            : [
+                {'name': 'C'},
+                {'name': 'A'},
+              ],
+      );
+      expect(saved()['input'], changedOwner ? 'original' : 'draft');
+    });
+  }
+
   for (final hide in [false, true]) {
     testWidgets(
       'a standalone edit needs an unchanged confirmed map row on reconnect (hidden: $hide)',
