@@ -247,10 +247,11 @@ impl Panel {
         if let Some(old) = existing
             && rebound
         {
-            view_records.extend(drafts.settle_rebound(
+            view_records.extend(drafts.settle_owners(
                 snapshot.data_model(id).unwrap_or(&Value::Null),
                 old.snapshot.data_model(id).unwrap_or(&Value::Null),
                 &old.drafts,
+                None,
                 &mut reset,
                 old.mounted_rows(),
             )?);
@@ -520,13 +521,20 @@ impl PanelHandle {
                 reset.extend(invalidation.paths);
             }
             let record = invalidation.record.as_ref();
-            if replaces_rows || !reset.is_empty() || record.is_some() {
-                drafts.prune_scopes(confirmed, &s.drafts, &mut reset, s.mounted_rows())?;
+            if replaces_rows || !reset.is_empty() || invalidation.recheck_projection {
+                let views = drafts.settle_owners(
+                    confirmed,
+                    confirmed,
+                    &s.drafts,
+                    Some(path),
+                    &mut reset,
+                    s.mounted_rows(),
+                )?;
                 s.retain_local(&mut local, &drafts, confirmed, &reset, record);
-            }
-            if !invalidation.view_records.is_empty() {
-                generation = state.next_generation;
-                reset.extend(invalidation.view_records);
+                if !views.is_empty() || s.revokes_callbacks(&reset) {
+                    generation = state.next_generation;
+                }
+                reset.extend(views);
             }
         } else {
             local.insert(

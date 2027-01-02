@@ -112,7 +112,8 @@ static void check_deleted_row_cancels_checkbox_press() {
         "the retired checkbox kept its presentation lifetime");
 }
 
-static void check_restored_id_cancels_checkbox_press(bool indirect) {
+static void check_restored_id_cancels_checkbox_press(bool indirect,
+                                                     bool whole_row) {
   omochi::Panel panel;
   panel.apply(R"({
     "version":"1.0","createSurface":{"surfaceId":"main",
@@ -131,6 +132,12 @@ static void check_restored_id_cancels_checkbox_press(bool indirect) {
     panel.apply(
         R"({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
       {"id":"root","component":"Column","children":["orders","flag","save"]}
+    ]}})");
+  }
+  if (whole_row) {
+    panel.apply(
+        R"({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
+      {"id":"identity","component":"TextField","label":"ID","value":{"@path":"/groups/0"}}
     ]}})");
   }
   check(panel.edit("main", "identity", R"("B")"),
@@ -381,8 +388,9 @@ int main(int argc, char **argv) {
   try {
     check_scalar_editor();
     check_deleted_row_cancels_checkbox_press();
-    check_restored_id_cancels_checkbox_press(false);
-    check_restored_id_cancels_checkbox_press(true);
+    check_restored_id_cancels_checkbox_press(false, false);
+    check_restored_id_cancels_checkbox_press(true, false);
+    check_restored_id_cancels_checkbox_press(true, true);
     check_slider_steps();
     check_daily_time_limit();
     check_date_confirmation();

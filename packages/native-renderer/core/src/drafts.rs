@@ -131,6 +131,7 @@ pub(super) struct Invalidation {
     pub record: Option<RecordChange>,
     pub revokes_identity: bool,
     pub view_records: BTreeSet<String>,
+    pub recheck_projection: bool,
     pub removed_map_key: Option<String>,
 }
 
@@ -1067,10 +1068,18 @@ impl Drafts {
                     .map(str::to_owned)
             })
             .collect();
-        let ids: Vec<_> = writes
+        let ids: BTreeSet<_> = writes
             .iter()
-            .copied()
-            .filter(|path| path.ends_with("/id"))
+            .filter_map(|path| {
+                if path.ends_with("/id") {
+                    return Some((*path).to_owned());
+                }
+                // A draft for the whole record can hide its confirmed ID.
+                let identity = format!("{path}/id");
+                (id(displayed.pointer(&identity)).is_some()
+                    || id(confirmed.pointer(&identity)).is_some())
+                .then_some(identity)
+            })
             .collect();
         let mut view_records = BTreeSet::new();
         if arrays.is_empty() && ids.is_empty() {
@@ -1108,11 +1117,12 @@ impl Drafts {
         Ok(view_records)
     }
 
-    pub fn settle_rebound<'a>(
+    pub fn settle_owners<'a>(
         &mut self,
         confirmed: &Value,
         prior_confirmed: &Value,
         prior: &Self,
+        own_write: Option<&str>,
         reset: &mut BTreeSet<String>,
         mounted: impl Iterator<Item = &'a str> + Clone,
     ) -> Result<BTreeSet<String>, String> {
@@ -1129,9 +1139,9 @@ impl Drafts {
             views.extend(self.reconcile_projection(
                 confirmed,
                 &displayed,
-                prior.edits.keys().map(String::as_str),
+                prior.edits.keys().map(String::as_str).chain(own_write),
                 &maps,
-                None,
+                own_write,
                 reset,
             )?);
             if self.edits.len() == count {
@@ -1186,7 +1196,7 @@ impl Drafts {
             &maps,
         );
         let count = self.edits.len();
-        let mut removed = BTreeSet::new();
+        let mut removed_other = false;
         self.edits.retain(|key, edit| {
             let retained = !covers(&path, key)
                 && !(change.is_some() && edit.ownership.local_ids.contains(&path))
@@ -1195,7 +1205,7 @@ impl Drafts {
                 && !edit.ownership.replaced_scopes(record, edit.scopes())
                 && !edit.ownership.external_to_filled_row(key, &filled);
             if !retained && key != &path {
-                removed.insert(key.clone());
+                removed_other = true;
             }
             retained
         });
@@ -1228,20 +1238,11 @@ impl Drafts {
                         .external_to_filled_row(&binding.path, &filled)
             })
             .collect();
-        let mut reset: BTreeSet<_> = filled.union(&ambiguous).cloned().collect();
+        let reset = filled.union(&ambiguous).cloned().collect();
         self.retire_collection_owners(&reset);
-        let mut view_records = BTreeSet::new();
-        if change.is_some() || !removed.is_empty() {
-            let writes: Vec<_> = self.edits.keys().chain(&removed).cloned().collect();
-            view_records = self.reconcile_projection(
-                confirmed,
-                &before,
-                std::iter::once(path.as_str()).chain(writes.iter().map(String::as_str)),
-                &maps,
-                Some(&path),
-                &mut reset,
-            )?;
-        }
+        let recheck_projection = change.is_some()
+            || removed_other
+            || id(before.pointer(&format!("{path}/id"))).is_some();
         if let Some(record) = &change {
             self.retain_collections(|source, maps| {
                 !record.owns(&source.scope) || record.keeps_map(|path| maps.contains(path))
@@ -1253,7 +1254,7 @@ impl Drafts {
             Invalidation {
                 paths: reset,
                 record: record.cloned(),
-                view_records,
+                recheck_projection,
                 ..Default::default()
             },
         ))
@@ -1457,6 +1458,7 @@ impl Drafts {
             revokes_identity,
             view_records,
             removed_map_key,
+            ..Default::default()
         };
         let Some(live) = live else {
             return Ok((next, invalidation(reset, view_records)));

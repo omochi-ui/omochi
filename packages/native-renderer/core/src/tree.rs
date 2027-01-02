@@ -248,10 +248,11 @@ impl Surface {
             .collect();
         let discarded = self.drafts.discard_rebound_inputs(&templates);
         if discarded {
-            let views = self.drafts.settle_rebound(
+            let views = self.drafts.settle_owners(
                 self.snapshot.data_model(id).unwrap_or(&Value::Null),
                 previous.snapshot.data_model(id).unwrap_or(&Value::Null),
                 &previous.drafts,
+                None,
                 reset,
                 previous.mounted_rows(),
             )?;

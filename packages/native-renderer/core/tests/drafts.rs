@@ -2480,15 +2480,22 @@ fn local_and_received_collisions_use_the_projected_siblings() {
 
 #[test]
 fn revoking_a_draft_rechecks_siblings_outside_the_server_write() {
-    for trigger in ["server", "local", "rebind"] {
+    for trigger in ["server", "local", "picker", "rebind"] {
         let mut panel = Panel::default();
+        let flags = if trigger == "picker" {
+            json!(["X"])
+        } else {
+            json!([{"id":"X"}])
+        };
         panel.apply(&json!({"version":"1.0","createSurface":{
         "surfaceId":"main","catalogId":BASIC_CATALOG,
-        "dataModel":{"groups":[{"name":"A"},{"name":"B"}],"flags":[{"id":"X"}],"boxes":[{}],"selection":"original"},
+        "dataModel":{"groups":[{"name":"A"},{"name":"B"}],"flags":flags,"boxes":[{}],"selection":"original"},
         "components":[
-            {"id":"root","component":"Column","children":["flags","groups","second","save","boxes"]},
+            {"id":"root","component":"Column","children":["flags","groups","second","save","boxes","picker"]},
             {"id":"boxes","component":"List","children":{"path":"/boxes","componentId":"identity"}},
             {"id":"identity","component":"TextField","label":"ID","value":{"@path":"/flags/0/id"}},
+            {"id":"picker","component":"ChoicePicker","label":"Flags","variant":"multipleSelection",
+              "options":[{"label":"X","value":"X"},{"label":"Y","value":"Y"}],"value":{"@path":"/flags"}},
             {"id":"flags","component":"List","children":{"path":"/flags","componentId":"first"}},
             {"id":"groups","component":"List","children":{"path":"/groups","componentId":"field"}},
             {"id":"first","component":"TextField","label":"First","value":{"@path":"/groups/0/name"}},
@@ -2508,6 +2515,7 @@ fn revoking_a_draft_rechecks_siblings_outside_the_server_write() {
                     {"id":"flags","component":"List","children":{"path":"/boxes","componentId":"first"}}
                 ]
             }})).unwrap(),
+            "picker" => { panel.edit("main","picker",json!(["Y"])).unwrap(); },
             "local" => {panel.edit("main", "identity", json!("Y")).unwrap();},
             _ => panel.apply(&patch("/flags/0/id", json!("Y"))).unwrap(),
         }
