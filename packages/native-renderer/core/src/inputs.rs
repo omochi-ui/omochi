@@ -160,8 +160,11 @@ pub fn accepts(kind: &str, props: &Value, current: Option<&Value>) -> bool {
         return slider_edit(props, current.clone())
             .and_then(|v| v.as_f64())
             .is_some_and(|tick| {
+                if tick == min || tick == max {
+                    return tick == selected;
+                }
                 let tolerance =
-                    (8. * f64::EPSILON * min.abs().max(max.abs())).min((max - min) / steps / 16.);
+                    (8. * f64::EPSILON * min.abs().max(max.abs())).min((max - min) / steps * 1e-6);
                 (tick - selected).abs() <= tolerance
             });
     }
