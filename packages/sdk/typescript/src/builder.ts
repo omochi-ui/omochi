@@ -1,9 +1,10 @@
-import { usesObjectMerge, buttonContexts, validateInputLiteral } from './v1.js';
+import { usesObjectMerge, validateInputLiteral } from './v1.js';
 import { validateSlot } from './wire.js';
 import {
   Expr,
   MERGE_OBJECTS_CAPABILITY,
   localReference,
+  buttonContexts,
   snapshotRoot,
 } from './expression.js';
 import type {
@@ -73,7 +74,6 @@ export class UI<Components extends ComponentMap = BasicComponentMap> {
     props: {},
     slots: [{ path: '/children', kind: 'list', nodes: [] }],
   };
-  private readonly buttons = new Set<string>();
   private readonly targets: NodeIR[][] = [this.root.slots![0]!.nodes];
   private readonly data: JsonObject;
   private readonly bindings = new WeakSet<object>();
@@ -288,7 +288,7 @@ export class UI<Components extends ComponentMap = BasicComponentMap> {
       } as unknown as JsonObject,
       key ?? `action:${actionName}`,
     );
-    this.buttons.add(node.key);
+    buttonContexts.add(node);
     this.slot(node, '/child', 'single', (ui) =>
       ui.text(label, { key: `${node.key}:label` }),
     );
@@ -419,12 +419,6 @@ export class UI<Components extends ComponentMap = BasicComponentMap> {
 
   build(): Declaration {
     const root = snapshotRoot(this.root, this.bindings);
-    const pending = [root];
-    while (pending.length) {
-      const node = pending.pop()!;
-      if (this.buttons.has(node.key)) buttonContexts.add(node);
-      for (const slot of node.slots ?? []) pending.push(...slot.nodes);
-    }
     const inputs = this.data.inputs as JsonObject;
     for (const name of Object.keys(inputs))
       if (!this.uncontrolledInputNames.has(name)) delete inputs[name];
