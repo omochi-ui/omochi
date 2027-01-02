@@ -2480,7 +2480,7 @@ fn local_and_received_collisions_use_the_projected_siblings() {
 
 #[test]
 fn revoking_a_draft_rechecks_siblings_outside_the_server_write() {
-    for local in [false, true] {
+    for trigger in ["server", "local", "rebind"] {
         let mut panel = Panel::default();
         panel.apply(&json!({"version":"1.0","createSurface":{
         "surfaceId":"main","catalogId":BASIC_CATALOG,
@@ -2502,10 +2502,14 @@ fn revoking_a_draft_rechecks_siblings_outside_the_server_write() {
         panel.edit("main", "second", json!("A")).unwrap();
         let second = &panel.tree("main").unwrap().children[1].children[1].key;
         panel.edit_instance("main", second, json!("draft")).unwrap();
-        if local {
-            panel.edit("main", "identity", json!("Y")).unwrap();
-        } else {
-            panel.apply(&patch("/flags/0/id", json!("Y"))).unwrap();
+        match trigger {
+            "rebind" => panel.apply(&json!({"version":"1.0","updateComponents":{
+                "surfaceId":"main","components":[
+                    {"id":"flags","component":"List","children":{"path":"/boxes","componentId":"first"}}
+                ]
+            }})).unwrap(),
+            "local" => {panel.edit("main", "identity", json!("Y")).unwrap();},
+            _ => panel.apply(&patch("/flags/0/id", json!("Y"))).unwrap(),
         }
         assert_eq!(
             panel.action("main", "save").unwrap()["action"]["context"]["input"],
@@ -2548,5 +2552,43 @@ fn a_projection_with_no_drafts_still_retires_ambiguous_template_owners() {
             panel.action("main", "save").unwrap()["action"]["context"]["input"],
             json!({"id":"M","ja":expected})
         );
+    }
+}
+
+#[test]
+fn reactivating_a_draft_rechecks_its_visible_siblings() {
+    for (sibling, expected) in [("C", "original"), ("D", "draft")] {
+        let mut panel = Panel::default();
+        panel.apply(&json!({"version":"1.0","createSurface":{
+            "surfaceId":"main","catalogId":BASIC_CATALOG,
+            "dataModel":{"groups":[{"name":"A"},{"name":"B"}],"flags":[{"id":"X"}],
+                         "boxes":[{}],"selection":"original"},
+            "components":[
+                {"id":"root","component":"Column","children":["flags","groups","second","save","boxes"]},
+                {"id":"flags","component":"List","children":{"path":"/flags","componentId":"first"}},
+                {"id":"boxes","component":"List","children":{"path":"/boxes","componentId":"identity"}},
+                {"id":"identity","component":"TextField","label":"ID","value":{"@path":"/flags/0/id"}},
+                {"id":"groups","component":"List","children":{"path":"/groups","componentId":"field"}},
+                {"id":"first","component":"TextField","label":"First","value":{"@path":"/groups/0/name"}},
+                {"id":"second","component":"TextField","label":"Second","value":{"@path":"/groups/1/name"}},
+                {"id":"field","component":"TextField","label":"Selection","value":{"@path":"/selection"}},
+                {"id":"save","component":"Button","child":"label","action":{"event":{"name":"save","context":{
+                    "input":{"@path":"/selection"},"groups":{"@path":"/groups"}}}}},
+                {"id":"label","component":"Text","text":"Save"}
+            ]
+        }})).unwrap();
+        let action = |p: &Panel| p.action("main", "save").unwrap()["action"]["context"].clone();
+        panel.edit("main", "first", json!("C")).unwrap();
+        panel.edit("main", "identity", json!("Y")).unwrap();
+        assert_eq!(action(&panel)["groups"][0]["name"], "A");
+        panel.edit("main", "second", json!(sibling)).unwrap();
+        let field = &panel.tree("main").unwrap().children[1].children[1].key;
+        panel.edit_instance("main", field, json!("draft")).unwrap();
+        assert_eq!(action(&panel)["input"], "draft");
+        panel.apply(&patch("/flags/0/id", json!("X"))).unwrap();
+        assert_eq!(action(&panel)["input"], expected);
+        if sibling == "D" {
+            assert_eq!(action(&panel)["groups"], json!([{"name":"C"},{"name":"D"}]));
+        }
     }
 }

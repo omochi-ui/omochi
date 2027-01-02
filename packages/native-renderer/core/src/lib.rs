@@ -240,18 +240,20 @@ impl Panel {
             None => Default::default(),
         };
         let mut reset = invalidation.paths;
+        let mut view_records = invalidation.view_records;
         let rebound = body["components"]
             .as_array()
             .is_some_and(|batch| drafts.discard_rebound_templates(batch, &mut reset));
         if let Some(old) = existing
             && rebound
         {
-            drafts.prune_scopes(
-                snapshot.data_model(id).unwrap_or(&json!({})),
+            view_records.extend(drafts.settle_rebound(
+                snapshot.data_model(id).unwrap_or(&Value::Null),
+                old.snapshot.data_model(id).unwrap_or(&Value::Null),
                 &old.drafts,
                 &mut reset,
                 old.mounted_rows(),
-            )?;
+            )?);
         }
         let removed = invalidation.removed_map_key.as_deref();
         let is_removed = |path: &str| removed.is_some_and(|row| drafts::covers(row, path));
@@ -274,10 +276,8 @@ impl Panel {
                 invalidation.record.as_ref(),
             );
             changed_identity |= previous != local.keys().filter(|key| unrelated(key)).count();
-            if let Some(record) = invalidation.view_record {
-                callback_reset.insert(record.clone());
-                reset.insert(record);
-            }
+            callback_reset.extend(view_records.iter().cloned());
+            reset.extend(view_records);
         }
         // The callback table gives deleted map owners their own revision.
         // Other ownership changes still invalidate the surface generation.
@@ -524,8 +524,9 @@ impl PanelHandle {
                 drafts.prune_scopes(confirmed, &s.drafts, &mut reset, s.mounted_rows())?;
                 s.retain_local(&mut local, &drafts, confirmed, &reset, record);
             }
-            if let Some(record) = invalidation.view_record {
-                reset.insert(record);
+            if !invalidation.view_records.is_empty() {
+                generation = state.next_generation;
+                reset.extend(invalidation.view_records);
             }
         } else {
             local.insert(

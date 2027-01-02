@@ -112,20 +112,27 @@ static void check_deleted_row_cancels_checkbox_press() {
         "the retired checkbox kept its presentation lifetime");
 }
 
-static void check_restored_id_cancels_checkbox_press() {
+static void check_restored_id_cancels_checkbox_press(bool indirect) {
   omochi::Panel panel;
   panel.apply(R"({
     "version":"1.0","createSurface":{"surfaceId":"main",
     "catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
-    "dataModel":{"groups":[{"id":"A","ok":false}]},
+    "dataModel":{"groups":[{"id":"A","ok":false}],"orders":[{"id":"X"}]},
     "components":[
       {"id":"root","component":"Column","children":["identity","flag","save"]},
+      {"id":"orders","component":"List","children":{"path":"/orders","componentId":"identity"}},
       {"id":"identity","component":"TextField","label":"ID","value":{"@path":"/groups/0/id"}},
       {"id":"flag","component":"CheckBox","label":"Flag","value":{"@path":"/groups/0/ok"}},
       {"id":"save","component":"Button","child":"label","action":{"event":{
         "name":"save","context":{"groups":{"@path":"/groups"}}}}},
       {"id":"label","component":"Text","text":"Save"}
     ]}})");
+  if (indirect) {
+    panel.apply(
+        R"({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
+      {"id":"root","component":"Column","children":["orders","flag","save"]}
+    ]}})");
+  }
   check(panel.edit("main", "identity", R"("B")"),
         "could not set the temporary ID");
   omochi::QtPanel view(panel, "main", [](std::string) {});
@@ -137,8 +144,13 @@ static void check_restored_id_cancels_checkbox_press() {
   QApplication::processEvents();
   send_key(QEvent::KeyPress, Qt::Key_Space);
   check(pressed->isDown(), "Space did not press the temporary checkbox");
-  panel.apply(R"({"version":"1.0","updateDataModel":{
-    "surfaceId":"main","path":"/groups/0/id","value":"A"}})");
+  if (indirect) {
+    panel.apply(R"({"version":"1.0","updateDataModel":{
+      "surfaceId":"main","path":"/orders/0/id","value":"Y"}})");
+  } else {
+    panel.apply(R"({"version":"1.0","updateDataModel":{
+      "surfaceId":"main","path":"/groups/0/id","value":"A"}})");
+  }
   view.refresh();
   auto *replacement = view.findChild<QCheckBox *>();
   check(replacement, "missing checkbox for the restored ID");
@@ -369,7 +381,8 @@ int main(int argc, char **argv) {
   try {
     check_scalar_editor();
     check_deleted_row_cancels_checkbox_press();
-    check_restored_id_cancels_checkbox_press();
+    check_restored_id_cancels_checkbox_press(false);
+    check_restored_id_cancels_checkbox_press(true);
     check_slider_steps();
     check_daily_time_limit();
     check_date_confirmation();

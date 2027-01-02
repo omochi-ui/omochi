@@ -248,8 +248,9 @@ impl Surface {
             .collect();
         let discarded = self.drafts.discard_rebound_inputs(&templates);
         if discarded {
-            self.drafts.prune_scopes(
-                self.snapshot.data_model(id).unwrap_or(&json!({})),
+            let views = self.drafts.settle_rebound(
+                self.snapshot.data_model(id).unwrap_or(&Value::Null),
+                previous.snapshot.data_model(id).unwrap_or(&Value::Null),
                 &previous.drafts,
                 reset,
                 previous.mounted_rows(),
@@ -261,6 +262,7 @@ impl Surface {
                 reset,
                 None,
             );
+            reset.extend(views);
         }
         Ok(discarded || previous_local != self.local.len())
     }

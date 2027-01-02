@@ -235,8 +235,10 @@ that record, including a locally edited id. Treat ID removal as a change. Never
 follow a row to another position, even when multiple rows have the same
 ID. For anonymous rows preserve siblings across leaf patches. If an
 update makes two anonymous records identical, invalidate edits on both.
-Check for collisions in the confirmed model and in the displayed model
-after reapplying surviving drafts. Always use the full confirmed row to check a reconnect. A map key identifies its
+Check for collisions in the confirmed model and after recomposing the
+displayed model. This includes drafts that become visible or are withdrawn
+after a write, a template rebind, or a partial reconnect restore. Always use
+the full confirmed row to check a reconnect. A map key identifies its
 row. A child write that populates a null map value preserves that key's
 owner, including a hidden template registered from the row. A child write
 that fills a vacant array position retires the prior row's external

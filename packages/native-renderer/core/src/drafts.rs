@@ -130,7 +130,7 @@ pub(super) struct Invalidation {
     pub local_rows: BTreeSet<String>,
     pub record: Option<RecordChange>,
     pub revokes_identity: bool,
-    pub view_record: Option<String>,
+    pub view_records: BTreeSet<String>,
     pub removed_map_key: Option<String>,
 }
 
@@ -1047,22 +1047,97 @@ impl Drafts {
         self.retire_collection_owners(rows);
     }
 
-    fn projected_collisions<'a>(
-        &'a self,
+    // All paths can change which edits are visible, including a rollback
+    // that restores an edit without removing it from the saved draft set.
+    fn reconcile_projection<'a>(
+        &mut self,
         confirmed: &Value,
         displayed: &Value,
         writes: impl IntoIterator<Item = &'a str>,
         maps: &BTreeSet<&'a str>,
+        own_write: Option<&str>,
+        reset: &mut BTreeSet<String>,
     ) -> Result<BTreeSet<String>, String> {
+        let writes: BTreeSet<_> = writes.into_iter().collect();
         let arrays: BTreeSet<_> = writes
-            .into_iter()
-            .flat_map(|key| affected_arrays(self, displayed, key, maps))
+            .iter()
+            .flat_map(|key| {
+                affected_arrays(self, displayed, key, maps)
+                    .into_iter()
+                    .map(str::to_owned)
+            })
             .collect();
-        if arrays.is_empty() {
-            return Ok(BTreeSet::new());
+        let ids: Vec<_> = writes
+            .iter()
+            .copied()
+            .filter(|path| path.ends_with("/id"))
+            .collect();
+        let mut view_records = BTreeSet::new();
+        if arrays.is_empty() && ids.is_empty() {
+            return Ok(view_records);
         }
-        let projected = self.compose(confirmed.clone())?;
-        Ok(ambiguous_rows(self, displayed, &projected, arrays, maps))
+        loop {
+            let projected = self.compose(confirmed.clone())?;
+            for path in &ids {
+                let old = id(displayed.pointer(path));
+                let current = id(projected.pointer(path));
+                if !optional_equal(old, current)
+                    && let Some(change) = RecordChange::at(displayed, path, current.is_some())
+                    && self.replaces_record(&change)
+                {
+                    view_records.insert(change.path);
+                }
+            }
+            let ambiguous = ambiguous_rows(
+                self,
+                displayed,
+                &projected,
+                arrays.iter().map(String::as_str),
+                maps,
+            );
+            if ambiguous.is_empty() {
+                break;
+            }
+            let count = self.edits.len();
+            self.retire_ambiguous_rows(&ambiguous, own_write);
+            reset.extend(ambiguous);
+            if self.edits.len() == count {
+                break;
+            }
+        }
+        Ok(view_records)
+    }
+
+    pub fn settle_rebound<'a>(
+        &mut self,
+        confirmed: &Value,
+        prior_confirmed: &Value,
+        prior: &Self,
+        reset: &mut BTreeSet<String>,
+        mounted: impl Iterator<Item = &'a str> + Clone,
+    ) -> Result<BTreeSet<String>, String> {
+        let displayed = prior.compose(prior_confirmed.clone())?;
+        let maps: BTreeSet<_> = prior
+            .ownerships(std::iter::empty())
+            .flat_map(|owner| owner.maps.iter().map(String::as_str))
+            .chain(prior.collections.keys().map(String::as_str))
+            .collect();
+        let mut views = BTreeSet::new();
+        loop {
+            self.prune_scopes(confirmed, prior, reset, mounted.clone())?;
+            let count = self.edits.len();
+            views.extend(self.reconcile_projection(
+                confirmed,
+                &displayed,
+                prior.edits.keys().map(String::as_str),
+                &maps,
+                None,
+                reset,
+            )?);
+            if self.edits.len() == count {
+                return Ok(views);
+            }
+        }
     }
 
     pub fn edit(
@@ -1155,30 +1230,17 @@ impl Drafts {
             .collect();
         let mut reset: BTreeSet<_> = filled.union(&ambiguous).cloned().collect();
         self.retire_collection_owners(&reset);
+        let mut view_records = BTreeSet::new();
         if change.is_some() || !removed.is_empty() {
-            loop {
-                let collision = self.projected_collisions(
-                    confirmed,
-                    &before,
-                    self.edits.keys().chain(&removed).map(String::as_str),
-                    &maps,
-                )?;
-                if collision.is_empty() {
-                    break;
-                }
-                let count = self.edits.len();
-                removed.extend(
-                    self.edits
-                        .keys()
-                        .filter(|key| invalidated(&collision, key))
-                        .cloned(),
-                );
-                self.retire_ambiguous_rows(&collision, Some(&path));
-                reset.extend(collision);
-                if self.edits.len() == count {
-                    break;
-                }
-            }
+            let writes: Vec<_> = self.edits.keys().chain(&removed).cloned().collect();
+            view_records = self.reconcile_projection(
+                confirmed,
+                &before,
+                std::iter::once(path.as_str()).chain(writes.iter().map(String::as_str)),
+                &maps,
+                Some(&path),
+                &mut reset,
+            )?;
         }
         if let Some(record) = &change {
             self.retain_collections(|source, maps| {
@@ -1186,16 +1248,12 @@ impl Drafts {
             });
         }
         self.check_size()?;
-        let view_record = change
-            .as_ref()
-            .filter(|change| self.replaces_record(change))
-            .map(|c| c.path.clone());
         Ok((
             self,
             Invalidation {
                 paths: reset,
                 record: record.cloned(),
-                view_record,
+                view_records,
                 ..Default::default()
             },
         ))
@@ -1386,20 +1444,22 @@ impl Drafts {
                 .is_some_and(|change| self.replaces_record(change) || had_local_id);
         let revokes_identity =
             revokes_identity || self.recreates_named_row(&path, |row| after.pointer(row).is_some());
-        let view_record = id_change
+        let mut view_records: BTreeSet<_> = id_change
             .as_ref()
             .filter(|change| displayed_id_changed && self.replaces_record(change))
-            .map(|change| change.path.clone());
-        let invalidation = |paths| Invalidation {
+            .map(|change| change.path.clone())
+            .into_iter()
+            .collect();
+        let invalidation = |paths, view_records| Invalidation {
             paths,
             local_rows,
             record: changed_record.cloned(),
             revokes_identity,
-            view_record,
+            view_records,
             removed_map_key,
         };
         let Some(live) = live else {
-            return Ok((next, invalidation(reset)));
+            return Ok((next, invalidation(reset, view_records)));
         };
         // The snapshot has already validated this write on the confirmed
         // model. Only deletions need the old containers to detect collapse.
@@ -1506,31 +1566,38 @@ impl Drafts {
             }
         }
         let mut pruned_at = self.edits.len();
+        let has_temporary_id = self.edits.iter().any(|(key, edit)| {
+            key.ends_with("/id") || edit.value.is_object() || edit.value.is_array()
+        });
         loop {
             if next.edits.len() < pruned_at {
                 next.prune_scopes(after, self, &mut reset, mounted.clone())?;
                 pruned_at = next.edits.len();
             }
-            // A removed draft can expose a collision outside the write,
-            // even when only its hidden collection registration remains.
-            let writes = std::iter::once(path.as_str()).chain(
-                self.edits
-                    .keys()
-                    .filter_map(|key| (!next.edits.contains_key(key)).then_some(key.as_str())),
-            );
-            let ambiguous = next.projected_collisions(after, &live, writes, &edited_maps)?;
-            if ambiguous.is_empty() {
-                break;
-            }
+            // An ID can reactivate an edit at another target without
+            // adding or removing a key from the saved draft history.
+            let writes: Vec<_> = self
+                .edits
+                .keys()
+                .filter_map(|key| {
+                    (has_temporary_id || !next.edits.contains_key(key)).then_some(key.as_str())
+                })
+                .collect();
             let count = next.edits.len();
-            next.retire_ambiguous_rows(&ambiguous, None);
-            reset.extend(ambiguous);
+            view_records.extend(next.reconcile_projection(
+                after,
+                &live,
+                std::iter::once(path.as_str()).chain(writes),
+                &edited_maps,
+                None,
+                &mut reset,
+            )?);
             if next.edits.len() == count {
                 break;
             }
         }
         next.check_size()?;
-        Ok((next, invalidation(reset)))
+        Ok((next, invalidation(reset, view_records)))
     }
 
     // A row-scoped write may itself create another list. Every iteration
