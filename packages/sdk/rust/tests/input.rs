@@ -933,7 +933,7 @@ fn merge_matches_shared_fixture_and_requires_capability() {
         )
         .render(declaration.clone())
         .unwrap();
-        let button = messages[0]["createSurface"]["components"]
+        let button = messages[1]["updateComponents"]["components"]
             .as_array()
             .unwrap()
             .iter()
