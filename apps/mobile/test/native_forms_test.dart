@@ -3948,19 +3948,21 @@ void _ownershipTests() {
     expect(enabled(), true);
   });
 
-  for (final key in ['valid', 'invalid']) {
-    testWidgets('slider tick at a nonzero minimum is $key', (tester) async {
-      final tick = fixture['sliderTick'];
-      control(tick[key], {
-        'component': 'Slider',
-        for (final k in ['min', 'max', 'steps']) k: tick[k],
+  for (final tick in fixture['sliderTicks']) {
+    for (final key in ['valid', 'invalid']) {
+      testWidgets('slider tick at minimum ${tick["min"]} is $key', (
+        tester,
+      ) async {
+        control(tick[key], {
+          'component': 'Slider',
+          for (final k in ['min', 'max', 'steps']) k: tick[k],
+        });
+        await mount(tester);
+        await save(tester);
+        expect(client.scope!.actions.length, key == 'valid' ? 1 : 0);
       });
-      await mount(tester);
-      await save(tester);
-      expect(client.scope!.actions.length, key == 'valid' ? 1 : 0);
-    });
+    }
   }
-
   testWidgets('a stale choice cannot reintroduce a removed option', (
     tester,
   ) async {

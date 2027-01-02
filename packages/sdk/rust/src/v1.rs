@@ -1060,6 +1060,7 @@ fn visit(
             node.key
         )));
     }
+    let button_context = button_context(node);
     node.key = component_id(&node.key);
     let catalog = if catalog == crate::STANDARD_CATALOG {
         BASIC_V1
@@ -1080,7 +1081,7 @@ fn visit(
         crate::wire::set_pointer(&mut node.props, &slot.path, Value::Null)?;
     }
     let mut scope = IndexScope {
-        button_context: button_context(node),
+        button_context,
         ..Default::default()
     };
     node.props = properties(&node.props, &node.component, catalog, sites, &mut scope)?;

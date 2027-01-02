@@ -480,7 +480,10 @@ function validInput(context: DataContext, editor: Binding) {
         min + (Math.round(position) / props.steps) * (props.max - min);
       return (
         Math.abs(tick - value) <=
-        Number.EPSILON * Math.max(Math.abs(min), Math.abs(props.max)) * 8
+        Math.min(
+          Number.EPSILON * Math.max(Math.abs(min), Math.abs(props.max)) * 8,
+          ((props.max - min) / props.steps) * 1e-6,
+        )
       );
     }
     case 'ChoicePicker': {
