@@ -3809,6 +3809,109 @@ void _ownershipTests() {
     expect(saved()['input'], 2.25);
   });
 
+  testWidgets('unweighted checkboxes scroll to the last row', (tester) async {
+    data['rows'] = [
+      for (var i = 0; i < 30; i++) {'label': 'Row $i', 'value': false},
+    ];
+    component('root').addAll({
+      'component': 'Column',
+      'children': {'componentId': 'field', 'path': '/rows'},
+    });
+    component('field').addAll({
+      'component': 'CheckBox',
+      'label': {'@path': 'label'},
+      'value': {'@path': 'value'},
+    });
+    await mount(tester);
+    await tester.ensureVisible(find.text('Row 29'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Row 29'));
+    await tester.pumpAndSettle();
+    expect(
+      hub.contextForSurface(counterId).dataModel.get('/rows/29/value'),
+      true,
+    );
+  });
+
+  for (final alias in [false, true]) {
+    for (final changed in [false, true]) {
+      testWidgets('picker options on reconnect alias=$alias changed=$changed', (
+        tester,
+      ) async {
+        control(
+          ['a'],
+          {
+            'component': 'ChoicePicker',
+            'variant': 'mutuallyExclusive',
+            'options': [
+              for (final v in ['a', 'b']) {'label': v, 'value': v},
+            ],
+          },
+        );
+        component('root')['children'] = ['field', 'alias', 'note', 'save'];
+        data['note'] = '';
+        for (final id in ['alias', 'note']) {
+          components.add({
+            'id': id,
+            'component': 'TextField',
+            'label': id,
+            'value': {'@path': id == 'alias' ? '/selection/0' : '/note'},
+          });
+        }
+        await mount(tester);
+        if (alias) {
+          await edit(tester, value: 'b');
+        } else {
+          await tester.tap(find.text('b'));
+          await tester.pumpAndSettle();
+        }
+        await edit(tester, index: 1, value: 'memo');
+        await tester.pumpWidget(const SizedBox());
+        client.onRetract(channelOf(counterId));
+        client.scope = TestScope('second');
+        if (changed) component('field')['options'][1]['label'] = 'Changed';
+        client.onMessage(_create(components, data: data));
+        expect(hub.canRestore(counterId), true);
+        hub.reviewInput(counterId, restore: true);
+        await _mount(tester, hub);
+        expect(hub.contextForSurface(counterId).dataModel.get('/note'), 'memo');
+        await save(tester);
+        expect(saved()['input'], [changed ? 'a' : 'b']);
+      });
+    }
+  }
+
+  testWidgets('missing date bound disables selection until it resolves', (
+    tester,
+  ) async {
+    control('', {
+      'component': 'DateTimeInput',
+      'max': {'@path': '/upper'},
+    });
+    await mount(tester);
+    bool enabled() => tester
+        .widget<modern.InputDecorator>(find.byType(modern.InputDecorator).first)
+        .decoration
+        .enabled;
+    expect(enabled(), false);
+    update('/upper', '2100-01-01');
+    await tester.pumpAndSettle();
+    expect(enabled(), true);
+  });
+
+  for (final key in ['valid', 'invalid']) {
+    testWidgets('slider tick at a nonzero minimum is $key', (tester) async {
+      final tick = fixture['sliderTick'];
+      control(tick[key], {
+        'component': 'Slider',
+        for (final k in ['min', 'max', 'steps']) k: tick[k],
+      });
+      await mount(tester);
+      await save(tester);
+      expect(client.scope!.actions.length, key == 'valid' ? 1 : 0);
+    });
+  }
+
   testWidgets('a stale choice cannot reintroduce a removed option', (
     tester,
   ) async {
