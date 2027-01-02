@@ -2,6 +2,17 @@
 use super::*;
 use std::rc::Rc;
 
+// JSON Schema uses ECMAScript regex semantics. Only an anchored literal
+// can prove disjointness here. In particular Unicode word classes differ.
+fn literal_call_prefix(pattern: &str) -> Option<&str> {
+    let prefix = pattern.strip_prefix('^')?;
+    let prefix = prefix.strip_suffix('$').unwrap_or(prefix);
+    prefix
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+        .then_some(prefix)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Expression {
     Binding,
@@ -431,14 +442,6 @@ impl<'a> Constraints<'a> {
                 {
                     let calls = branch.branch_call_names(kinds, self.direct_call());
                     if calls.as_ref().is_none_or(|names| !names.is_empty()) {
-                        let arguments: Sites = sites
-                            .iter()
-                            .filter(|(site, role)| {
-                                argument_site(&site[path.len()..])
-                                    && (is_expression_site(role) || **role == "check-condition")
-                            })
-                            .map(|(site, role)| (site.clone(), *role))
-                            .collect();
                         let constraints = Self::new(&child_constraints(
                             &branch.layers,
                             Position::Property("@call"),
@@ -447,11 +450,35 @@ impl<'a> Constraints<'a> {
                             .layers
                             .iter()
                             .filter_map(|layer| layer["pattern"].as_str())
-                            // Unsupported regex syntax cannot prove disjointness.
-                            // Shared argument rules need no such proof.
-                            .filter_map(|pattern| regex::Regex::new(pattern).ok())
+                            .filter_map(literal_call_prefix)
                             .collect::<Vec<_>>();
-                        call_rules.push((calls, patterns, arguments));
+                        // Normalize nested selectors to the same per-name
+                        // argument paths as a flat group of alternatives.
+                        let mut collect = |name: Option<&'a str>| {
+                            let selector = name.map(|n| format!(".~6.{}", site_segment(n)));
+                            let mut rules = Sites::new();
+                            for (site, role) in &sites {
+                                if !is_expression_site(role) && *role != "check-condition" {
+                                    continue;
+                                }
+                                let suffix = &site[path.len()..];
+                                let suffix = selector
+                                    .as_ref()
+                                    .and_then(|prefix| suffix.strip_prefix(prefix))
+                                    .unwrap_or(suffix);
+                                if argument_site(suffix) {
+                                    rules.insert(format!("{path}{suffix}"), *role);
+                                }
+                            }
+                            call_rules.push((name, patterns.clone(), rules));
+                        };
+                        if let Some(names) = calls {
+                            for name in names {
+                                collect(Some(name));
+                            }
+                        } else {
+                            collect(None);
+                        }
                     }
                 }
                 let record = out.get(path) == Some(&"expression")
@@ -500,14 +527,12 @@ impl<'a> Constraints<'a> {
             }
             // A global rule must hold for every call. A selected rule
             // must also hold for open alternatives admitting that name.
-            for (names, _, rules) in &call_rules {
+            for (name, _, rules) in &call_rules {
                 for (site, role) in rules {
-                    if call_rules.iter().any(|(other, patterns, args)| {
-                        let overlaps = names.as_ref().is_none_or(|names| {
-                            names.iter().any(|name| {
-                                other.as_ref().is_none_or(|set| set.contains(name))
-                                    && patterns.iter().all(|pattern| pattern.is_match(name))
-                            })
+                    if call_rules.iter().any(|(other, prefixes, args)| {
+                        let overlaps = name.is_none_or(|name| {
+                            other.is_none_or(|candidate| candidate == name)
+                                && prefixes.iter().all(|prefix| name.starts_with(prefix))
                         });
                         overlaps && args.get(site) != Some(role)
                     }) {
