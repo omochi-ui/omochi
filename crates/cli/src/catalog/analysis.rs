@@ -13,6 +13,99 @@ fn literal_call_prefix(pattern: &str) -> Option<&str> {
         .then_some(prefix)
 }
 
+// Site keys are already escaped by site_segment. Keep the escaped names
+// throughout so a literal dot in a function name cannot split a selector.
+struct CallArguments<'a> {
+    open: bool,
+    prefixes: Vec<&'a str>,
+    common: Sites,
+    selected: BTreeMap<String, Sites>,
+}
+
+impl<'a> CallArguments<'a> {
+    fn collect(
+        path: &str,
+        sites: &Sites,
+        names: Option<BTreeSet<&str>>,
+        prefixes: Vec<&'a str>,
+    ) -> Self {
+        let mut args = Self {
+            open: names.is_none(),
+            prefixes,
+            common: Sites::new(),
+            selected: names
+                .into_iter()
+                .flatten()
+                .map(|name| (site_segment(name), Sites::new()))
+                .collect(),
+        };
+        // An open union may also contain exact selectors from nested
+        // alternatives. Keep those distinct from the open remainder.
+        for (site, role) in sites {
+            if !is_expression_site(role) && *role != "check-condition" {
+                continue;
+            }
+            let suffix = &site[path.len()..];
+            let (rules, argument) =
+                match suffix.strip_prefix(".~6.").and_then(|s| s.split_once('.')) {
+                    Some((name, rest)) => (args.selected.entry(name.to_owned()).or_default(), rest),
+                    None => (&mut args.common, suffix.trim_start_matches('.')),
+                };
+            if argument == "args" || argument.starts_with("args.") {
+                rules.insert(argument.to_owned(), *role);
+            }
+        }
+        args
+    }
+
+    fn validate(path: &str, branches: &[Self]) -> Result<()> {
+        let reject = |site: &str| {
+            anyhow::anyhow!(
+                "{path}.{site}: cannot select argument conversion for an open function name"
+            )
+        };
+        // Global validators reach even disjoint names. Compare open rules
+        // with the other open remainders and with every exact selector.
+        let open: Vec<_> = branches.iter().filter(|b| b.open).collect();
+        if let Some((first, rest)) = open.split_first() {
+            for other in rest {
+                if first.common != other.common {
+                    return Err(reject("args"));
+                }
+            }
+        }
+        let mut named = BTreeMap::new();
+        for branch in branches {
+            for (name, selected) in &branch.selected {
+                let mut rules = branch.common.clone();
+                rules.extend(selected.clone());
+                for other in &open {
+                    if other.selected.contains_key(name) {
+                        continue;
+                    }
+                    for (site, role) in &other.common {
+                        if rules.get(site) != Some(role) {
+                            return Err(reject(site));
+                        }
+                    }
+                    if other.prefixes.iter().all(|prefix| name.starts_with(prefix)) {
+                        for (site, role) in &rules {
+                            if other.common.get(site) != Some(role) {
+                                return Err(reject(site));
+                            }
+                        }
+                    }
+                }
+                if named.get(name).is_some_and(|previous| previous != &rules) {
+                    return Err(reject(name));
+                }
+                named.insert(name, rules);
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Expression {
     Binding,
@@ -452,33 +545,7 @@ impl<'a> Constraints<'a> {
                             .filter_map(|layer| layer["pattern"].as_str())
                             .filter_map(literal_call_prefix)
                             .collect::<Vec<_>>();
-                        // Normalize nested selectors to the same per-name
-                        // argument paths as a flat group of alternatives.
-                        let mut collect = |name: Option<&'a str>| {
-                            let selector = name.map(|n| format!(".~6.{}", site_segment(n)));
-                            let mut rules = Sites::new();
-                            for (site, role) in &sites {
-                                if !is_expression_site(role) && *role != "check-condition" {
-                                    continue;
-                                }
-                                let suffix = &site[path.len()..];
-                                let suffix = selector
-                                    .as_ref()
-                                    .and_then(|prefix| suffix.strip_prefix(prefix))
-                                    .unwrap_or(suffix);
-                                if argument_site(suffix) {
-                                    rules.insert(format!("{path}{suffix}"), *role);
-                                }
-                            }
-                            call_rules.push((name, patterns.clone(), rules));
-                        };
-                        if let Some(names) = calls {
-                            for name in names {
-                                collect(Some(name));
-                            }
-                        } else {
-                            collect(None);
-                        }
+                        call_rules.push(CallArguments::collect(path, &sites, calls, patterns));
                     }
                 }
                 let record = out.get(path) == Some(&"expression")
@@ -525,23 +592,7 @@ impl<'a> Constraints<'a> {
                         .or_insert(role);
                 }
             }
-            // A global rule must hold for every call. A selected rule
-            // must also hold for open alternatives admitting that name.
-            for (name, _, rules) in &call_rules {
-                for (site, role) in rules {
-                    if call_rules.iter().any(|(other, prefixes, args)| {
-                        let overlaps = name.is_none_or(|name| {
-                            other.is_none_or(|candidate| candidate == name)
-                                && prefixes.iter().all(|prefix| name.starts_with(prefix))
-                        });
-                        overlaps && args.get(site) != Some(role)
-                    }) {
-                        bail!(
-                            "{site}: cannot select argument conversion for an open function name"
-                        );
-                    }
-                }
-            }
+            CallArguments::validate(path, &call_rules)?;
             for (site, role) in merged {
                 if let Some(existing) = out.get_mut(&site) {
                     if is_expression_site(existing) {
