@@ -150,8 +150,7 @@ DraftInvalidation _invalidatedRows(
             next,
             row,
             compareValue: visibilityChanged,
-            wasIndexed:
-                live.get(row.substring(0, row.lastIndexOf('/'))) is List,
+            wasIndexed: indexedDraftRow(live, row),
           ) ||
           rolledBack ||
           replacedByChildWrite) {
