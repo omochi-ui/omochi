@@ -39,6 +39,7 @@ export {
   validateTemplatePaths,
   orderTemplateComponents,
   templateUpdatesCommute,
+  basicChildren,
   mergePath,
   validateTemplateDataUpdates,
   type ParsedSurfaceMessage,

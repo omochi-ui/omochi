@@ -401,12 +401,12 @@ export class Runtime<
     if (this.closed)
       throw new DeclarationError('runtime has already been shut down');
     this.started = true;
-    this.transport = transport;
-    this.reconciler = new Reconciler(transport.capabilities, this.version);
-    transport.resources = this.resources;
     let failed = false;
     try {
       await this.enqueue(async () => {
+        this.transport = transport;
+        this.reconciler = new Reconciler(transport.capabilities, this.version);
+        transport.resources = this.resources;
         await transport.send(resourceHello());
         await this.renderAllAndSend();
       });

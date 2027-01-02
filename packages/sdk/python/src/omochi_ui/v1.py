@@ -40,6 +40,7 @@ def _format_paths(value: Any) -> list[str]:
         path = token.strip(_TEMPLATE_SPACE)
         if path.endswith(")"):
             name, _, args = path[:-1].partition("(")
+            name = name.rstrip(_TEMPLATE_SPACE)
             if name == "formatString" or _extension(name):
                 return ["/"]
             arguments = args.split(",")

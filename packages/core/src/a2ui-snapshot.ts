@@ -1319,7 +1319,7 @@ export function validateCatalog(
     throw new Error('invalid Basic component');
   componentExpressions(node, true, calls);
 }
-function basicChildren(
+export function basicChildren(
   node: Record<string, unknown>,
   visit: (id: string, templatePath?: string) => void,
 ) {

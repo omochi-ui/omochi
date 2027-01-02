@@ -41,7 +41,7 @@ function formatPaths(value: JsonValue | undefined): string[] {
     // Only flat Basic calls with named path arguments have a known read set.
     if (path.endsWith(')')) {
       const open = path.indexOf('(');
-      const name = path.slice(0, open);
+      const name = path.slice(0, open).trimEnd();
       if (open < 1 || name === 'formatString' || !basicCallKind(name))
         return ['/'];
       for (const arg of path.slice(open + 1, -1).split(',')) {
@@ -423,7 +423,10 @@ function validateCheckCall(
     scope.rejectsRootCheck = true;
 }
 
-// Infer requirements at the encoder's expression sites before wire validation.
+// The builder is version independent. Visit the very same expression sites as
+// the encoder without imposing 1.0 validation on a legacy declaration.
+export const buttonContexts = new WeakSet<NodeIR>();
+
 export function usesObjectMerge(
   node: NodeIR,
   catalog: string,
@@ -458,17 +461,9 @@ export function properties(
   if (catalog !== BASIC_V1) {
     for (const [name, field, kind] of sites)
       if (name === component) custom.set(field, kind);
-    // IR v2 carries no builder metadata. UI.button owns a single Text
-    // label slot keyed by its button, unlike a raw catalog property.
-    const [label] = node.slots ?? [];
     if (
-      component === 'Button' &&
-      node.slots?.length === 1 &&
-      label?.path === '/child' &&
-      label.kind === 'single' &&
-      label.nodes.length === 1 &&
-      label.nodes[0]?.component === 'Text' &&
-      label.nodes[0].key === node.key + ':label' &&
+      buttonContexts.has(node) &&
+      custom.get('action') !== 'literal' &&
       !custom.has('action.event.context')
     )
       custom.set('action.event.context', 'fields');
@@ -768,6 +763,21 @@ function dynamicValue(v: JsonValue | undefined) {
   );
 }
 
+export function validateInputLiteral(component: string, value: unknown) {
+  if (
+    (['TextField', 'DateTimeInput'].includes(component) &&
+      typeof value !== 'string') ||
+    (component === 'CheckBox' && typeof value !== 'boolean') ||
+    (component === 'Slider' &&
+      (typeof value !== 'number' || !Number.isFinite(value))) ||
+    (component === 'ChoicePicker' &&
+      !(
+        Array.isArray(value) && value.every((item) => typeof item === 'string')
+      ))
+  )
+    throw new DeclarationError('invalid ' + component + ' value');
+}
+
 export function basic(component: string, props: JsonObject): void {
   // Web Core rejects null expressions. A missing input resolves to null.
   if (component === 'Button') {
@@ -801,21 +811,8 @@ export function basic(component: string, props: JsonObject): void {
     delete props.listStyle;
   }
   const { value } = props;
-  if (
-    value !== undefined &&
-    !dynamicValue(value) &&
-    ((['TextField', 'DateTimeInput'].includes(component) &&
-      typeof value !== 'string') ||
-      (component === 'CheckBox' && typeof value !== 'boolean') ||
-      (component === 'Slider' &&
-        (typeof value !== 'number' || !Number.isFinite(value))) ||
-      (component === 'ChoicePicker' &&
-        !(
-          Array.isArray(value) &&
-          value.every((item) => typeof item === 'string')
-        )))
-  )
-    throw new DeclarationError('invalid ' + component + ' value');
+  if (value !== undefined && !dynamicValue(value))
+    validateInputLiteral(component, value);
   if (component === 'TextField') {
     if (props.value == null)
       throw new DeclarationError('TextField requires value');

@@ -43,6 +43,7 @@ fn format_paths(value: &Value) -> Vec<String> {
             let Some((name, args)) = call.split_once('(') else {
                 return vec!["/".into()];
             };
+            let name = name.trim_end_matches(space);
             if name == "formatString" || extension(name) {
                 return vec!["/".into()];
             }
@@ -505,22 +506,6 @@ fn check_bindings(
     Ok(())
 }
 
-// Plain IR v2 has no private node metadata. Ui::button emits a single
-// Text label slot with a key derived from its parent, even for custom catalogs.
-fn button_context(node: &Node) -> bool {
-    let [slot] = node.slots.as_slice() else {
-        return false;
-    };
-    let [label] = slot.nodes.as_slice() else {
-        return false;
-    };
-    node.component == "Button"
-        && slot.kind == "single"
-        && slot.path == "/child"
-        && label.component == "Text"
-        && label.key.strip_suffix(":label") == Some(&node.key)
-}
-
 fn encode(
     path: &str,
     value: &mut Value,
@@ -534,7 +519,10 @@ fn encode(
         .find(|(field, _)| *field == path)
         .map(|(_, kind)| *kind)
         .or_else(|| {
-            (catalog != BASIC_V1 && scope.button_context && path == "action.event.context")
+            (catalog != BASIC_V1
+                && scope.button_context
+                && !roles.contains(&("action", "literal"))
+                && path == "action.event.context")
                 .then_some("fields")
         });
     if kind == Some("fields") {
@@ -758,7 +746,7 @@ pub(crate) fn uses_object_merge(root: &Node, catalog: &str, sites: &CatalogSites
     };
     let mut pending = vec![root];
     while let Some(node) = pending.pop() {
-        scope.button_context = button_context(node);
+        scope.button_context = node.button_context;
         let roles = field_roles(catalog, &node.component, sites);
         for (name, value) in &node.props {
             encode(
@@ -1073,7 +1061,6 @@ fn visit(
             node.key
         )));
     }
-    let button_context = button_context(node);
     node.key = component_id(&node.key);
     let catalog = if catalog == crate::STANDARD_CATALOG {
         BASIC_V1
@@ -1094,7 +1081,7 @@ fn visit(
         crate::wire::set_pointer(&mut node.props, &slot.path, Value::Null)?;
     }
     let mut scope = IndexScope {
-        button_context,
+        button_context: node.button_context,
         ..Default::default()
     };
     node.props = properties(&node.props, &node.component, catalog, sites, &mut scope)?;
@@ -1110,6 +1097,14 @@ fn visit(
                     child.key.clone(),
                     slot.data_path.clone().unwrap_or_default(),
                 ));
+            } else if catalog == BASIC_V1
+                && matches!(node.component.as_str(), "List" | "Column" | "Row")
+                && slot.path == "/children/componentId"
+            {
+                let path = node.props["children"]["path"]
+                    .as_str()
+                    .ok_or_else(|| Error::Declaration("missing template path".into()))?;
+                scope.templates.push((child.key.clone(), path.to_owned()));
             } else {
                 scope.children.push(child.key.clone());
             }

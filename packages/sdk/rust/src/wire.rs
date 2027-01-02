@@ -76,7 +76,6 @@ pub(crate) fn set_pointer(
     let invalid = || crate::Error::Declaration(format!("invalid slot path {pointer}"));
     let mut parts = pointer
         .strip_prefix('/')
-        .filter(|p| !p.is_empty())
         .ok_or_else(invalid)?
         .split('/')
         .peekable();

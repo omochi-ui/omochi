@@ -9,7 +9,28 @@ import { BASIC_CATALOG, type WireSites } from './catalog.js';
 import { DeclarationError } from './errors.js';
 import type { WireVersion } from './types.js';
 import { setOwn } from './json.js';
-import type { A2UIMessage, JsonObject, JsonValue, NodeIR } from './types.js';
+import type {
+  A2UIMessage,
+  JsonObject,
+  JsonValue,
+  NodeIR,
+  SlotIR,
+} from './types.js';
+
+export function validateSlot(slot: SlotIR): void {
+  if (slot.kind === 'list') return;
+  if (slot.kind !== 'single' && slot.kind !== 'template')
+    throw new DeclarationError('unknown slot kind');
+  if (slot.nodes.length !== 1)
+    throw new DeclarationError(
+      `${slot.kind} slot ${slot.path} requires exactly one child`,
+    );
+  if (
+    slot.kind === 'template' &&
+    (typeof slot.dataPath !== 'string' || !slot.dataPath)
+  )
+    throw new DeclarationError('template slot requires dataPath');
+}
 
 export class SurfaceWire {
   constructor(
@@ -92,7 +113,7 @@ export function flatten(root: NodeIR, catalogId: string, sites?: WireSites) {
       .map((part) => part.replaceAll('~1', '/').replaceAll('~0', '~'));
     if (['id', 'component', '@catalogId'].includes(parts[0] ?? ''))
       throw new DeclarationError('reserved slot');
-    if (!pointer.startsWith('/') || pointer === '/' || !parts.length)
+    if (!pointer.startsWith('/') || !parts.length)
       throw new DeclarationError('slot path must be a non-root JSON Pointer');
     const isIndex = (s: string) => /^(0|[1-9][0-9]*)$/.test(s);
     function indexOf(s: string) {
@@ -113,7 +134,9 @@ export function flatten(root: NodeIR, catalogId: string, sites?: WireSites) {
         throw new DeclarationError('invalid slot parent');
       const next: JsonObject | JsonValue[] =
         existing !== null && typeof existing === 'object'
-          ? existing
+          ? Array.isArray(existing)
+            ? [...existing]
+            : { ...existing }
           : isIndex(nextPart)
             ? []
             : {};
@@ -144,24 +167,28 @@ export function flatten(root: NodeIR, catalogId: string, sites?: WireSites) {
     if (BASIC_CATALOG.id === catalogId) v1.basic(node.component, value);
     v1.validateChecks(value);
     for (const slot of node.slots ?? []) {
+      validateSlot(slot);
       const ids = slot.nodes.map(visit);
-      if (slot.kind !== 'template')
-        for (const id of ids) scope.children.push(id);
+      const template =
+        slot.kind === 'template' ||
+        (slot.path === '/children/componentId' &&
+          ['List', 'Column', 'Row'].includes(node.component) &&
+          catalogId === BASIC_CATALOG.id);
+      if (template) {
+        const path =
+          slot.kind === 'template'
+            ? slot.dataPath
+            : (value.children as JsonObject).path;
+        if (typeof path !== 'string')
+          throw new DeclarationError('missing template path');
+        for (const id of ids) scope.templates.push([id, path]);
+      } else for (const id of ids) scope.children.push(id);
       if (slot.kind === 'single') {
-        if (ids.length !== 1)
-          throw new DeclarationError(
-            `single slot ${slot.path} must contain exactly one node`,
-          );
         setPointer(value, slot.path, ids[0]!);
       } else if (slot.kind === 'template') {
-        if (ids.length !== 1 || !slot.dataPath)
-          throw new DeclarationError(
-            `template slot ${slot.path} requires one node and dataPath`,
-          );
-        scope.templates.push([ids[0]!, slot.dataPath]);
         setPointer(value, slot.path, {
           componentId: ids[0]!,
-          path: slot.dataPath,
+          path: slot.dataPath!,
         });
       } else {
         setPointer(value, slot.path, ids);

@@ -51,7 +51,9 @@ class LiteralJsonKeyTests(unittest.TestCase):
             else:
                 result = Reconciler().render(decl)
                 self.assertEqual(
-                    result[1]["updateComponents"]["components"][0]["items"],
+                    result[1]["updateComponents"]["components"][0][
+                        case["path"].split("/")[1]
+                    ],
                     case["expected"],
                 )
 

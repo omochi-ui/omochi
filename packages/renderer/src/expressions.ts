@@ -49,19 +49,22 @@ export const actionVersion = createFunctionImplementation(
       mount: z.number(),
       reads: z.array(z.string().nullable()),
       templates: z.array(z.string()),
-      interpolated: z.array(z.string().nullable()),
+      interpolated: z.array(z.string()),
     }),
   },
   ({ shifted, button, mount, reads, templates, interpolated }, context) => {
-    const inputs = new Set(interpolated);
+    const inputs = new Set<string | null>();
     // Reading a format string can reveal another format binding. Follow
     // each binding once, resolving it against the row at click time.
     const pending = new Set(templates);
+    for (const text of interpolated)
+      interpolationReads(text, inputs, pending, context);
     for (const path of pending)
       interpolationReads(
         context.dataModel.get(context.resolvePath(path)),
         inputs,
         pending,
+        context,
       );
     // Web Core turns failed interpolation into an empty string. Capture
     // missing bindings before that coercion, afresh for each click.
@@ -106,10 +109,26 @@ export function renewButtons(components: Iterable<ComponentModel>) {
   }
 }
 
+function pureTemplate(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || 'path' in value) return true;
+  if (
+    !('call' in value) ||
+    (value.call !== 'formatString' && value.call !== 'pluralize')
+  )
+    return false;
+  return (
+    'args' in value &&
+    !!value.args &&
+    typeof value.args === 'object' &&
+    Object.values(value.args).every(pureTemplate)
+  );
+}
+
 function interpolationReads(
   value: unknown,
   reads: Set<string | null>,
   templates: Set<string>,
+  context: DataContext,
   depth = 0,
 ) {
   if (value && typeof value === 'object') {
@@ -138,8 +157,19 @@ function interpolationReads(
         'call' in part &&
         part.call === 'formatString' &&
         'value' in part.args
-      )
-        interpolationReads(part.args.value, reads, templates, depth + 1);
+      ) {
+        const source = part.args.value;
+        // Only evaluate pure template producers. A custom function must not
+        // run a second time while collecting dependencies.
+        const template =
+          source &&
+          typeof source === 'object' &&
+          'call' in source &&
+          pureTemplate(source)
+            ? resolveInput(source, context, depth + 1)
+            : source;
+        interpolationReads(template, reads, templates, context, depth + 1);
+      }
       Object.values(part.args).forEach(visit);
     } else reads.add(null);
   }
@@ -182,12 +212,13 @@ export const actionBinding = createFunctionImplementation(
       if (caller === 'formatString' && typeof value === 'string') {
         const paths = new Set<string | null>();
         const pending = new Set<string>();
-        interpolationReads(value, paths, pending);
+        interpolationReads(value, paths, pending, context);
         for (const path of pending)
           interpolationReads(
             context.dataModel.get(context.resolvePath(path)),
             paths,
             pending,
+            context,
           );
         if (
           !draftsFor(context.dataModel).capture(context, [
@@ -239,7 +270,7 @@ export function guardActionInput(
   let changed = false;
   const reads = new Set<string | null>();
   const templates = new Set<string>();
-  const interpolated = new Set<string | null>();
+  const interpolated = new Set<string>();
   let calls = false;
   function binding(value: unknown, caller?: string) {
     changed = true;
@@ -284,7 +315,14 @@ export function guardActionInput(
             ...value,
             args: { ...value.args, value: binding(guard(template), name) },
           };
-        interpolationReads(template, interpolated, templates);
+        if (typeof template === 'string') interpolated.add(template);
+        else if (
+          template &&
+          typeof template === 'object' &&
+          '@path' in template &&
+          typeof template['@path'] === 'string'
+        )
+          templates.add(template['@path']);
       }
       // The built-in merger checks its operands recursively and reports
       // non-objects itself. Nested calls still guard their own arguments.

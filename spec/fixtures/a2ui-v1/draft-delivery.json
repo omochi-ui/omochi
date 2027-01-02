@@ -71,6 +71,7 @@
     "collectionChanged": {"rows":{},"labels":{"id":9007199254740992},"n":0}
   },
   "transitions": [
+    {"source":"bareTilde","loading":1,"before":{"pro~file":{"name":"abc"}},"unsafe":{"pro~file":{"name":"abc","optional":null}},"unsafeRoot":{"key":"root","component":"Text","props":{"text":"Loading 0"}},"error":"unrepresentable data patch","retry":{"pro~file":{"name":"abc"}},"patches":[]},
     {"source":"rootLocal","loading":1,"locals":{"rows":{"initial":[{}],"resetKey":0}},"before":{"profile":{"name":"abc"}},"unsafe":{"profile":{"name":"abc","extra":null}},"unsafeRoot":{"key":"root","component":"Text","props":{"text":"Loading 0"}},"error":"unrepresentable data patch","retry":{"profile":{"name":"abc"}},"patches":[]},
     {
       "source":"localRoot","loading":1,
@@ -2053,6 +2054,7 @@
     ]}
   ]},
   "views": {
+    "bareTilde":{"root":{"key":"root","component":"TextField","props":{"label":"Name","value":{"path":"/pro~file/name"}}}},
     "rootLocal":{"root":{"key":"root","component":"List","props":{},"slots":[{"path":"/children","kind":"template","dataPath":"/","nodes":[{"key":"list","component":"List","props":{},"slots":[{"path":"/children","kind":"template","dataPath":"rows","nodes":[{"key":"name","component":"TextField","props":{"label":"Name","value":{"path":"/profile/name"}}}]}]}]}]}},
     "localRoot":{"root":{"key":"root","component":"List","props":{},"slots":[
       {"path":"/children","kind":"template","dataPath":"/$local","nodes":[

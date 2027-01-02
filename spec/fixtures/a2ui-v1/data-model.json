@@ -2345,7 +2345,7 @@
               "input": {
                 "call": "formatString",
                 "args": {
-                  "value": "\\${/profile/name} says ${formatNumber(value:/total)} ${ /total} ${\ufeff/total} ${/other} ${/नाम} ${/Café} ${/\u0558}"
+                  "value": "\\${/profile/name} says ${formatNumber(value:/total)} ${formatNumber (value:/total)} ${ /total} ${\ufeff/total} ${/other} ${/नाम} ${/Café} ${/\u0558}"
                 }
               }
             }
@@ -2404,7 +2404,7 @@
                     "input": {
                       "@call": "formatString",
                       "args": {
-                        "value": "\\${/profile/name} says ${formatNumber(value:/total)} ${ /total} ${\ufeff/total} ${/other} ${/नाम} ${/Café} ${/\u0558}"
+                        "value": "\\${/profile/name} says ${formatNumber(value:/total)} ${formatNumber (value:/total)} ${ /total} ${\ufeff/total} ${/other} ${/नाम} ${/Café} ${/\u0558}"
                       }
                     }
                   }

@@ -1,6 +1,25 @@
 use omochi_ui::{Declaration, Reconciler, WireVersion};
 use serde_json::{Value, json};
 #[test]
+fn literal_button_action() {
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let mut declaration: Declaration =
+        serde_json::from_value(basic["declaration"].clone()).unwrap();
+    declaration.root = serde_json::from_value(basic["literalButton"].clone()).unwrap();
+    declaration.catalog_id = "urn:custom".into();
+    let mut sites = omochi_ui::CatalogSites::new();
+    sites.insert("Button", &[("action", "literal"), ("child", "child")]);
+    let messages = Reconciler::with_version([], WireVersion::V1)
+        .render_with_sites(declaration, &sites)
+        .unwrap();
+    assert_eq!(
+        messages[1]["updateComponents"]["components"][1]["action"],
+        basic["literalButton"]["props"]["action"]
+    );
+}
+
+#[test]
 fn catalog_sites() {
     use omochi_ui::{ComponentProps, JsonObject, Ui};
     struct Badge(JsonObject);
@@ -655,11 +674,12 @@ fn render_orders_component_prefixes_and_template_capacity() {
         let mut d = declaration.clone();
         let rows = |key: &str| cases["templateBacktrack"][key].as_u64().unwrap() as usize;
         let root = |path: &str| {
-            serde_json::from_value(json!({"key":"root","component":"Column","props":{},"slots":[{"path":"/children","kind":"list","nodes":[list("a",json!({"key":"other","component":"Text","props":{"text":"row"}}),cases["templateBacktrack"]["path"].as_str().unwrap()),list("b",leaf.clone(),path)]}]})).unwrap()
+            serde_json::from_value(json!({"key":"root","component":"Column","props":{},"slots":[{"path":"/children","kind":"list","nodes":[list("a",json!({"key":"other","component":"Text","props":{"text":"row"}}),cases["templateBacktrack"]["path"].as_str().unwrap()),list("b",leaf.clone(),path),cases["templateBacktrack"]["sibling"]]}]})).unwrap()
         };
         d.root = root("/b/0/old");
-        d.data =
-            model(json!({"a":{"rows":[]},"b":[{"old":[],"new":vec![Value::Null;rows("full")]}]}));
+        d.data = model(
+            json!({"d":[],"a":{"rows":[]},"b":[{"old":[],"new":vec![Value::Null;rows("full")]}]}),
+        );
         for i in 0..rows("scalars") {
             d.data.insert(format!("c{i}"), json!(0));
         }
@@ -670,7 +690,7 @@ fn render_orders_component_prefixes_and_template_capacity() {
         }
         d.root = root("/b/0/new");
         d.data = model(
-            json!({"a":{"rows":vec![Value::Null;rows("half")]},"b":[{"old":vec![Value::Null;rows("half")],"new":[]}]}),
+            json!({"d":[],"a":{"rows":vec![Value::Null;rows("half")]},"b":[{"old":vec![Value::Null;rows("half")],"new":[]}]}),
         );
         for i in 0..rows("scalars") {
             d.data["a"][format!("x{i}")] = json!(i);

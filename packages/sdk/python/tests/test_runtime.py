@@ -73,6 +73,51 @@ def make_runtime(version="1.0"):
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_updates_around_publication(self):
+        async def scenario():
+            runtime, _ = make_runtime("1.0")
+            entered, release, published, resume, done = (
+                asyncio.Event() for _ in range(5)
+            )
+            sent = []
+
+            async def mutate(state):
+                entered.set()
+                await release.wait()
+                state["temperature"] = 75
+
+            async def send(message):
+                sent.append(message)
+                if "createSurface" in message:
+                    published.set()
+                    await resume.wait()
+
+            async def receive():
+                await done.wait()
+                for message in ():
+                    yield message
+
+            pending = asyncio.create_task(runtime.update(mutate))
+            await entered.wait()
+            start = asyncio.create_task(runtime.start(CallbackTransport(send, receive)))
+            await asyncio.sleep(0)
+            release.set()
+            await published.wait()
+            self.assertEqual(sent[0]["kind"], "hello")
+            await pending
+            updating = asyncio.create_task(
+                runtime.update(lambda state: state.update(temperature=50))
+            )
+            await asyncio.sleep(0)
+            resume.set()
+            await updating
+            done.set()
+            await start
+            self.assertEqual(sum("createSurface" in m for m in sent), 1)
+            self.assertIn("updateDataModel", sent[-1])
+
+        asyncio.run(asyncio.wait_for(scenario(), 5))
+
     def test_v1_actions(self):
         async def scenario():
             base = ROOT / "spec/fixtures/a2ui-v1"

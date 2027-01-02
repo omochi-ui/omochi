@@ -164,6 +164,10 @@
     }
   ],
   "slotCases": [
+    {"path":"/","props":{},"expected":[]},
+    {"path":"//items","props":{},"expected":{"items":[]}},
+    {"path":"/items","props":{},"kind":"list","expected":[]},
+    {"path":"/items","props":{},"kind":"singel"},
     {"path":"/items/0/child","props":{},"expected":[{"child":[]}]},
     {"path":"/items/+0/child","props":{},"expected":{"+0":{"child":[]}}},
     {"path":"/items/٠/child","props":{},"expected":{"٠":{"child":[]}}},
