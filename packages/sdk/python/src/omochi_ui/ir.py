@@ -35,6 +35,8 @@ class Node:
     component: str
     props: dict[str, Any] = field(default_factory=dict)
     slots: list[Slot] = field(default_factory=list)
+    # Expression sites introduced by the SDK builder, even in a custom catalog.
+    _sites: tuple[tuple[str, str, str], ...] = field(default=(), repr=False)
 
     def to_dict(self) -> dict[str, Any]:
         value: dict[str, Any] = {
