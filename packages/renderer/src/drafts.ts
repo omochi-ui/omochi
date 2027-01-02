@@ -476,9 +476,11 @@ function validInput(context: DataContext, editor: Binding) {
         return false;
       if (!props.steps || props.max === min) return true;
       const position = ((value - min) * props.steps) / (props.max - min);
+      const tick =
+        min + (Math.round(position) / props.steps) * (props.max - min);
       return (
-        Math.abs(position - Math.round(position)) <=
-        Number.EPSILON * Math.max(1, props.steps) * 8
+        Math.abs(tick - value) <=
+        Number.EPSILON * Math.max(Math.abs(min), Math.abs(props.max)) * 8
       );
     }
     case 'ChoicePicker': {
