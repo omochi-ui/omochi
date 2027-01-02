@@ -1043,10 +1043,14 @@ def _order_template_components(
         unchanged: list[dict[str, Any]] = []
         for node in updates:
             previous = nodes.get(node["id"])
-            if previous is not None and same_traversal(previous, node):
-                unchanged.append(node)
-            else:
-                remaining.append(node)
+            # A missing definition already counts as one occurrence.
+            # A leaf without relative bindings cannot change that traversal.
+            neutral = (
+                same_traversal(previous, node)
+                if previous is not None
+                else edges(node) == (None,) and _relative_binding_depth(node) == 0
+            )
+            (unchanged if neutral else remaining).append(node)
         remaining.reverse()
         accepted: list[tuple[dict[str, Any], dict[str, Any] | None, int]] = []
 

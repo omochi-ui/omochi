@@ -1183,7 +1183,7 @@ class WireTests(unittest.TestCase):
         def listing(key: str, path: str, child: Node) -> Node:
             return Node(key, "List", {}, [Slot("/children", "template", [child], path)])
 
-        def tree(bit: int) -> Node:
+        def tree(bit: int, add_text: bool) -> Node:
             return listing(
                 "root",
                 f"/b{bit}",
@@ -1198,7 +1198,11 @@ class WireTests(unittest.TestCase):
                             [
                                 *(
                                     Node(f"text{i}", "Text", {"text": str(bit)})
-                                    for i in range(case["unrelatedTexts"])
+                                    for i in range(
+                                        0
+                                        if add_text and bit == 0
+                                        else case["unrelatedTexts"]
+                                    )
                                 ),
                                 listing(
                                     "a",
@@ -1215,33 +1219,34 @@ class WireTests(unittest.TestCase):
                 ),
             )
 
-        declaration = Declaration("main", STANDARD_CATALOG, tree(0), data)
-        r = Reconciler(version="1.0")
-        snapshot = A2uiSnapshot()
-        for message in r.render(declaration):
-            snapshot.apply(message)
-        declaration.root = tree(1)
-        (batch,) = r.render(declaration)
-        updates = batch["updateComponents"]["components"]
-        self.assertEqual(
-            [
-                node["children"]["path"]
-                for node in updates
-                if node["component"] == "List"
-            ],
-            ["a1", "c1", "/b1"],
-        )
-        self.assertEqual(
-            sum(node.get("text") == "1" for node in updates), case["unrelatedTexts"]
-        )
-        for node in updates:
-            snapshot.apply(
-                {
-                    "version": "1.0",
-                    "updateComponents": {"surfaceId": "main", "components": [node]},
-                }
+        for add_text in (False, True):
+            declaration = Declaration("main", STANDARD_CATALOG, tree(0, add_text), data)
+            r = Reconciler(version="1.0")
+            snapshot = A2uiSnapshot()
+            for message in r.render(declaration):
+                snapshot.apply(message)
+            declaration.root = tree(1, add_text)
+            (batch,) = r.render(declaration)
+            updates = batch["updateComponents"]["components"]
+            self.assertEqual(
+                [
+                    node["children"]["path"]
+                    for node in updates
+                    if node["component"] == "List"
+                ],
+                ["a1", "c1", "/b1"],
             )
-        self.assertEqual(r.render(declaration), [])
+            self.assertEqual(
+                sum(node.get("text") == "1" for node in updates), case["unrelatedTexts"]
+            )
+            for node in updates:
+                snapshot.apply(
+                    {
+                        "version": "1.0",
+                        "updateComponents": {"surfaceId": "main", "components": [node]},
+                    }
+                )
+            self.assertEqual(r.render(declaration), [])
 
     def test_replay(self) -> None:
         snapshot = A2uiSnapshot()
