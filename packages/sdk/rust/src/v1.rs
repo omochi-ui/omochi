@@ -1111,6 +1111,7 @@ fn visit(
         if matches!(head.as_str(), "id" | "component" | "@catalogId") {
             return Err(Error::Declaration("reserved slot".into()));
         }
+        crate::wire::set_pointer(&mut node.props, &slot.path, Value::Null)?;
     }
     let mut scope = IndexScope::default();
     node.props = properties(&node.props, &node.component, catalog, sites, &mut scope)?;

@@ -65,3 +65,22 @@ fn deserialize_reset_key<'de, D: serde::Deserializer<'de>>(
 ) -> Result<Option<Value>, D::Error> {
     Value::deserialize(deserializer).map(Some)
 }
+
+impl Slot {
+    pub(crate) fn validate(&self) -> crate::Result<()> {
+        match self.kind.as_str() {
+            "list" => Ok(()),
+            "single" if self.nodes.len() == 1 => Ok(()),
+            "template"
+                if self.nodes.len() == 1
+                    && self.data_path.as_ref().is_some_and(|p| !p.is_empty()) =>
+            {
+                Ok(())
+            }
+            _ => Err(crate::Error::Declaration(format!(
+                "invalid {} slot {}: expected exactly one child and a path for templates",
+                self.kind, self.path
+            ))),
+        }
+    }
+}

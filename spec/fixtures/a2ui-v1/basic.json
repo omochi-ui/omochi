@@ -192,7 +192,7 @@
   "references": {
     "key": "root",
     "component": "Column",
-    "props": {},
+    "props": {"children":["placeholder"]},
     "slots": [
       {
         "path": "/children",

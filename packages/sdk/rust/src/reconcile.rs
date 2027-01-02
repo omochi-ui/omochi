@@ -74,8 +74,7 @@ impl Reconciler {
         if !missing.is_empty() {
             return Err(Error::Capability(missing.join(", ")));
         }
-
-        let (component_values, components) = flatten(&declaration.root);
+        let (component_values, components) = flatten(&declaration.root)?;
         let mut previous = self.surfaces.get(&surface_id).cloned();
         let mut messages = vec![];
         if previous
