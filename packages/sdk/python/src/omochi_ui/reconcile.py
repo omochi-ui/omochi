@@ -22,6 +22,7 @@ from .row_order import (
 from .snapshot import (
     _clone,
     _order_template_components,
+    _pointer_parts,
     _template_updates_commute,
     _update_at_pointer,
     _validate_template_data_updates,
@@ -1548,6 +1549,24 @@ def _has_unsafe_row_id(
     return bool(unsafe)
 
 
+def _path_overlap(paths: Iterator[str]) -> Callable[[str], bool]:
+    def parts(path: str) -> tuple[str, ...]:
+        return (
+            ()
+            if path == "."
+            else tuple(filter(None, _pointer_parts("/" + path.lstrip("/"))))
+        )
+
+    targets = {parts(path) for path in paths}
+    parents = {target[:i] for target in targets for i in range(len(target))}
+
+    def overlaps(path: str) -> bool:
+        key = parts(path)
+        return key in parents or any(key[:i] in targets for i in range(len(key) + 1))
+
+    return overlaps
+
+
 def _order_template_updates(
     messages: list[dict[str, Any]],
     delivered: dict[str, dict[str, Any]],
@@ -1630,14 +1649,12 @@ def _order_template_updates(
         # until a commuting write or the component batch makes it applicable.
         # Replay instead of retaining a model per branch. Bound retries to
         # avoid factorial work on an unsatisfiable batch.
-        # Only roots read by either graph can affect template expansion.
-        # An empty root denotes a template over the whole model.
-        roots = {
-            node["children"]["path"].removeprefix("/").partition("/")[0]
+        affects_template = _path_overlap(
+            node["children"]["path"]
             for graph in (previous_nodes, delivered)
             for node in graph.values()
             if isinstance(node.get("children"), dict)
-        }
+        )
         initial_data, initial_update = data, update
         choices: list[int] = []
         for _ in range(32):
@@ -1676,12 +1693,7 @@ def _order_template_updates(
                     if (
                         candidate is not data
                         and (i + 1 < len(pending) or update)
-                        and (
-                            "" in roots
-                            or "." in roots
-                            or patch["path"] == "/"
-                            or patch["path"].split("/", 2)[1] in roots
-                        )
+                        and affects_template(patch["path"])
                     ):
                         retry = len(choices)
                     data = candidate
@@ -1724,6 +1736,7 @@ class Reconciler:
     ) -> list[dict[str, Any]]:
         surface_id = declaration.surface_id
         validate_declaration_surface_id(surface_id)
+        locals_ = deepcopy(declaration.locals)
         # Validate before equality comparisons: Decimal("1") == 1 in Python.
         try:
             data = (
@@ -1732,8 +1745,8 @@ class Reconciler:
                 else deepcopy(declaration.data)
             )
             if self._version == "1.0":
-                for local in declaration.locals.values():
-                    _clone(local["initial"], 5, finite=True)
+                for local in locals_.values():
+                    local["initial"] = _clone(local["initial"], 5, finite=True)
         except ValueError as exc:
             raise DeclarationError(str(exc)) from exc
         wire = SurfaceWire(surface_id, self._version)
@@ -1750,7 +1763,6 @@ class Reconciler:
                 f"renderer lacks required capabilities: {', '.join(sorted(missing))}"
             )
 
-        locals_ = deepcopy(declaration.locals)
         previous = self._surfaces.get(surface_id)
         messages: list[dict[str, Any]] = []
         protection = _InputProtection()
@@ -1762,8 +1774,7 @@ class Reconciler:
         if previous is None:
             initial_data = deepcopy(data)
             initial_data["$local"] = {
-                key: deepcopy(value["initial"])
-                for key, value in declaration.locals.items()
+                key: deepcopy(value["initial"]) for key, value in locals_.items()
             }
             messages.extend(
                 [
@@ -1788,7 +1799,7 @@ class Reconciler:
             resets: set[str] = set()
             for key in sorted(previous.locals.keys() | declaration.locals.keys()):
                 before = previous.locals.get(key)
-                after = declaration.locals.get(key)
+                after = locals_.get(key)
                 path = f"/$local/{key.replace('~', '~0').replace('/', '~1')}"
                 if after is not None and (
                     before is None

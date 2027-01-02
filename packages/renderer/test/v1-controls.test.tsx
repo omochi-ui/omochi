@@ -560,7 +560,7 @@ test('a slider retains its evaluated row index', async (t) => {
         component: 'Slider',
         min: 0,
         max: 10,
-        value: { '@call': '@index', args: {} },
+        value: { '@call': '@index', args: { offset: 0.25 } },
       },
     ],
     { items: ['one', 'two'] },
@@ -572,7 +572,7 @@ test('a slider retains its evaluated row index', async (t) => {
       view.container.querySelectorAll('input'),
       (input) => input.value,
     ),
-  ).toEqual(['0', '1']);
+  ).toEqual(['0.25', '1.25']);
 });
 
 test('continuous sliders retain fractional positions', async (t) => {
@@ -614,6 +614,40 @@ test('missing interpolation bindings block only the affected click', async (t) =
   );
 });
 
+test('missing selected plural bindings block only the affected click', async (t) => {
+  const input = {
+    '@call': 'formatString',
+    args: {
+      value: {
+        '@call': 'pluralize',
+        args: { value: 1, one: 'Qty: ${/total}', other: 'Cost: ${/price}' },
+      },
+    },
+  };
+  const view = render(
+    [
+      {
+        id: 'root',
+        component: 'Button',
+        child: 'label',
+        action: { event: { name: 'save', context: { input } } },
+      },
+      { id: 'label', component: 'Text', text: 'Save' },
+    ],
+    { total: 1 },
+  );
+  t.after(view.dispose);
+  for (const value of [1, null, 42]) {
+    view.update('/total', value);
+    await view.settle();
+    view.container.querySelector('button')!.click();
+    await Promise.resolve();
+  }
+  expect(view.sent).toMatchObject(
+    ['Qty: 1', 'Qty: 42'].map((input) => ({ action: { context: { input } } })),
+  );
+});
+
 test('a slider draft must fit its new range at submit time', async (t) => {
   const slider = { component: 'Slider', min: 0, max: 100 };
   const view = fieldView(10, slider);
@@ -630,6 +664,9 @@ test('a slider draft must fit its new range at submit time', async (t) => {
   await edit('80');
   await view.submit(80);
   const when = { ...slider, id: 'when', value: { '@path': '/$local/book' } };
+  view.replace([{ ...when, steps: 4 }]);
+  await view.settle();
+  await view.submit(80, true);
   const limit = { ...when, max: 50 };
   view.replace([limit]);
   await view.settle();
@@ -2228,12 +2265,21 @@ test('a number edited through a text alias must be complete', async (t) => {
     { id: 'root', component: 'Column', children: ['when', 'alias', 'save'] },
     rawInput(),
   ]);
-  for (const invalid of ['1e', '+12', ' 12 ']) {
+  const numeric = JSON.parse(
+    readFileSync(
+      new URL(
+        '../../../spec/fixtures/a2ui-v1/draft-ownership.json',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+  ).numericInput;
+  for (const invalid of numeric.invalid) {
     await view.type(invalid);
     await view.submit(invalid, true);
   }
-  await view.type('1e2');
-  await view.submit('1e2');
+  await view.type(numeric.valid);
+  await view.submit(numeric.valid);
 });
 
 for (const hidden of [false, true]) {

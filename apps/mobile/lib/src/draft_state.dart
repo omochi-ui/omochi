@@ -329,6 +329,23 @@ Iterable<String> _ancestors(String target, List<DraftOwner> owners) sync* {
   }
 }
 
+class ChoiceRule {
+  ChoiceRule(Object? options, Object? variant)
+    : values = choiceValues(options),
+      multiple = variant == 'multipleSelection';
+  final Set<String> values;
+  final bool multiple;
+  bool matches(ChoiceRule other) =>
+      multiple == other.multiple &&
+      values.length == other.values.length &&
+      values.containsAll(other.values);
+  bool accepts(Object? value) =>
+      value is List &&
+      (multiple || value.length <= 1) &&
+      value.toSet().length == value.length &&
+      value.every(values.contains);
+}
+
 Set<String> choiceValues(Object? options) => {
   if (options is List)
     for (final option in options)

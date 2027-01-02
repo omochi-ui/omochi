@@ -7,6 +7,22 @@ import 'models.dart';
 import 'surface_update.dart';
 import 'wall_clock.dart';
 
+// JSON object keys have no order. Lists retain their display order.
+String _signature(Object? value) {
+  Object? canonical(Object? item) {
+    if (item is List) return item.map(canonical).toList();
+    if (item is Map) {
+      return {
+        for (final key in item.keys.cast<String>().toList()..sort())
+          key: canonical(item[key]),
+      };
+    }
+    return item;
+  }
+
+  return jsonEncode(canonical(value));
+}
+
 typedef _Edit = ({Object? original, DraftChange? change, DraftBinding binding});
 typedef _Draft = ({
   String? form,
@@ -208,17 +224,12 @@ class _Bindings {
             'variant',
             'min',
             'max',
+            'steps',
             'enableDate',
             'enableTime',
           ])
             if (props.containsKey(key)) key: props[key],
-          if (props.containsKey('options'))
-            'options': props['options'] is List
-                ? [
-                    for (final value in choiceValues(props['options']))
-                      {'value': value},
-                  ]
-                : props['options'],
+          if (props.containsKey('options')) 'options': props['options'],
         },
       ),
     );
@@ -646,7 +657,7 @@ class FormDrafts {
   String? _form(core.SurfaceModel surface) {
     final components = surface.componentsModel.all.toList()
       ..sort((a, b) => a.id.compareTo(b.id));
-    final signature = jsonEncode([
+    final signature = _signature([
       surface.rootId,
       surface.defaultCatalog?.id,
       surface.protocolVersion,
@@ -672,7 +683,7 @@ class FormDrafts {
         )) {
       return null;
     }
-    final encoded = jsonEncode(options);
+    final encoded = _signature(options);
     return encoded.length <= 32768 ? encoded : null;
   }
 
@@ -744,13 +755,13 @@ class FormDrafts {
   }
 
   // A numeric keyboard can leave '-' or '1.' unfinished. An alias can
-  // also supply a complete signed decimal with an exponent, as in @index.
-  static final _number = RegExp(r'^[+-]?(?:\d+|\d*\.\d+)(?:[eE][+-]?\d+)?$');
+  // supply a value which the HTML number input cannot display.
+  static final _number = RegExp(r'^-?(?:\d+|\d*\.\d+)(?:[eE][+-]?\d+)?$');
   bool _completeNumber(Object? value) =>
       value is num && value.isFinite ||
       value is String &&
           (value.isEmpty ||
-              _number.hasMatch(value.trim()) &&
+              _number.hasMatch(value) &&
                   double.tryParse(value)?.isFinite == true);
 
   bool canRead(
@@ -1040,6 +1051,15 @@ class FormDrafts {
               saved.path) {
         return false;
       }
+      if (saved.rule.type == 'ChoicePicker' &&
+          field.type == 'ChoicePicker' &&
+          !sameValue(
+            saved.rule.properties['options'],
+            field.properties['options'],
+          )) {
+        unavailable.add(saved.path);
+        return false;
+      }
       final current = rows.editor(saved.path, saved.editor, saved.binding.maps);
       if (current.rows == null && rows.ruleSnapshotLimitReached) {
         unavailable.add(saved.path);
@@ -1222,27 +1242,30 @@ class FormDrafts {
     );
     try {
       if (component.type == 'ChoicePicker') {
-        final options = choiceValues(
+        return ChoiceRule(
           context.resolveDynamicValue(props['options']),
-        );
-        return value is List &&
-            (props['variant'] == 'multipleSelection' || value.length <= 1) &&
-            value.toSet().length == value.length &&
-            value.every(options.contains);
+          props['variant'],
+        ).accepts(value);
       }
       final min = context.resolveDynamicValue(props['min']);
       final max = context.resolveDynamicValue(props['max']);
       if (component.type == 'Slider') {
         final lower = props.containsKey('min') ? min : 0;
         final upper = props.containsKey('max') ? max : 100;
-        return value is num &&
-            lower is num &&
-            upper is num &&
-            value >= lower &&
-            value <= upper;
+        if (value is! num ||
+            lower is! num ||
+            upper is! num ||
+            value < lower ||
+            value > upper) {
+          return false;
+        }
+        final steps = props['steps'];
+        if (steps is! num || steps <= 0 || lower == upper) return true;
+        final position = (value - lower) * steps / (upper - lower);
+        return position.isFinite &&
+            (position - position.round()).abs() <= 1.8e-15 * steps;
       }
-      if (props.containsKey('min') && min is! String ||
-          props.containsKey('max') && max is! String) {
+      if (!resolvedBounds(props, min, max)) {
         return false;
       }
       return value is String &&

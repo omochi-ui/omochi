@@ -10,6 +10,7 @@ import {
   validateTemplateDataUpdates,
   orderTemplateComponents,
   templateUpdatesCommute,
+  mergePath,
 } from '@omochi-ui/core/browser';
 import { MERGE_OBJECTS_CAPABILITY } from './expression.js';
 import {
@@ -1739,6 +1740,28 @@ function hasUnsafeRowId(
   return unsafe.size > 0;
 }
 
+function pathOverlap(paths: Iterable<string>) {
+  const targets = new Set<string>(),
+    parents = new Set<string>();
+  for (const raw of paths) {
+    let path = mergePath(raw, true);
+    targets.add(path);
+    while (path) {
+      path = path.slice(0, path.lastIndexOf('/'));
+      parents.add(path);
+    }
+  }
+  return (raw: string) => {
+    let path = mergePath(raw, true);
+    if (parents.has(path)) return true;
+    while (path) {
+      if (targets.has(path)) return true;
+      path = path.slice(0, path.lastIndexOf('/'));
+    }
+    return targets.has('');
+  };
+}
+
 function orderTemplateUpdates(
   messages: A2UIMessage[],
   delivered: Map<string, JsonObject>,
@@ -1818,15 +1841,13 @@ function orderTemplateUpdates(
     // An invalid write waits for a commuting data patch or a graph change.
     // Replay prefixes instead of storing a model per branch. Bound retries
     // to avoid factorial work on an unsatisfiable batch.
-    // Only roots read by either graph can affect template expansion.
-    const roots = new Set<string>();
-    for (const graph of [previousNodes, delivered]) {
+    const paths: string[] = [];
+    for (const graph of [previousNodes, delivered])
       for (const node of graph.values()) {
         const path = (node.children as JsonObject | undefined)?.path;
-        if (typeof path === 'string')
-          roots.add(path.replace(/^\//, '').split('/', 1)[0]!);
+        if (typeof path === 'string') paths.push(path);
       }
-    }
+    const affectsTemplate = pathOverlap(paths);
     const initialData = data,
       initialUpdate = update;
     const choices: number[] = [];
@@ -1857,10 +1878,7 @@ function orderTemplateUpdates(
             if (
               candidate !== data &&
               (i + 1 < pending.length || update) &&
-              (roots.has('') ||
-                roots.has('.') ||
-                next.path === '/' ||
-                roots.has(next.path.split('/', 2)[1]!))
+              affectsTemplate(next.path)
             )
               retry = ordered.length + 1;
             data = candidate;

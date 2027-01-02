@@ -922,13 +922,20 @@ test('render orders component prefixes and template capacity', () => {
         {
           path: '/children',
           kind: 'list',
-          nodes: [list('a', { ...leaf, key: 'other' }, '/a'), b],
+          nodes: [
+            list(
+              'a',
+              { ...leaf, key: 'other' },
+              fixture('snapshot').templateBacktrack.path,
+            ),
+            b,
+          ],
         },
       ],
     };
     declaration.data = {
       ...fields(0),
-      a: [],
+      a: { rows: [] },
       b: [{ old: [], new: Array(full).fill(null) }],
     };
     const r = new Reconciler([], '1.0');
@@ -940,7 +947,7 @@ test('render orders component prefixes and template capacity', () => {
       ...Object.fromEntries(
         Array.from({ length: scalars }, (_, i) => ['new' + i, 1]),
       ),
-      a: Array(half).fill(null),
+      a: { rows: Array(half).fill(null), ...fields(1) },
       b: [{ old: Array(half).fill(null), new: [] }],
     };
     for (const message of r.render(declaration)) snapshot.apply(message);

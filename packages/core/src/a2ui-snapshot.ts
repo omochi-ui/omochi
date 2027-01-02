@@ -199,7 +199,7 @@ function canBeBoolean(value: unknown, basic: boolean): boolean {
 
 // Keep relative paths distinct until a template provides their row scope.
 // Split before decoding so an escaped slash remains part of a key.
-function mergePath(path: string, atRoot: boolean): string {
+export function mergePath(path: string, atRoot: boolean): string {
   // Bare tildes and ~0 name the same key. Preserve valid ~0 and ~1 escapes.
   const parts = path
     .replace(/~(?![01])/g, '~0')

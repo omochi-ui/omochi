@@ -304,7 +304,7 @@ List<CatalogImplementation> nativeCatalogs(
                   ? null
                   : switch (component.name) {
                       'DateTimeInput' => WallTimeInput(props, node),
-                      'Slider' => outOfRangeSlider(context, props, node),
+                      'Slider' => nativeSlider(context, props, node),
                       _ => null,
                     };
               final custom = overrides[component.name];
