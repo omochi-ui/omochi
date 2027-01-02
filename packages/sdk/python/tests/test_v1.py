@@ -1786,6 +1786,17 @@ class WireTests(unittest.TestCase):
 
     def test_draft_delivery(self) -> None:
         cases = fixture("draft-delivery")
+        independent = Reconciler(version="1.0")
+        snapshot = A2uiSnapshot()
+        for a, z in [(50, 120), (120, 50)]:
+            view = Declaration(
+                "main",
+                STANDARD_CATALOG,
+                node(cases["independentLists"]),
+                {"query": "", "a": [None] * a, "z": [None] * z},
+            )
+            for message in independent.render(view):
+                snapshot.apply(message)
         for case in cases["rowIds"]:
             d = Declaration(
                 "main",

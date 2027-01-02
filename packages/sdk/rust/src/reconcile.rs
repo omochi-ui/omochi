@@ -282,7 +282,7 @@ fn order_template_updates(
     messages: &mut Vec<Value>,
     delivered: &BTreeMap<String, Value>,
     previous: Option<&Snapshot>,
-    reorder_data: bool,
+    inputs: &InputHistory,
 ) -> Result<()> {
     let previous_nodes: HashMap<_, _> = previous
         .into_iter()
@@ -348,6 +348,26 @@ fn order_template_updates(
         Err(first) => first,
     };
 
+    // Keep writes to input and row roots in their replayed order.
+    fn root(path: &str) -> &str {
+        path.split('/').nth(1).unwrap_or_default()
+    }
+    let mut protected = BTreeSet::new();
+    for history in previous.map(|p| &p.inputs).into_iter().chain([inputs]) {
+        if history.overflow {
+            protected.insert("");
+        }
+        for (binding, occurrences) in &history.owners {
+            protected.insert(root(binding));
+            for occurrence in occurrences {
+                for owner in &occurrence.chain {
+                    protected.insert(root(&owner.row));
+                }
+            }
+        }
+    }
+    let independent =
+        |path: &str| !protected.contains("") && path != "/" && !protected.contains(root(path));
     // An invalid write waits for a commuting data patch or a graph change.
     let declaration_error = || Error::Declaration(result.to_string());
     // Replay prefixes instead of keeping a model per branch. Cap retries
@@ -369,7 +389,7 @@ fn order_template_updates(
                 }
                 let next = patch(*index);
                 if at != 0
-                    && (!reorder_data
+                    && (!independent(next["path"].as_str().unwrap())
                         || !pending[..at].iter().all(|earlier| {
                             template_updates_commute(
                                 data.as_ref(),
@@ -680,12 +700,7 @@ impl Reconciler {
                 crate::STANDARD_CATALOG | BASIC_V1
             )
         {
-            // Input ownership was replayed in the planned data order.
-            let can_reorder = previous
-                .is_none_or(|surface| surface.inputs.owners.is_empty() && !surface.inputs.overflow)
-                && protection.inputs.owners.is_empty()
-                && !protection.inputs.overflow;
-            order_template_updates(&mut messages, &delivered, previous, can_reorder)?;
+            order_template_updates(&mut messages, &delivered, previous, &protection.inputs)?;
         }
         self.surfaces.insert(
             surface_id,
@@ -2007,6 +2022,12 @@ fn input_paths(
                 data.pointer(&prefix)
             };
             match rows {
+                _ if prefix == "/$local" => {
+                    for name in locals.keys().filter(|key| !key.is_empty()) {
+                        let segment = name.replace('~', "~0").replace('/', "~1");
+                        pending.push(edge.occurrence(format!("{prefix}/{segment}")));
+                    }
+                }
                 Some(Value::Array(rows)) => {
                     pending
                         .extend((0..rows.len()).map(|i| edge.occurrence(format!("{prefix}/{i}"))));

@@ -451,7 +451,12 @@ function inputPaths(
         relative: !path.startsWith('/'),
       };
       const local = prefix === '/$local' || prefix.startsWith('/$local/');
-      const rows = local ? localValue(locals, prefix) : lookup(data, prefix);
+      const rows =
+        prefix === '/$local'
+          ? locals
+          : local
+            ? localValue(locals, prefix)
+            : lookup(data, prefix);
       // Local and server collections can both gain rows from another
       // editor, including one visited before this template.
       const targets = templates.get(prefix) ?? [];
@@ -1738,7 +1743,7 @@ function orderTemplateUpdates(
   messages: A2UIMessage[],
   delivered: Map<string, JsonObject>,
   previous: SurfaceSnapshot | undefined,
-  reorderData = true,
+  inputs: InputHistory,
 ) {
   const previousNodes = previous?.deliveredComponents ?? new Map();
   let data: unknown = previous && {
@@ -1793,6 +1798,23 @@ function orderTemplateUpdates(
       validateTemplateDataUpdates(delivered, data, updates.map(patch));
     if (ordered) messages[componentIndex] = ordered;
   } catch (cause) {
+    // Keep writes to input and row roots in their replayed order.
+    const root = (path: string) => path.split('/', 2)[1] ?? '';
+    const protectedRoots = new Set<string>();
+    for (const history of [previous?.inputs, inputs]) {
+      if (!history) continue;
+      if (history.overflow) protectedRoots.add('');
+      for (const [binding, occurrences] of history.owners) {
+        protectedRoots.add(root(binding));
+        for (const occurrence of occurrences.values())
+          for (const owner of occurrence.chain)
+            protectedRoots.add(root(owner.row));
+      }
+    }
+    const independent = (path: string) =>
+      !protectedRoots.has('') &&
+      path !== '/' &&
+      !protectedRoots.has(root(path));
     // An invalid write waits for a commuting data patch or a graph change.
     // Replay prefixes instead of storing a model per branch. Bound retries
     // to avoid factorial work on an unsatisfiable batch.
@@ -1811,7 +1833,7 @@ function orderTemplateUpdates(
           const next = patch(message);
           if (
             i &&
-            (!reorderData ||
+            (!independent(next.path) ||
               !pending
                 .slice(0, i)
                 .every((earlier) =>
@@ -2059,13 +2081,7 @@ export class Reconciler {
       (declaration.catalogId === BASIC_V1 ||
         declaration.catalogId === BASIC_CATALOG.id)
     ) {
-      // Input ownership was replayed in the planned data order.
-      const canReorder =
-        !previous?.inputs.owners.size &&
-        !previous?.inputs.overflow &&
-        !inputs.owners.size &&
-        !inputs.overflow;
-      orderTemplateUpdates(messages, delivered, previous, canReorder);
+      orderTemplateUpdates(messages, delivered, previous, inputs);
     }
     this.surfaces.set(surfaceId, {
       catalogId: declaration.catalogId,

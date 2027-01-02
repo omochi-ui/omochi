@@ -1690,6 +1690,19 @@ test('generated Action calls protect arguments after the editor closes', () => {
 
 test('drafts survive loading screens and each intermediate row update', () => {
   const cases = fixture('draft-delivery');
+  const independent = new Reconciler([], '1.0');
+  const replay = new A2uiSnapshot();
+  for (const [a, z] of [
+    [50, 120],
+    [120, 50],
+  ] as const) {
+    for (const message of independent.render({
+      ...fixture('basic').declaration,
+      root: cases.independentLists,
+      data: { query: '', a: Array(a).fill(null), z: Array(z).fill(null) },
+    }))
+      replay.apply(message);
+  }
   for (const { value, valid } of cases.rowIds) {
     const declaration = fixture('basic').declaration;
     declaration.data = { rows: [{ id: value }] };

@@ -1317,6 +1317,17 @@ fn draft_delivery() {
         result["data"] = data.clone();
         serde_json::from_value(result).unwrap()
     };
+    let mut independent = Reconciler::with_version([], WireVersion::V1);
+    let mut replay = omochi_ui::A2uiSnapshot::new();
+    for (a, z) in [(50, 120), (120, 50)] {
+        let view = declaration(
+            &cases["independentLists"],
+            &json!({"query":"","a":vec![Value::Null;a],"z":vec![Value::Null;z]}),
+        );
+        for message in independent.render(view).unwrap() {
+            replay.apply(&message).unwrap();
+        }
+    }
     let mut prospective = Reconciler::with_version([], WireVersion::V1);
     prospective
         .render(declaration(
