@@ -1332,6 +1332,19 @@ fn draft_delivery() {
             .contains("edited row identity changed")
     );
     assert!(standalone.render(old_field).unwrap().is_empty());
+    let intermediate = declaration(&vacancies["namedWriter"], &vacancies["named"]);
+    standalone.render(intermediate.clone()).unwrap();
+    assert!(
+        standalone
+            .render(declaration(
+                &vacancies["standaloneWriter"],
+                &vacancies["namedFilled"]
+            ))
+            .unwrap_err()
+            .to_string()
+            .contains("edited row identity changed")
+    );
+    assert!(standalone.render(intermediate).unwrap().is_empty());
     for unsafe_order in [true, false] {
         let mut runtime = Reconciler::with_version([], WireVersion::V1);
         let root = &cases["views"]["nested"]["root"];

@@ -1707,6 +1707,15 @@ test('drafts survive loading screens and each intermediate row update', () => {
     /edited row identity changed/,
   );
   assert.deepEqual(standalone.render(oldField), []);
+  standalone.render({ ...oldField, root: vacancies.namedWriter });
+  assert.throws(
+    () => standalone.render({ ...oldField, data: vacancies.namedFilled }),
+    /edited row identity changed/,
+  );
+  assert.deepEqual(
+    standalone.render({ ...oldField, root: vacancies.namedWriter }),
+    [],
+  );
   for (const unsafe of [true, false]) {
     const runtime = new Reconciler([], '1.0');
     const before = {

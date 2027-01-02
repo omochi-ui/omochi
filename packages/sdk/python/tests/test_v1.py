@@ -1554,6 +1554,11 @@ class WireTests(unittest.TestCase):
                 )
             )
         self.assertEqual(standalone.render(old_field), [])
+        intermediate = replace(old_field, root=node(cases["namedWriter"]))
+        standalone.render(intermediate)
+        with self.assertRaisesRegex(DeclarationError, "edited row identity changed"):
+            standalone.render(replace(old_field, data=cases["namedFilled"]))
+        self.assertEqual(standalone.render(intermediate), [])
         for unsafe in (True, False):
             runtime = Reconciler(version="1.0")
             before = Declaration(

@@ -53,14 +53,14 @@ impl Occurrence {
         changed: &BTreeSet<String>,
         before: &Value,
         after: &Value,
-        live_maps: &BTreeSet<String>,
+        collections: &BTreeSet<String>,
     ) -> bool {
         self.sites(binding).enumerate().any(|(i, (path, depths))| {
             prefixes(path).enumerate().any(|(depth, key)| {
                 if i == 0 && key == path || depths.contains(&depth) {
                     return false;
                 }
-                if named_row_fill(before, after, key, live_maps.contains(parent_path(key)))
+                if named_row_fill(before, after, key, collections.contains(parent_path(key)))
                     && after.pointer(key).and_then(row_id).is_some()
                 {
                     return !depth
@@ -1347,6 +1347,11 @@ fn protect_inputs(
         }
     }
     let changed = inputs.changed_maps(before, after);
+    let row_maps = protection
+        .collections
+        .union(&protection.retiring)
+        .cloned()
+        .collect();
     let rebound = |owner: &Owner| rebinds(&owner.template, &owner.base, owner.collection(), false);
     let same_owners = owner_matcher(before, after, false);
 
@@ -1365,7 +1370,7 @@ fn protect_inputs(
         for site in inputs.owners.get(path).into_iter().flatten() {
             if !hidden
                 && (source.is_some() || candidates.contains(path))
-                && site.replaced(path, &changed, before, after, &protection.live_maps)
+                && site.replaced(path, &changed, before, after, &row_maps)
             {
                 return Err(Error::Declaration("edited row identity changed".into()));
             }

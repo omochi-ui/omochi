@@ -715,7 +715,7 @@ function recordReplacement(
   inputs: InputHistory,
   before: JsonObject,
   after: JsonObject,
-  liveMaps: ReadonlySet<string>,
+  collections: ReadonlySet<string>,
 ) {
   const changed = new Set(
     [...inputs.collections].filter(
@@ -730,7 +730,7 @@ function recordReplacement(
           before,
           after,
           key,
-          liveMaps.has(key.slice(0, key.lastIndexOf('/'))),
+          collections.has(key.slice(0, key.lastIndexOf('/'))),
         );
         if (named && rowId(lookup(after, key)) !== undefined)
           return !depths.includes(depth - 1);
@@ -860,7 +860,12 @@ function protectInputs(
       }
     }
   }
-  const replaced = recordReplacement(inputs, previous.data, data, liveMaps);
+  const replaced = recordReplacement(
+    inputs,
+    previous.data,
+    data,
+    new Set([...collections, ...retiring]),
+  );
   const isRead = (path: string) =>
     readParents.has(path) || submitsPath(reads, path);
   const rebound = (owner: Owner) => rebinds(source(owner));

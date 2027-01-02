@@ -88,7 +88,7 @@ class _Occurrence(NamedTuple):
         changed: set[str],
         before: Any,
         after: Any,
-        live_maps: set[str],
+        collections: set[str],
     ) -> bool:
         for i, (path, depths) in enumerate(self.sites(binding)):
             for key in _prefixes(path):
@@ -97,7 +97,7 @@ class _Occurrence(NamedTuple):
                     continue
                 if (
                     _named_row_fill(
-                        before, after, key, key.rpartition("/")[0] in live_maps
+                        before, after, key, key.rpartition("/")[0] in collections
                     )
                     and row_id(_lookup(after, key)) is not ...
                 ):
@@ -950,6 +950,7 @@ def _protect_inputs(
     prior_owned = set(inputs.owners)
 
     changed = inputs.changed_maps(previous.data, data)
+    row_maps = protection.collections | protection.retiring
 
     def rebound(owner: _Owner) -> bool:
         return rebinds(_source(owner))
@@ -974,9 +975,7 @@ def _protect_inputs(
             if (
                 not hidden
                 and (source is not None or path in protected)
-                and occurrence.replaced(
-                    path, changed, previous.data, data, protection.live_maps
-                )
+                and occurrence.replaced(path, changed, previous.data, data, row_maps)
             ):
                 raise DeclarationError("edited row identity changed")
             chain = occurrence.chain
