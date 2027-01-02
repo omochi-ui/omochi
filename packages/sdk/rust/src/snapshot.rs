@@ -1772,22 +1772,27 @@ pub(crate) fn order_template_components(
     };
     let mut candidate = nodes.clone();
     let mut remaining = Vec::new();
-    let mut unchanged = Vec::new();
+    let mut deferred = Vec::new();
     for (index, node) in updates.iter().enumerate() {
         let prior = nodes.get(node["id"].as_str().unwrap());
-        // Missing definitions already count as one occurrence.
-        // A leaf without relative bindings cannot change that traversal.
-        let neutral = if let Some(prior) = prior {
-            same_traversal(prior, node)?
-        } else {
-            ordinary_children(node.as_object().unwrap())
+        // A leaf with no decrease in required depth can only tighten
+        // validation. Its strictest prefix is the final model.
+        let leaf = |value: &Value| {
+            ordinary_children(value.as_object().unwrap())
                 .next()
                 .is_none()
-                && !node["children"].is_object()
-                && relative_binding_depth(node)? == 0
+                && !value["children"].is_object()
         };
-        if neutral {
-            unchanged.push(index);
+        let defer = if let Some(prior) = prior {
+            same_traversal(prior, node)?
+                || leaf(prior)
+                    && leaf(node)
+                    && relative_binding_depth(prior)? <= relative_binding_depth(node)?
+        } else {
+            leaf(node)
+        };
+        if defer {
+            deferred.push(index);
         } else {
             remaining.push(index);
         }
@@ -1822,7 +1827,9 @@ pub(crate) fn order_template_components(
             continue;
         }
         if probes == 0 {
-            return Err(cause);
+            return Err(Error::Protocol(
+                "component ordering search limit exceeded".into(),
+            ));
         }
         probes -= 1;
         let index = remaining[position];
@@ -1838,10 +1845,15 @@ pub(crate) fn order_template_components(
             position += 1;
         }
     }
+    for &index in &deferred {
+        let node = &updates[index];
+        candidate.insert(node["id"].as_str().unwrap(), node);
+    }
+    validate_template_paths(&candidate, data)?;
     let ordered: Vec<_> = accepted
         .into_iter()
         .map(|(index, _, _)| index)
-        .chain(unchanged)
+        .chain(deferred)
         .collect();
     let mut original: Vec<_> = updates.iter_mut().map(std::mem::take).collect();
     for (slot, index) in updates.iter_mut().zip(ordered) {

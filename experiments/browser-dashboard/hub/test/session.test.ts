@@ -947,6 +947,35 @@ test('quiet ready streams survive beyond 30 seconds and heartbeat failure/backof
   assert.equal(b.signal.aborted, false);
 });
 
+test('absent deletes consume no render slots', async (t) => {
+  jest.useFakeTimers();
+  t.after(() => {
+    jest.useRealTimers();
+  });
+  const f = setup(t, [A]);
+  f.source.setServices([key(A)]);
+  await f.source.start();
+  await flushClock();
+  const first = ready(f, A)!;
+  const stream = f.servers.get(A)!.latest.service()!;
+  for (let i = 0; i < 33; i++)
+    stream.push({
+      kind: 'message',
+      message: { version: '1.0', deleteSurface: { surfaceId: 'absent' } },
+    });
+  stream.push({
+    kind: 'message',
+    message: {
+      version: '1.0',
+      updateDataModel: { surfaceId: 'main/nested', path: '/server', value: 42 },
+    },
+  });
+  for (let i = 0; i < 250; i++) await Promise.resolve();
+  await flushClock();
+  assert.equal(first.signal.aborted, false);
+  assert.equal(ready(f, A)!.id, first.id);
+});
+
 test('render queue overflow allows one fresh snapshot, then becomes terminal; explicit Retry clears it', async (t) => {
   jest.useFakeTimers();
   t.after(() => {

@@ -11,7 +11,7 @@ typedef _Edit = ({Object? original, DraftChange? change, DraftBinding binding});
 typedef _Draft = ({
   String? form,
   Map<String, _Edit> edits,
-  Map<String, Object?> displayedRows,
+  Map<String, RowHistory> displayedRows,
   bool omitted,
   Map<TemplateScope, DraftBinding> templates,
   List<_ReconnectRule> rules,
@@ -150,6 +150,8 @@ DraftInvalidation _invalidatedRows(
             next,
             row,
             compareValue: visibilityChanged,
+            wasIndexed:
+                live.get(row.substring(0, row.lastIndexOf('/'))) is List,
           ) ||
           rolledBack ||
           replacedByChildWrite) {
