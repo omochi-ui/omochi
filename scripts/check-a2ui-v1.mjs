@@ -135,8 +135,8 @@ function validateBasicMessage(message) {
     const validate = components.get(node.component);
     assert(validate, node.component);
     assert(validate(node), ajv.errorsText(validate.errors));
-    visit(node, common.$defs.ComponentCommon);
-    visit(node, catalog.components[node.component]);
+    visit(node, node.id === 'root', common.$defs.ComponentCommon);
+    visit(node, node.id === 'root', catalog.components[node.component]);
   }
 }
 function validateBasicAction(message) {
@@ -226,7 +226,7 @@ for (const id of ids) assert.match(id, /^[a-z][a-z0-9]*$/);
 const dynamic = ajv.getSchema(common.$id + '#/$defs/DynamicValue');
 // Follow the pinned schemas to the expression sites. In particular, keys
 // inside extensions and the names of context arguments are ordinary data.
-function visit(value, schema, activated = false) {
+function visit(value, root, schema, activated = false) {
   if (!schema || !value || typeof value !== 'object') return;
   const ref = schema.$ref?.split('/').pop();
   if (ref?.startsWith('Dynamic') || ref === 'FunctionCall')
@@ -235,15 +235,18 @@ function visit(value, schema, activated = false) {
       schema,
       activated,
       activated && ref === 'FunctionCall',
+      root,
     );
-  if (ref === 'CheckRule') return validateCalls(value.condition, schema);
+  if (ref === 'CheckRule')
+    return validateCalls(value.condition, schema, false, false, root);
   if (ref === 'Action') activated = true;
-  if (ref) return visit(value, common.$defs[ref], activated);
+  if (ref) return visit(value, root, common.$defs[ref], activated);
   for (const part of schema.allOf ?? schema.oneOf ?? [])
-    visit(value, part, activated);
+    visit(value, root, part, activated);
   for (const [key, item] of Object.entries(value))
     visit(
       item,
+      root,
       schema.items ?? schema.properties?.[key] ?? schema.additionalProperties,
       activated,
     );
@@ -271,7 +274,13 @@ function returnTypes(schema) {
   return types;
 }
 
-function validateCalls(value, schema, activated = false, actionTarget = false) {
+function validateCalls(
+  value,
+  schema,
+  activated = false,
+  actionTarget = false,
+  root = false,
+) {
   if (!value || typeof value !== 'object') return;
   if (Object.hasOwn(value, '@path')) {
     assert(dataBinding(value), ajv.errorsText(dataBinding.errors));
@@ -287,6 +296,9 @@ function validateCalls(value, schema, activated = false, actionTarget = false) {
           ajv.getSchema(catalog.$id + '#/functions/' + name);
     assert(validate, name);
     assert(validate(value), ajv.errorsText(validate.errors));
+    assert(!root || name !== '@index', '@index outside a template');
+    if (name === 'regex' && typeof value.args?.pattern === 'string')
+      assert([...value.args.pattern].length <= 256, 'regex pattern too long');
     const definition = validate.schema;
     assert(
       activated || !definition.requiresUserActivation,
@@ -305,11 +317,11 @@ function validateCalls(value, schema, activated = false, actionTarget = false) {
     );
     const args = definition.properties.args.properties;
     for (const [key, argument] of Object.entries(value.args ?? {}))
-      validateCalls(argument, args[key], activated);
+      validateCalls(argument, args[key], activated, false, root);
   } else {
     for (const [key, item] of Object.entries(value)) {
       assert(!/^@(?!@)/.test(key), `unescaped literal key ${key}`);
-      validateCalls(item, schema?.items, activated);
+      validateCalls(item, schema?.items, activated, false, root);
     }
   }
 }
@@ -409,8 +421,27 @@ for (const node of [
 ])
   assert.throws(() => checkComponent(node), /unevaluated properties/);
 assert.throws(() => checkComponent(checked(call)), /invalid return type/);
+const indexed = { component: 'Text', text: { '@call': '@index' } };
+assert.throws(() => checkComponent(indexed), /outside a template/);
+validateBasicMessage({
+  version: '1.0',
+  updateComponents: {
+    surfaceId: 'main',
+    components: [
+      {
+        id: 'root',
+        component: 'List',
+        children: { componentId: 'item', path: '/items' },
+      },
+      { id: 'item', ...indexed },
+    ],
+  },
+});
+const regex = (n) =>
+  checked({ '@call': 'regex', args: { value: 'a', pattern: '🌸'.repeat(n) } });
+checkComponent(regex(256));
+assert.throws(() => checkComponent(regex(257)), /pattern too long/);
 for (const node of [
-  { component: 'Text', text: { '@call': '@index' } },
   { component: 'Text', text: negate(false) },
   checked(negate(call)),
   box(call),
