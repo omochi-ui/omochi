@@ -1151,10 +1151,6 @@ fn conjuncts<'a>(schema: &'a Value, layers: &mut Vec<&'a Value>) {
 
 // A literal marker only changes conversion when it prevents a typed
 // dictionary fallback from matching this field or one of its descendants.
-fn conversion_sites(layers: &[&Value], path: &str) -> Result<Sites> {
-    conversion_sites_for(layers, path, false)
-}
-
 fn conversion_sites_for(layers: &[&Value], path: &str, conjunctive: bool) -> Result<Sites> {
     let mut sites = Sites::new();
     layer_sites(layers, path, &mut sites, analysis::ALL, None, conjunctive)?;
@@ -2499,6 +2495,26 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn string_const_and_singleton_enum_generate_the_same_call_discriminator() {
+        let render = |selector: Value| {
+            Property::analyze(
+                "content".into(),
+                json!({
+                    "allOf":[common_ref("FunctionCall"), {"properties":{"@call":selector}}]
+                }),
+                false,
+                false,
+            )
+            .unwrap()
+            .kind
+            .render(Language::Ts)
+        };
+        let literal = render(json!({"type":"string","const":"getIcon"}));
+        assert!(literal.contains("\"getIcon\""), "{literal}");
+        assert_eq!(literal, render(json!({"enum":["getIcon"]})));
     }
 
     #[test]
