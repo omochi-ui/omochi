@@ -1671,6 +1671,7 @@ def _order_template_updates(
                         and (i + 1 < len(pending) or update)
                         and (
                             "" in roots
+                            or "." in roots
                             or patch["path"] == "/"
                             or patch["path"].split("/", 2)[1] in roots
                         )
