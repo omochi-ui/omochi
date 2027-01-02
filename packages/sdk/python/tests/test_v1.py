@@ -114,6 +114,21 @@ class WireTests(unittest.TestCase):
         button = next(n for n in nodes if n["component"] == "Button")
         self.assertIn("@call", button["action"]["event"]["context"]["input"])
 
+    def test_literal_button_action_overrides_helper(self) -> None:
+        from omochi_ui import Action
+
+        catalog = Catalog(
+            "urn:test:catalog", "Custom", wire_sites=(("Button", "action", "literal"),)
+        )
+        ui = UI("main", catalog, lambda *_: "")
+        ui.button("Go", Action("go").call({"path": "/ordinary"}))
+        messages = Reconciler(version="1.0").render(ui.build(), catalog.wire_sites)
+        nodes = messages[1]["updateComponents"]["components"]
+        button = next(n for n in nodes if n["component"] == "Button")
+        self.assertEqual(
+            button["action"]["event"]["context"]["input"], {"path": "/ordinary"}
+        )
+
     def test_slider_rejects_non_numeric_default(self) -> None:
         ui = UI("main", BASIC_CATALOG, lambda *_: "")
         bad: Any = "oops"

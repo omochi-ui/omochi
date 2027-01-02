@@ -78,6 +78,9 @@ def flatten(
         raise DeclarationError("expected root component")
     result: dict[str, dict[str, Any]] = {}
 
+    # Retain each detached container once so sibling slots can reuse it.
+    detached: dict[int, Any] = {}
+
     def set_pointer(target: dict[str, Any], pointer: str, value: Any) -> None:
         parts = [
             part.replace("~1", "/").replace("~0", "~")
@@ -111,8 +114,13 @@ def flatten(
                 current[key] = value
             elif current[key] is None:
                 current[key] = [] if is_index(parts[index + 1]) else {}
-            elif isinstance(current[key], (list, dict)):
+                detached[id(current[key])] = current[key]
+            elif (
+                isinstance(current[key], (list, dict))
+                and id(current[key]) not in detached
+            ):
                 current[key] = current[key].copy()
+                detached[id(current[key])] = current[key]
             current = current[key]
 
     scopes: dict[str, v1.IndexScope] = {}
@@ -128,7 +136,7 @@ def flatten(
             "id": node_id,
             "component": node.component,
             **v1.properties(
-                props, node.component, catalog_id, scope, sites + node._sites
+                props, node.component, catalog_id, scope, node.wire_sites(sites)
             ),
         }
         if catalog_id == STANDARD_CATALOG:
