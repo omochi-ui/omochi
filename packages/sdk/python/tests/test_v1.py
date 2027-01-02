@@ -101,6 +101,12 @@ class WireTests(unittest.TestCase):
         button = next(n for n in nodes if n["component"] == "Button")
         self.assertIn("@call", button["action"]["event"]["context"]["input"])
 
+    def test_slider_rejects_non_numeric_default(self) -> None:
+        ui = UI("main", BASIC_CATALOG, lambda *_: "")
+        bad: Any = "oops"
+        with self.assertRaises(DeclarationError):
+            ui.slider("qty", 0, 10, default=bad)
+
     def test_catalog_sites(self) -> None:
         custom = fixture("basic")["custom"]
         children = [Node("a", "Empty"), Node("b", "Badge", custom["props"])]

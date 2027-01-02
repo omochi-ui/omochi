@@ -356,7 +356,14 @@ fn encode(
     let kind = roles
         .iter()
         .find(|(field, _)| *field == path)
-        .map(|(_, kind)| *kind);
+        .map(|(_, kind)| *kind)
+        .or_else(|| {
+            (catalog != BASIC_V1
+                && roles.is_empty()
+                && component == "Button"
+                && path == "action.event.context")
+                .then_some("fields")
+        });
     if kind == Some("fields") {
         if !scope.capabilities_only {
             check_bindings(path, value, roles, catalog)?;

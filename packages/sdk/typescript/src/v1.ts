@@ -382,6 +382,9 @@ export function properties(
   if (catalog !== BASIC_V1) {
     for (const [name, field, kind] of sites)
       if (name === component) custom.set(field, kind);
+    // UI.button supplies an Action even without generated catalog metadata.
+    if (component === 'Button' && !custom.size)
+      custom.set('action.event.context', 'fields');
   }
   function child(value: JsonValue, template = false): JsonValue {
     if (capabilitiesOnly || typeof value !== 'string') return value;
