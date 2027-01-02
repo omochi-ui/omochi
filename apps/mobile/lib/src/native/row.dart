@@ -24,6 +24,7 @@ Widget nativeRow(
     final explicit = (getComponent(id)?.properties['weight'] as num?)
         ?.toDouble();
     final implicit = const {
+      'Slider',
       'TextField',
       'List',
       'CheckBox',

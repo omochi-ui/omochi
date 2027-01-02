@@ -54,13 +54,14 @@ final _bindings = Expando<_Bindings>();
 
 // Freeze the binding's map roles at the start of the interaction.
 void Function() watchDraftBinding(
-  core.DataModel model,
+  core.SurfaceModel surface,
   String path,
   DraftBinding initial,
   List<DraftOwner> owners,
   void Function(bool) check, {
   bool Function()? isWriting,
 }) {
+  final model = surface.dataModel;
   final state = _bindings[model]?.state;
   final vacancies = captureVacantRows(
     state?.confirmed ?? model,
@@ -95,8 +96,14 @@ void Function() watchDraftBinding(
         );
       }
       check(
-        invalidated.isNotEmpty &&
-            watched.any((key) => invalidatesDraft(invalidated, key)),
+        reboundTemplate(owners, (id) {
+              final children = surface.componentsModel
+                  .get(id)
+                  ?.properties['children'];
+              return children is Map ? children['path'] as String? : null;
+            }) ||
+            invalidated.isNotEmpty &&
+                watched.any((key) => invalidatesDraft(invalidated, key)),
       );
     },
     isOwnWrite: isWriting == null
@@ -312,8 +319,9 @@ class _Bindings {
                 (row) =>
                     invalidated.filledRows.contains(row) &&
                     !invalidatesDraft({row}, entry.key),
-              ))
+              )) {
             continue;
+          }
           if (ownership != null &&
               ownership.localIds.entries.any(
                 (id) => recordId(model.get(id.key)) != id.value,
@@ -545,8 +553,9 @@ DraftBinding draftBinding(
         parent is List,
         snapshot ? row : key,
       );
-      if (captured == null)
+      if (captured == null) {
         return (rows: null, present: present, maps: collections);
+      }
       size += prefix.length + captured.identity.length;
       if (size > identityLimit) continue;
       rows[prefix] = captured;
@@ -1115,8 +1124,11 @@ class FormDrafts {
         continue;
       }
       for (final saved in retained) {
-        if (!result.keys.any((path) => overlappingDraftPaths(path, saved.path)))
+        if (!result.keys.any(
+          (path) => overlappingDraftPaths(path, saved.path),
+        )) {
           continue;
+        }
         final field = surface.componentsModel.get(saved.editor.component)!;
         if (field.properties.containsKey('value')) {
           bindings.bind(saved.path, saved.editor, field.type, field.properties);
