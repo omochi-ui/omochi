@@ -906,6 +906,25 @@ test('render orders component prefixes and template capacity', () => {
     for (const message of r.render(declaration)) snapshot.apply(message);
     assert.deepEqual(r.render(declaration), []);
   }
+  {
+    const { wholeModel, half } = fixture('snapshot').templateBacktrack;
+    const inner = list('inner', leaf, 'old');
+    declaration.root = list('root', list('middle', inner, '.'), '.');
+    declaration.data = {
+      a: [],
+      b: [{ old: [], new: Array(wholeModel).fill(null) }],
+    };
+    const r = new Reconciler([], '1.0');
+    const replay = new A2uiSnapshot();
+    for (const message of r.render(declaration)) replay.apply(message);
+    inner.slots[0]!.dataPath = 'new';
+    declaration.data = {
+      a: [{ old: Array(half).fill(null), new: Array(half).fill(null) }],
+      b: [{ old: Array(half).fill(null), new: [] }],
+    };
+    for (const message of r.render(declaration)) replay.apply(message);
+    assert.deepEqual(r.render(declaration), []);
+  }
   const nested = list('inner', leaf, '/few');
   const root = list('root', nested, '/many');
   declaration.root = root;
