@@ -4769,6 +4769,9 @@ void _ownershipTests() {
           'a': {'id': 'A'},
         };
       }
+      component('save')['action']['event']['context']['order'] = {
+        '@path': '/orders/a/id',
+      };
       await openTimePicker(tester);
       for (final path in ['/other', '/orders']) {
         component('root')['children']['path'] = path;
