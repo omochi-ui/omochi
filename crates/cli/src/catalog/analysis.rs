@@ -1318,14 +1318,19 @@ impl Type {
             }
             return Ok(Self::Union(literals));
         }
-        if let Some(values) = schema["enum"].as_array() {
+        if let Some(values) = schema
+            .get("const")
+            .filter(|value| value.is_string())
+            .map(std::slice::from_ref)
+            .or_else(|| schema["enum"].as_array().map(Vec::as_slice))
+        {
             // A nullable child may still have a separate enum: [null] branch.
             if values.iter().any(Value::is_string)
                 && scope.has_role(STRING, |w| matches!(w, WireType::Child))
             {
                 bail!("a child ID enum constrains wire IDs, not SDK keys");
             }
-            return Ok(Self::Enum(values.clone()));
+            return Ok(Self::Enum(values.to_vec()));
         }
         // Object keywords constrain only the object alternatives. A literal
         // sibling of a binding is still a valid input to the same union.
