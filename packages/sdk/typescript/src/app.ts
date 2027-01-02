@@ -424,8 +424,10 @@ export class Runtime<
     transport.resources = this.resources;
     let failed = false;
     try {
-      await transport.send(resourceHello());
-      await this.renderAllAndSend();
+      await this.enqueue(async () => {
+        await transport.send(resourceHello());
+        await this.renderAllAndSend();
+      });
       this.readyResolve();
       const source = transport[Symbol.asyncIterator]();
       let exhausted = false;

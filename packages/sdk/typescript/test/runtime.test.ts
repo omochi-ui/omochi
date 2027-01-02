@@ -395,3 +395,45 @@ for (const replace of ['removed', 'reassigned', 'text'])
     assert.deepEqual(state.calls, ['main', 'sibling']);
     await assert.rejects(runtime.handle(main), ProtocolError);
   });
+
+test('updates during initial publication retain stale click history', async () => {
+  const app = new App({ visible: false }, undefined, undefined, '1.0');
+  const hit = app.action('hit', schema.string(), () => {
+    assert.fail('removed button');
+  });
+  app.surface('main', (ui, state) => {
+    ui.text('Ready', { key: 'title' });
+    if (state.visible) ui.button('Hit', hit.call('main'), { key: 'go' });
+  });
+  const runtime = app.build();
+  let resume!: () => void, published!: () => void, receive!: () => void;
+  const gate = new Promise<void>((resolve) => (resume = resolve)),
+    sending = new Promise<void>((resolve) => (published = resolve)),
+    ready = new Promise<void>((resolve) => (receive = resolve));
+  const started = runtime.start(
+    new CallbackTransport(
+      async (message) => {
+        if ('createSurface' in message) {
+          published();
+          await gate;
+        }
+      },
+      async function* () {
+        await ready;
+        yield readV1('basic').queuedClicks[0];
+      },
+    ),
+  );
+  await sending;
+  const updated = runtime.update((state) => {
+    state.visible = true;
+  });
+  await Promise.resolve();
+  resume();
+  await updated;
+  await runtime.update((state) => {
+    state.visible = false;
+  });
+  receive();
+  await started;
+});
