@@ -469,7 +469,7 @@ class DraftState {
   final core.DataModel confirmed;
   final Map<String, DraftChange> changes;
 
-  // Only candidate owners and changed siblings can affect partial restore.
+  // Candidate owners and their siblings can change on either side of reconnect.
   // Capture them once from the actual display. Omitted writes must never be
   // replayed into a possibly different server data structure.
   Map<String, Object?> displayedRows(
@@ -482,7 +482,6 @@ class DraftState {
     void capture(String row) {
       if (rows.containsKey(row)) return;
       final value = live.get(row);
-      if (sameValue(value, confirmed.get(row))) return;
       final encoded = jsonEncode(value);
       remaining -= row.length + encoded.length;
       // Treat an oversized comparison as an unknown owner, never a match.
@@ -798,7 +797,7 @@ class DraftState {
     Map<String, DraftChange> edits,
     Json? data, {
     required Object? Function(String) previous,
-    Iterable<String> previousWrites = const [],
+    Iterable<String> previousOwners = const [],
     String? changedPath,
     DraftInvalidation invalidated = const DraftInvalidation(),
     Iterable<String> projectionMaps = const [],
@@ -866,7 +865,7 @@ class DraftState {
             previous,
             projection,
             {
-              ...previousWrites,
+              ...previousOwners,
               if (changedPath != null) changedPath,
               for (final key in edits.keys)
                 if (!changes.containsKey(key)) key,
@@ -987,15 +986,17 @@ class DraftState {
     Map<String, DraftChange> approved, {
     Iterable<String> collections = const [],
     Iterable<String> templateRows = const [],
-    Map<String, Object?> displayedRows = const {},
+    Map<String, Object?>? displayedRows,
   }) => _plan(
     confirmed,
     Map.of(approved),
     null,
-    previous: (row) => displayedRows.containsKey(row)
-        ? displayedRows[row]
-        : confirmed.get(row),
-    previousWrites: displayedRows.keys,
+    previous: displayedRows == null
+        ? confirmed.get
+        : (row) => displayedRows[row],
+    previousOwners: approved.values.expand(
+      (change) => change.owners.map((owner) => owner.row),
+    ),
     projectionMaps: collections,
     templateRows: templateRows,
   );

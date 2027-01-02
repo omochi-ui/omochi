@@ -263,6 +263,45 @@ void main() {
     expect(repeated.data['selection'], 'memo');
   });
 
+  for (final collision in [false, true]) {
+    test(
+      'compare siblings changed on the server during disconnect ($collision)',
+      () {
+        final live = core.DataModel({
+          'groups': [
+            {'name': 'C'},
+            {'name': 'A'},
+          ],
+          'selection': 'original',
+        });
+        addTearDown(live.dispose);
+        final plan = DraftState(live.get('/')).edit(
+          live,
+          '/selection',
+          'draft',
+          source,
+          owners: [
+            (template: 'groups', collection: '/groups', row: '/groups/1'),
+          ],
+        );
+        live.set('/', plan.data);
+        final display = plan.state.displayedRows(live, ['/selection']);
+        final next = DraftState({
+          'groups': [
+            {'name': collision ? 'A' : 'D'},
+            {'name': 'A'},
+          ],
+          'selection': 'original',
+        });
+        final restored = next.restore(
+          plan.state.changes,
+          displayedRows: display,
+        );
+        expect(restored.data['selection'], collision ? 'original' : 'draft');
+      },
+    );
+  }
+
   for (final vacant in [true, false]) {
     test('partial restore compares the previous display (vacant: $vacant)', () {
       final live = core.DataModel({
