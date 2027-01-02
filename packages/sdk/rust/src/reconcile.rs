@@ -18,7 +18,7 @@ struct Snapshot {
     delivered_components: BTreeMap<String, Value>,
 }
 
-fn path_overlap<'a>(paths: impl Iterator<Item = &'a str>) -> impl Fn(&str) -> bool + use<> {
+fn path_overlap<'a>(paths: impl Iterator<Item = &'a str>) -> impl Fn(&str) -> bool {
     let targets: BTreeSet<_> = paths
         .map(|path| crate::snapshot::merge_path(path, true))
         .collect();
