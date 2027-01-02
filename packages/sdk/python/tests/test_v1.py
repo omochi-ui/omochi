@@ -76,7 +76,7 @@ class WireTests(unittest.TestCase):
             [Slot("/child", "single", [child])],
         )
         result = Reconciler(version="1.0").render(
-            Declaration("main", BASIC_CATALOG.id, root, {})
+            Declaration("main", fixture("basic")["declaration"]["catalogId"], root, {})
         )
         nodes = result[1]["updateComponents"]["components"]
         self.assertEqual(
