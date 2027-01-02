@@ -2461,6 +2461,8 @@ mod tests {
             "args":{"type":"object","properties":{"icon": common_ref("DataBinding")}}
         }}]});
         let patterned = |pattern: &str| json!({"allOf":[common_ref("FunctionCall"), {"properties":{"@call":{"pattern":pattern}}}]});
+        let generic = json!({"oneOf":[patterned("^get(?!Icon)"),patterned("^getIcon")]});
+        Property::analyze("content".into(), generic, false, false).unwrap();
         let mut open = named.clone();
         open["allOf"][1]["properties"]["@call"] = json!({"pattern":"^getIcon"});
         for (left, right) in [
