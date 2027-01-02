@@ -189,6 +189,13 @@ export const actionBinding = createFunctionImplementation(
             paths,
             pending,
           );
+        if (
+          !draftsFor(context.dataModel).capture(context, [
+            ...paths,
+            ...pending,
+          ])()
+        )
+          throw new Error('invalid interpolation input');
         for (const path of paths)
           if (path !== null)
             assertResolvedInput(
@@ -271,13 +278,13 @@ export function guardActionInput(
       if (!('args' in value) || !value.args || typeof value.args !== 'object')
         return value;
       if (name === 'formatString' && 'value' in value.args) {
-        interpolationReads(value.args.value, interpolated, templates);
         const template = value.args.value;
         if (template && typeof template === 'object' && '@call' in template)
           return {
             ...value,
             args: { ...value.args, value: binding(guard(template), name) },
           };
+        interpolationReads(template, interpolated, templates);
       }
       // The built-in merger checks its operands recursively and reports
       // non-objects itself. Nested calls still guard their own arguments.

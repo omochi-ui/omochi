@@ -146,8 +146,8 @@ class _WallTimeInputState extends State<WallTimeInput> {
   );
 
   Future<void> _edit({bool clear = false}) async {
-    if (!clear && !_boundsReady) return;
     if (_picker != null || widget.node.disposed) return;
+    if (!clear && !_boundsReady) return;
     final owner = widget.node.context!;
     final surface = owner.surface;
     final binding = widget.props.writable('value');

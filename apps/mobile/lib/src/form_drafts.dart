@@ -229,7 +229,8 @@ class _Bindings {
             'enableTime',
           ])
             if (props.containsKey(key)) key: props[key],
-          if (props.containsKey('options')) 'options': props['options'],
+          if (props.containsKey('options'))
+            'options': jsonDecode(jsonEncode(props['options'])),
         },
       ),
     );
@@ -976,7 +977,6 @@ class FormDrafts {
           ruleBudget -= size;
           if (projected) {
             (projectedRules[entry.key] ??= {}).add(editor);
-            continue;
           }
           retainedRules.add(editor.component);
           rules.add((
@@ -1060,6 +1060,7 @@ class FormDrafts {
         unavailable.add(saved.path);
         return false;
       }
+      if (saved.binding.rows == null) return false;
       final current = rows.editor(saved.path, saved.editor, saved.binding.maps);
       if (current.rows == null && rows.ruleSnapshotLimitReached) {
         unavailable.add(saved.path);
@@ -1262,8 +1263,10 @@ class FormDrafts {
         final steps = props['steps'];
         if (steps is! num || steps <= 0 || lower == upper) return true;
         final position = (value - lower) * steps / (upper - lower);
-        return position.isFinite &&
-            (position - position.round()).abs() <= 1.8e-15 * steps;
+        if (!position.isFinite) return false;
+        final tick = lower + position.round() / steps * (upper - lower);
+        final scale = lower.abs() > upper.abs() ? lower.abs() : upper.abs();
+        return (value - tick).abs() <= 1.7763568394002505e-15 * scale;
       }
       if (!resolvedBounds(props, min, max)) {
         return false;
