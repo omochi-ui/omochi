@@ -11,7 +11,7 @@ typedef _Edit = ({Object? original, DraftChange? change, DraftBinding binding});
 typedef _Draft = ({
   String? form,
   Map<String, _Edit> edits,
-  Map<String, Object?> visibleWrites,
+  Map<String, Object?> displayedRows,
   bool omitted,
   Map<TemplateScope, DraftBinding> templates,
   List<_ReconnectRule> rules,
@@ -123,7 +123,9 @@ DraftInvalidation _invalidatedRows(
       previous.changes.keys.any(
         (key) => key != changedPath && invalidatesDraft({key}, changedPath),
       );
-  if (removed.isEmpty && !changesProjectedAncestor) return plan.invalidated;
+  final visibilityChanged = plan.state.visibilityChanged(previous);
+  if (removed.isEmpty && !changesProjectedAncestor && !visibilityChanged)
+    return plan.invalidated;
   final invalidated = {...plan.invalidated.paths};
   final retired = plan.invalidated.retiredRows?.toSet();
   final next = core.DataModel(plan.data);
@@ -142,7 +144,12 @@ DraftInvalidation _invalidatedRows(
           overlappingDraftPaths(changedPath, row) &&
           !fillsNamedRow(previous.confirmed, next, row, changedPath) &&
           replacedRowValue(live.get(row), next.get(row));
-      if (missingDraftRow(live, next, row) ||
+      if (lostDisplayedRow(
+            live.get(row),
+            next,
+            row,
+            compareValue: visibilityChanged,
+          ) ||
           rolledBack ||
           replacedByChildWrite) {
         invalidated.add(row);
@@ -963,7 +970,7 @@ class FormDrafts {
     _pending[id] = (
       form: draft.form,
       edits: edits,
-      visibleWrites: state.visibleWrites,
+      displayedRows: state.displayedRows(surface.dataModel, restorablePaths),
       omitted: state.changes.length > edits.length,
       rules: rules,
       projectedRules: projectedRules,
@@ -1068,7 +1075,7 @@ class FormDrafts {
       try {
         projection = state.restore(
           result,
-          previousWrites: draft.visibleWrites,
+          displayedRows: draft.displayedRows,
           collections: bindings.templates.map((scope) => scope.collection),
         );
       } on core.A2uiDataError {

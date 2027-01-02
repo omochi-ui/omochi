@@ -224,11 +224,16 @@ bool invalidatesDraft(Set<String> paths, String target) =>
 
 // A slot can remain present after the last child is rolled back.
 // A row that was already a gap can still own edits.
-bool missingDraftRow(
-  core.DataModel? previous,
+bool lostDisplayedRow(
+  Object? old,
   core.DataModel next,
-  String row,
-) => !next.hasPath(row) || next.get(row) == null && previous?.get(row) != null;
+  String row, {
+  bool compareValue = true,
+}) =>
+    !next.hasPath(row) ||
+    old != null &&
+        (next.get(row) == null ||
+            compareValue && replacedRowValue(old, next.get(row)));
 
 // Container kind and scalar values identify the row in both the confirmed
 // data and the projection before a local edit is rolled back.
@@ -301,7 +306,7 @@ Set<String> choiceValues(Object? options) => {
 
 // Local edits and server projections use the same sibling comparison.
 (Set<String>, Map<String, Set<String>>) _invalidatedRows(
-  core.DataModel before,
+  Object? Function(String) before,
   core.DataModel after,
   Iterable<String> paths,
   Set<String> rowMaps,
@@ -350,7 +355,7 @@ Set<String> choiceValues(Object? options) => {
       final indices = entry.value;
       if (indices.length < 2) continue;
       final paths = {for (final i in indices) '$parent/$i'};
-      if (paths.any((key) => !sameValue(before.get(key), entry.key))) {
+      if (paths.any((key) => !sameValue(before(key), entry.key))) {
         if (recordId(entry.key['id']) == null) {
           invalidated.addAll(paths);
         } else if (paths.any(rowMaps.contains)) {
@@ -399,7 +404,7 @@ DraftInvalidation _invalidated(
               recordId(after.get(path)) == null &&
               recordId(live.get(path)) != null);
   final (invalidated, identifiedGroups) = _invalidatedRows(
-    before,
+    before.get,
     after,
     [path],
     rowMaps,
@@ -412,7 +417,8 @@ DraftInvalidation _invalidated(
   final templateRecords = <String>{};
   for (final row in templateRows) {
     if (!overlappingDraftPaths(path, row)) continue;
-    if (before.hasPath(row) && missingDraftRow(before, after, row)) {
+    if (before.hasPath(row) &&
+        lostDisplayedRow(before.get(row), after, row, compareValue: false)) {
       retired.add(row);
       continue;
     }
@@ -463,8 +469,49 @@ class DraftState {
   final core.DataModel confirmed;
   final Map<String, DraftChange> changes;
 
-  // Keep only the bounded overlay for comparison, including edits that
-  // will not themselves be eligible for restoration.
+  // Only candidate owners and changed siblings can affect partial restore.
+  // Capture them once from the actual display. Omitted writes must never be
+  // replayed into a possibly different server data structure.
+  Map<String, Object?> displayedRows(
+    core.DataModel live,
+    Iterable<String> candidates,
+  ) {
+    final rows = <String, Object?>{};
+    final arrays = <String>{};
+    var remaining = maxSize;
+    void capture(String row) {
+      if (rows.containsKey(row)) return;
+      final value = live.get(row);
+      if (sameValue(value, confirmed.get(row))) return;
+      final encoded = jsonEncode(value);
+      remaining -= row.length + encoded.length;
+      // Treat an oversized comparison as an unknown owner, never a match.
+      rows[row] = remaining < 0 ? Object() : jsonDecode(encoded);
+    }
+
+    for (final key in candidates) {
+      final owners = changes[key]!.owners;
+      for (final owner in owners) {
+        capture(owner.row);
+      }
+      for (final path in _ancestors(key, owners)) {
+        if (path.isEmpty) continue;
+        final parent = _parent(path);
+        final list = live.get(parent);
+        if (list is List && arrays.add(parent)) {
+          for (var i = 0; i < list.length; i++) {
+            capture('$parent/$i');
+          }
+        }
+      }
+    }
+    return rows;
+  }
+
+  bool visibilityChanged(DraftState previous) =>
+      _inactive.length != previous._inactive.length ||
+      !_inactive.containsAll(previous._inactive);
+
   Map<String, Object?> get visibleWrites => {
     for (final entry in changes.entries)
       if (!_inactive.contains(entry.key)) entry.key: entry.value.value,
@@ -633,7 +680,7 @@ class DraftState {
     Map<String, DraftChange> edits,
     core.DataModel server,
     core.DataModel projection,
-    core.DataModel previous,
+    Object? Function(String) previous,
     Map<String, List<String>> dependents,
     String? ownWrite,
   ) {
@@ -642,11 +689,13 @@ class DraftState {
     final ends = <String, int?>{};
     for (final entry in edits.entries) {
       for (final owner in entry.value.owners) {
-        final old = previous.get(owner.row);
-        if (missingDraftRow(previous, projection, owner.row) ||
-            entry.key != ownWrite &&
-                old != null &&
-                replacedRowValue(old, projection.get(owner.row))) {
+        final old = previous(owner.row);
+        if (lostDisplayedRow(
+          old,
+          projection,
+          owner.row,
+          compareValue: entry.key != ownWrite,
+        )) {
           pending.add(entry.key);
         } else if (!server.hasPath(owner.row)) {
           (readers[owner.row] ??= []).add(entry.key);
@@ -748,7 +797,7 @@ class DraftState {
     core.DataModel server,
     Map<String, DraftChange> edits,
     Json? data, {
-    required core.DataModel previous,
+    required Object? Function(String) previous,
     Iterable<String> previousWrites = const [],
     String? changedPath,
     DraftInvalidation invalidated = const DraftInvalidation(),
@@ -938,26 +987,18 @@ class DraftState {
     Map<String, DraftChange> approved, {
     Iterable<String> collections = const [],
     Iterable<String> templateRows = const [],
-    Map<String, Object?> previousWrites = const {},
-  }) {
-    final previous = core.DataModel(confirmed.get('/'));
-    try {
-      for (final entry in previousWrites.entries) {
-        previous.set(entry.key, entry.value);
-      }
-      return _plan(
-        confirmed,
-        Map.of(approved),
-        null,
-        previous: previous,
-        previousWrites: previousWrites.keys,
-        projectionMaps: collections,
-        templateRows: templateRows,
-      );
-    } finally {
-      previous.dispose();
-    }
-  }
+    Map<String, Object?> displayedRows = const {},
+  }) => _plan(
+    confirmed,
+    Map.of(approved),
+    null,
+    previous: (row) => displayedRows.containsKey(row)
+        ? displayedRows[row]
+        : confirmed.get(row),
+    previousWrites: displayedRows.keys,
+    projectionMaps: collections,
+    templateRows: templateRows,
+  );
 
   DraftPlan edit(
     core.DataModel live,
@@ -1011,7 +1052,7 @@ class DraftState {
     };
     final proposed = core.DataModel(data);
     final (ambiguous, groups) = _invalidatedRows(
-      live,
+      live.get,
       proposed,
       [path],
       rowMaps,
@@ -1121,7 +1162,7 @@ class DraftState {
       confirmed,
       edits,
       rebuild || reverted ? null : data,
-      previous: live,
+      previous: live.get,
       changedPath: path,
       invalidated: DraftInvalidation.patch(
         invalidated,
@@ -1191,7 +1232,7 @@ class DraftState {
             confirmed,
             edits,
             null,
-            previous: live,
+            previous: live.get,
             projectionMaps: collections,
             templateRows: templateRows,
           );
@@ -1344,7 +1385,7 @@ class DraftState {
       server,
       edits,
       projected,
-      previous: live,
+      previous: live.get,
       changedPath: path,
       invalidated: reset,
       projectionMaps: {...collections, ...ruleMaps, ...watchedMaps},
