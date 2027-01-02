@@ -155,7 +155,17 @@ omochi-ui generate catalog --catalog ./catalog.json --name ProductCatalog \
   --typescript ./src/product.ts --python ./src/product.py --rust ./src/product.rs
 ```
 
-Create output directories first and select any subset of languages. `--check` reports missing or stale output without writing. See [Catalog generation](../catalog-generation/) for all flags and schema support.
+Regenerate bindings after changing a component schema or upgrading to A2UI 1.0. The SDK uses the generated field definitions to encode child references and dynamic values while preserving literal JSON.
+
+The generator skips branches of `anyOf` and `oneOf` that the field’s type constraints exclude. If you see `no applicable union branches`, check that at least one branch allows a type permitted by the surrounding schema.
+
+The generator rejects a literal argument if the SDK could read it as a binding (a single string `path`) or a function call (`call` and `args`), even when those fields are optional. It also rejects keys that become identical after unescaping, such as `@path` and `@@path` in a dynamic value. Rename the conflicting fields or narrow the allowed shapes.
+
+For a function call in a `DynamicValue` field, supply both `call` and `args`. Use `args: {}` for a call without arguments. The SDK treats a lone `call` key as a literal object.
+
+The generator checks dictionary entries against each branch’s required fields. When `oneOf` or `anyOf` accepts either a child array or a template, only the template provides a row index (`@index`). The template must require a non-null string `path`. Generation fails if object branches refer to the same child but disagree on whether it has a row index.
+
+Create output directories first and select any subset of languages. `--check` reports missing or stale output without writing. Nested `$id` values can change the base directory for local schema references. See [Catalog generation](../catalog-generation/) for all flags and schema support.
 
 See [configuration](../configuration/) for storage paths and [troubleshooting](../../understand/troubleshooting/) for common errors.
 

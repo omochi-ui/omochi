@@ -1,0 +1,265 @@
+{
+  "$comment": "Icon.name from A2UI 43b758d catalogs/basic/v1/catalog.json with absolute common type references.",
+  "protocolVersion": "1.0",
+  "title": "BindingRoles",
+  "catalogId": "urn:test:binding-roles",
+  "$defs": {
+    "ChildRef": {"$ref":"https://a2ui.org/specification/v1_0/common_types.json#/$defs/Child"},
+    "ChildArray": {"type":"array","items":{"$ref":"#/$defs/ChildRef"}},
+    "Rows": {"items":{"$ref":"#/$defs/ChildRef"},"anyOf":[{"type":"array"},{"$ref":"#/$defs/Template"}]},
+    "Template": {
+      "type":"object",
+      "properties":{"componentId":{"$ref":"#/$defs/ChildRef"},"path":{"type":"string"}},
+      "required":["componentId","path"]
+    },
+    "library": {
+      "$id": "https://example.com/library.json",
+      "$defs": {
+        "Text": {
+          "type": "string"
+        },
+        "DynamicString": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "$ref": "#/$defs/Text"
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      }
+    }
+  },
+  "components": {
+    "Panel": {
+      "type": "object",
+      "properties": {
+        "caption": {
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding",
+          "properties": {
+            "@path": {
+              "enum": [
+                "/title",
+                "/name"
+              ]
+            }
+          },
+          "required": [
+            "@path"
+          ]
+        },
+        "label": {
+          "$ref": "https://example.com/library.json#/$defs/DynamicString"
+        },
+        "rule": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/CheckRule" },
+        "name": {
+          "description": "The name of the icon to display.",
+          "oneOf": [
+            {
+              "type": "string",
+              "enum": [
+                "accountCircle",
+                "add",
+                "arrowBack",
+                "arrowForward",
+                "attachFile",
+                "calendarToday",
+                "call",
+                "camera",
+                "check",
+                "close",
+                "delete",
+                "download",
+                "edit",
+                "event",
+                "error",
+                "fastForward",
+                "favorite",
+                "favoriteOff",
+                "folder",
+                "help",
+                "home",
+                "info",
+                "locationOn",
+                "lock",
+                "lockOpen",
+                "mail",
+                "menu",
+                "moreVert",
+                "moreHoriz",
+                "notificationsOff",
+                "notifications",
+                "pause",
+                "payment",
+                "person",
+                "phone",
+                "photo",
+                "play",
+                "print",
+                "refresh",
+                "rewind",
+                "search",
+                "send",
+                "settings",
+                "share",
+                "shoppingCart",
+                "skipNext",
+                "skipPrevious",
+                "star",
+                "starHalf",
+                "starOff",
+                "stop",
+                "upload",
+                "visibility",
+                "visibilityOff",
+                "volumeDown",
+                "volumeMute",
+                "volumeOff",
+                "volumeUp",
+                "warning"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "args": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" },
+                "svgPath": {
+                  "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
+                }
+              },
+              "required": [
+                "svgPath", "args"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "oneOf": [
+                { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" },
+                {
+                  "oneOf": [
+                    {
+                      "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall",
+                      "properties": {
+                        "@call": { "enum": ["getIcon"] },
+                        "args": {
+                          "type": "object",
+                          "properties": { "icon": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" } }
+                        }
+                      }
+                    },
+                    {
+                      "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall",
+                      "properties": { "@call": { "enum": ["getText"] } }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "targets": {
+          "oneOf": [
+            {"$ref":"#/$defs/ChildArray"},
+            {"$ref":"#/$defs/Template"},
+            {"type":"boolean"}
+          ]
+        },
+        "source": {
+          "allOf": [
+            {
+              "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "@path": {
+                  "enum": [
+                    "/name"
+                  ]
+                }
+              },
+              "required": [
+                "@path"
+              ]
+            }
+          ]
+        },
+        "choice": {
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicValue",
+          "type": "object",
+          "properties": {"@path":{"enum":["/name"]}},
+          "oneOf": [
+            {"$ref":"https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding"},
+            {"$ref":"https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall"},
+            {"type":"object","properties":{"label":{"type":"string"}},"required":["label"],"additionalProperties":false}
+          ]
+        },
+        "lookup": {
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicValue",
+          "type": "object",
+          "oneOf": [{"required":["@path"]},{"required":["@call"]}]
+        },
+        "selection": {
+          "$ref":"https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicValue",
+          "oneOf":[
+            {"$ref":"https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding"},
+            {"type":"array","items":{"type":"string"}}
+          ]
+        },
+        "details": {
+          "$ref":"https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicValue",
+          "type":"object",
+          "anyOf":[
+            {"type":"object","anyOf":[
+              {"required":["@path"]},
+              {"type":"object","properties":{"label":{"type":"string"},"path":{"type":"string"}},"required":["label","path"]}
+            ]},
+            {"type":"object","anyOf":[
+              {"required":["@call"]},
+              {"type":"object","properties":{"title":{"type":"string"}},"required":["title"]}
+            ]}
+          ]
+        },
+        "layout": {
+          "type": "object",
+          "properties": {
+            "filtered": {"$ref":"#/$defs/Rows","type":"object"},
+            "single": {"$ref":"#/$defs/Template","items":{"$ref":"#/$defs/ChildRef"}},
+            "nested": {
+              "anyOf":[
+                {"type":"object","anyOf":[{"$ref":"#/$defs/ChildArray"},{"$ref":"#/$defs/Template"}]},
+                {"type":"boolean"}
+              ]
+            },
+            "shared": {
+              "$ref":"https://a2ui.org/specification/v1_0/common_types.json#/$defs/ChildList",
+              "anyOf":[{"$ref":"#/$defs/ChildArray"},{"type":"object","properties":{"componentId":{"$ref":"#/$defs/ChildRef"}}}]
+            }
+          }
+        },
+        "summary": {
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall",
+          "type": "object",
+          "properties": {
+            "@call": {
+              "enum": [
+                "getName"
+              ]
+            }
+          },
+          "required": [
+            "@call"
+          ]
+        }
+      },
+      "required": [
+        "caption",
+        "label",
+        "name",
+        "targets"
+      ]
+    }
+  }
+}

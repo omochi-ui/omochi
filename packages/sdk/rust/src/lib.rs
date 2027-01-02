@@ -36,6 +36,8 @@ mod snapshot;
 #[cfg(feature = "runtime")]
 mod transport;
 #[cfg(feature = "embedded")]
+mod v1;
+#[cfg(feature = "embedded")]
 mod wire;
 
 #[cfg(feature = "embedded")]
@@ -62,7 +64,7 @@ pub use snapshot::{A2uiSnapshot, SnapshotCursor};
 #[cfg(feature = "runtime")]
 pub use transport::{CallbackTransport, StdioTransport, Transport};
 #[cfg(feature = "embedded")]
-pub use wire::PROTOCOL_VERSION;
+pub use wire::{PROTOCOL_VERSION, WireVersion};
 
 #[cfg(feature = "runtime")]
 pub mod resources;
@@ -71,3 +73,11 @@ pub use resources::ResourceRegistry;
 
 #[cfg(feature = "embedded")]
 pub type Binding<T> = ModelBinding<T>;
+
+fn valid_identifier(value: &str) -> bool {
+    let mut chars = value.chars();
+    chars
+        .next()
+        .is_some_and(|c| c == '_' || unicode_ident::is_xid_start(c))
+        && chars.all(unicode_ident::is_xid_continue)
+}

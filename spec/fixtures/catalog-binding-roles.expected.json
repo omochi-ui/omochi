@@ -1,0 +1,41 @@
+[
+  {
+    "component": "Panel",
+    "id": "x61",
+    "caption": { "@path": "/title" },
+    "label": { "path": "/literal" },
+    "name": { "@call": "getIcon", "args": { "icon": { "@path": "/icon" } } },
+    "targets": false,
+    "selection": { "@path": "/name" },
+    "source": { "@path": "/name" },
+    "choice": { "@path": "/name" },
+    "lookup": { "@call": "now", "args": {} },
+    "summary": { "@call": "getName", "args": {} }
+  },
+  {
+    "component": "Panel",
+    "id": "x62",
+    "selection": ["abc"],
+    "choice": { "label": "Tea" },
+    "caption": { "@path": "/name" },
+    "label": { "path": "/literal" },
+    "name": { "@path": "/icon" },
+    "rule": { "condition": { "@path": "/valid" }, "message": "Check" },
+    "targets": ["x61"]
+  },
+  {
+    "component": "Panel",
+    "id": "x63",
+    "details": { "label": "Tea", "path": "/url", "title": "One" },
+    "layout": {
+      "filtered": { "componentId": "x61", "path": "/rows" },
+      "single": { "componentId": "x61", "path": "/rows" },
+      "nested": { "componentId": "x61", "path": "/rows" },
+      "shared": { "componentId": "x61", "path": "/rows" }
+    },
+    "caption": { "@path": "/title" },
+    "label": { "path": "/literal" },
+    "name": { "svgPath": { "@path": "/svg" }, "args": { "@path": "/title" } },
+    "targets": { "componentId": "x61", "path": "/rows" }
+  }
+]

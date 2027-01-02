@@ -1,7 +1,13 @@
-import { assertDeclarationSurfaceId, CapabilityError } from './errors.js';
+import {
+  assertDeclarationSurfaceId,
+  CapabilityError,
+  DeclarationError,
+} from './errors.js';
+import type { WireSites } from './catalog.js';
 import { flatten, SurfaceWire } from './wire.js';
 import type {
   A2UIMessage,
+  WireVersion,
   Declaration,
   JsonObject,
   JsonValue,
@@ -79,11 +85,16 @@ export class Reconciler {
   readonly capabilities: Set<string>;
   private readonly surfaces = new Map<string, SurfaceSnapshot>();
 
-  constructor(capabilities: Iterable<string> = []) {
+  constructor(
+    capabilities: Iterable<string> = [],
+    readonly version: WireVersion = 'v0.9',
+  ) {
+    if (version !== 'v0.9' && version !== '1.0')
+      throw new Error('unsupported A2UI version');
     this.capabilities = new Set(capabilities);
   }
 
-  render(declaration: Declaration): A2UIMessage[] {
+  render(declaration: Declaration, sites?: WireSites): A2UIMessage[] {
     const missing = declaration.requiredCapabilities.filter(
       (value) => !this.capabilities.has(value),
     );
@@ -94,7 +105,7 @@ export class Reconciler {
 
     const surfaceId = declaration.surfaceId;
     assertDeclarationSurfaceId(surfaceId);
-    const wire = new SurfaceWire(surfaceId);
+    const wire = new SurfaceWire(surfaceId, this.version);
     const initialData: JsonObject = clone(declaration.data);
     initialData.$local = Object.fromEntries(
       Object.entries(declaration.locals).map(([key, local]) => [
@@ -102,7 +113,12 @@ export class Reconciler {
         clone(local.initial),
       ]),
     );
-    const components = flatten(surfaceId, declaration.root);
+    const components = flatten(
+      this.version,
+      declaration.root,
+      declaration.catalogId,
+      sites,
+    );
     let previous = this.surfaces.get(surfaceId);
     const messages: A2UIMessage[] = [];
     if (previous && previous.catalogId !== declaration.catalogId) {
@@ -117,6 +133,11 @@ export class Reconciler {
         wire.data('/', initialData),
       );
     } else {
+      if (
+        this.version === '1.0' &&
+        !equal(previous.data[''], declaration.data[''])
+      )
+        throw new DeclarationError('cannot patch the empty root key');
       const changed = [...components]
         .filter(([key, value]) => !equal(previous!.components.get(key), value))
         .map(([, value]) => value);
@@ -160,6 +181,6 @@ export class Reconciler {
 
   close(surfaceId: string): A2UIMessage[] {
     if (!this.surfaces.delete(surfaceId)) return [];
-    return [new SurfaceWire(surfaceId).delete()];
+    return [new SurfaceWire(surfaceId, this.version).delete()];
   }
 }

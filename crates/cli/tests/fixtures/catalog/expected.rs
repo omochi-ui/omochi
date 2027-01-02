@@ -54,6 +54,7 @@ pub struct BadgeProps {
 }
 impl ComponentProps for BadgeProps {
     const NAME: &'static str = "Badge";
+    const WIRE_SITES: &'static [(&'static str, &'static str)] = &[("accessibility.description", "expression-value"), ("accessibility.hidden", "expression-value"), ("accessibility.label", "expression-value"), ("checks.*.condition", "expression-value"), ("children", "children"), ("dynamic", "expression-value")];
     fn into_props(self) -> JsonObject { serde_json::to_value(self).unwrap().as_object().unwrap().clone() }
 }
 

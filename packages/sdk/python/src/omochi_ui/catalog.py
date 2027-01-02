@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Generic, Literal, Required, TypedDict, TypeVar
+from typing import Any, Generic, Literal, NotRequired, Required, TypedDict, TypeVar
+
+from .expression import Expr
 
 DataBinding = TypedDict("DataBinding", {"path": str})
 FunctionCall = TypedDict(
@@ -11,6 +13,21 @@ DynamicString = str | DataBinding | FunctionCall
 DynamicNumber = float | DataBinding | FunctionCall
 DynamicBoolean = bool | DataBinding | FunctionCall
 DynamicStringList = list[str] | DataBinding | FunctionCall
+
+
+class _V1CheckCall(TypedDict):
+    call: str
+    args: dict[str, Any]
+    returnType: NotRequired[Literal["boolean", "validationResult", "any"]]
+
+
+class _V1ValidationStatus(TypedDict):
+    valid: bool
+
+
+class V1CheckRule(TypedDict, total=False):
+    condition: Required[DataBinding | Expr[bool | _V1ValidationStatus] | _V1CheckCall]
+    message: str
 
 
 class CommonProps(TypedDict, total=False):
@@ -211,6 +228,7 @@ class Catalog(Generic[UIType]):
     id: str
     name: str
     ui_type: type[UIType] | None = None
+    wire_sites: tuple[tuple[str, str, str], ...] = ()
 
 
 BASIC_CATALOG: Catalog[Any] = Catalog(

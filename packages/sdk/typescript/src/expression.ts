@@ -2,6 +2,7 @@ import { DeclarationError } from './errors.js';
 import type { JsonValue } from './types.js';
 
 export class Expr<T> {
+  declare readonly __value?: (value: never) => T;
   declare private readonly result: T;
   protected constructor(readonly path: string) {}
   static reference<T>(path: string): Expr<T> {

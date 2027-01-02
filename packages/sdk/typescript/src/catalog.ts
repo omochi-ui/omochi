@@ -14,10 +14,26 @@ export type DynamicNumber = number | DataBinding | FunctionCall;
 export type DynamicBoolean = boolean | DataBinding | FunctionCall;
 export type DynamicStringList = string[] | DataBinding | FunctionCall;
 export type DynamicValue =
-  string | number | boolean | JsonValue[] | DataBinding | FunctionCall;
+  | string
+  | number
+  | boolean
+  | JsonValue[]
+  | JsonObject
+  | DataBinding
+  | FunctionCall;
 export interface Accessibility {
   label?: DynamicString;
   description?: DynamicString;
+}
+export interface V1CheckRule {
+  condition:
+    | (DataBinding & {
+        readonly __value?: (value: never) => boolean | { valid: boolean };
+      })
+    | (Omit<FunctionCall, 'returnType'> & {
+        returnType?: 'boolean' | 'validationResult' | 'any';
+      });
+  message?: string;
 }
 export interface CheckRule {
   condition: DynamicBoolean;
@@ -217,9 +233,32 @@ export interface BasicComponentMap {
 }
 
 export type ComponentMap = object;
+/** [component name, property name, reference kind] from generated catalogs. */
+export type WireSites = readonly (readonly [
+  string,
+  string,
+  (
+    | 'expression'
+    | 'binding'
+    | 'nullable-binding'
+    | 'binding-value'
+    | 'call'
+    | 'nullable-call'
+    | 'call-value'
+    | 'check-condition'
+    | 'expression-object'
+    | 'nullable-expression-object'
+    | 'expression-value'
+    | 'child'
+    | 'children'
+    | 'fields'
+    | 'literal'
+  ),
+])[];
 export interface CatalogDefinition<_Components extends ComponentMap> {
   readonly id: string;
   readonly name: string;
+  readonly wireSites?: WireSites;
 }
 export const BASIC_CATALOG: CatalogDefinition<BasicComponentMap> = {
   id: 'https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json',

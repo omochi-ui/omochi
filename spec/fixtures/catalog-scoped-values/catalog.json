@@ -1,0 +1,187 @@
+{
+  "$id": "https://example.org/catalog.json",
+  "title": "ScopedValues",
+  "protocolVersion": "1.0",
+  "$defs": {
+    "names": { "oneOf": [
+      { "required": ["@call"], "properties": { "@call": { "enum": ["foo"] } } },
+      { "required": ["@call"], "properties": { "@call": { "enum": ["bar"] } } }
+    ] },
+    "constraints": { "oneOf": [
+      { "type": "object", "required": ["@path"], "properties": { "@path": { "enum": ["/x"] } } },
+      { "required": ["args"], "properties": { "args": {
+        "type": "object", "required": ["q"], "properties": { "q": { "type": "string" } }
+      } } }
+    ] },
+    "card": {
+      "$id": "schemas/card.json",
+      "properties": { "ref": { "$ref": "target.json" } }
+    },
+    "binding": {
+      "anyOf": [
+        { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" },
+        { "enum": [null] }
+      ]
+    },
+    "call": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall" }
+      ]
+    }
+  },
+  "components": {
+    "Leaf": { "properties": { "text": { "type": "string" } }, "required": ["text"] },
+    "Panel": {
+      "required": ["direct", "bundled", "pointer", "plain", "binding", "summary", "maybe", "options", "checks"],
+      "properties": {
+        "direct": { "$ref": "schemas/target.json" },
+        "bundled": { "$ref": "schemas/alias.json" },
+        "pointer": { "$ref": "#/$defs/card/properties/ref" },
+        "plain": { "$ref": "target.json" },
+        "binding": {
+          "$ref": "#/$defs/binding",
+          "type": "object",
+          "required": ["@path"],
+          "properties": { "@path": { "enum": ["/name"] } }
+        },
+        "summary": {
+          "allOf": [
+            { "type": "object", "required": ["@call"], "properties": { "@call": { "enum": ["required"] } } },
+            { "$ref": "#/$defs/call" }
+          ]
+        },
+        "maybe": {
+          "allOf": [
+            { "$ref": "#/$defs/binding" },
+            { "required": ["@path"], "properties": { "@path": { "enum": ["/maybe"] } } }
+          ]
+        },
+        "options": {
+          "allOf": [
+            {
+              "type": "object",
+              "properties": {
+                "dynamicFirst": { "allOf": [
+                  { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString" },
+                  { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall" },
+                  { "$ref": "#/$defs/names" }
+                ] },
+                "callFirst": { "allOf": [
+                  { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall" },
+                  { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString" },
+                  { "$ref": "#/$defs/names" }
+                ] },
+                "constrained": { "allOf": [
+                  { "oneOf": [{ "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" }, { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall" }] },
+                  { "$ref": "#/$defs/constraints" }
+                ] },
+                "optionalArgs": { "allOf": [
+                  { "oneOf": [
+                    { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" },
+                    { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall" }
+                  ] },
+                  { "oneOf": [
+                    { "type": "object", "properties": { "args": { "$ref": "#/$defs/constraints/oneOf/1/properties/args" } } },
+                    { "$ref": "#/$defs/names/oneOf/0" }
+                  ] }
+                ] },
+                "dynamicConstraint": { "allOf": [
+                  { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString" },
+                  { "$ref": "#/$defs/constraints" }
+                ] },
+                "dynamic": {
+                  "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString",
+                  "type": "object", "required": ["@path"], "properties": { "@path": { "enum": ["/name"] } }
+                },
+                "narrowed": {
+                  "allOf": [
+                    { "anyOf": [
+                      { "type": "string" },
+                      { "allOf": [{ "type": "string" }, { "enum": ["a"] }] },
+                      { "anyOf": [{ "type": "number" }, { "type": "boolean" }] },
+                      { "type": "array", "items": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ComponentId" } },
+                      { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" }
+                    ] },
+                    { "type": "object", "required": ["@path"], "properties": { "@path": { "enum": ["/name"] } } }
+                  ]
+                },
+                "expression": {
+                  "type": "object",
+                  "anyOf": [{ "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" }, { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall" }],
+                  "properties": {
+                    "@path": { "enum": ["/name"] },
+                    "@call": { "enum": ["getName"] }
+                  }
+                },
+                "choice": {
+                  "allOf": [
+                    { "anyOf": [
+                      { "type": "object", "properties": {
+                        "mode": { "enum": ["a"] },
+                        "items": { "type": "array", "items": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" } }
+                      } },
+                      { "type": "object", "properties": {
+                        "mode": { "enum": ["b"] },
+                        "items": { "type": "array", "items": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" } }
+                      } }
+                    ] },
+                    { "type": "object", "properties": {
+                      "items": { "type": "array", "items": {
+                        "type": "object", "required": ["@path"], "properties": { "@path": { "enum": ["/name"] } }
+                      } }
+                    } }
+                  ]
+                },
+                "dictionary": {
+                  "type": "object",
+                  "required": ["chosen"],
+                  "additionalProperties": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" }
+                },
+                "either": {
+                  "allOf": [
+                    { "anyOf": [
+                      { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" },
+                      { "allOf": [
+                        { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" },
+                        { "type": "object" }
+                      ] }
+                    ] },
+                    { "anyOf": [
+                      { "type": "object", "required": ["@path"], "properties": { "@path": { "enum": ["/a"] } } },
+                      { "type": "object", "required": ["@path"], "properties": { "@path": { "enum": ["/b"] } } }
+                    ] }
+                  ]
+                },
+                "pick.*~": { "type": "array", "items": { "$ref": "#/$defs/binding" } },
+                "byName": { "type": "object", "additionalProperties": { "$ref": "#/$defs/call" } }
+              },
+              "required": ["pick.*~", "byName"]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "pick.*~": {
+                  "type": "array",
+                  "items": { "type": "object", "required": ["@path"], "properties": { "@path": { "enum": ["/nested"] } } }
+                },
+                "byName": {
+                  "type": "object",
+                  "additionalProperties": { "type": "object", "required": ["@call"], "properties": { "@call": { "enum": ["required"] } } }
+                }
+              }
+            }
+          ]
+        },
+        "checks": {
+          "type": "object",
+          "properties": {
+            "@path": { "type": "string" },
+            "path": { "type": "string" }
+          },
+          "required": ["@path", "path"]
+        }
+      }
+    }
+  }
+}

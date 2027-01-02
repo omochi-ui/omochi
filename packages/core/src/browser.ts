@@ -6,6 +6,7 @@ export type {
 } from '@a2ui/web_core/v0_9';
 export * from './browser-session.js';
 export * from './service-id.js';
+export { identifier as a2uiIdentifier } from './xid.js';
 export * from './prefix.js';
 export * from './data-path.js';
 export * from './json-size.js';

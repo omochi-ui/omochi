@@ -11,6 +11,13 @@ import {
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 
+const scopedCatalog = 'catalog-scoped-values';
+const wireFixtures = [
+  'catalog-binding-roles',
+  'catalog-call-constraints',
+  scopedCatalog,
+];
+
 for (const fixture of [
   'catalog-nested-key',
   'catalog-component-names',
@@ -29,6 +36,7 @@ for (const fixture of [
   'catalog-ref-siblings',
   'catalog-adjacent-constraints',
   'catalog-symbolic-siblings',
+  ...wireFixtures,
 ]) {
   test(
     `native ${fixture} bindings preserve JSON types`,
@@ -52,9 +60,11 @@ for (const fixture of [
           'generate',
           'catalog',
           '--catalog',
-          fixture !== 'catalog-arrays'
-            ? join(workspace, `spec/fixtures/${fixture}.json`)
-            : join(import.meta.dir, 'fixtures/catalog-arrays.json'),
+          fixture === scopedCatalog
+            ? join(workspace, `spec/fixtures/${fixture}/catalog.json`)
+            : fixture !== 'catalog-arrays'
+              ? join(workspace, `spec/fixtures/${fixture}.json`)
+              : join(import.meta.dir, 'fixtures/catalog-arrays.json'),
           '--typescript',
           join(root, 'catalog.ts'),
           ...(pythonBindings ? ['--python', join(root, 'catalog.py')] : []),
@@ -124,6 +134,7 @@ for (const fixture of [
         ]);
         expect(pythonStatus, pythonOut + pythonError).toBe(0);
         if (
+          wireFixtures.includes(fixture) ||
           fixture === 'catalog-nested-key' ||
           fixture === 'catalog-required-only' ||
           fixture === 'catalog-component-allof' ||
@@ -144,6 +155,21 @@ for (const fixture of [
             typescript.exited,
           ]);
           expect(tsStatus, tsError).toBe(0);
+          if (wireFixtures.includes(fixture)) {
+            const expected = JSON.parse(
+              await readFile(
+                join(workspace, `spec/fixtures/${fixture}.expected.json`),
+                'utf8',
+              ),
+            );
+            expect(
+              JSON.parse(tsOut).components.slice(0, expected.length),
+            ).toEqual(expected);
+            expect(
+              JSON.parse(pythonOut).components.slice(0, expected.length),
+            ).toEqual(expected);
+            return;
+          }
           const expected =
             fixture === 'catalog-nested-key'
               ? [
@@ -401,7 +427,7 @@ test(
               {
                 type: 'array',
                 items: {
-                  anyOf: [reference(name), { enum: ['DynamicString'] }],
+                  anyOf: [reference(name), { enum: [null] }],
                 },
               },
             ]),
@@ -562,10 +588,94 @@ test(
     const profile = process.env.OMOCHI_NATIVE_PROFILE ?? 'debug';
     if (profile !== 'debug' && profile !== 'release')
       throw new Error('invalid native profile');
+    const common = (name: string) => ({
+      $ref: `https://a2ui.org/specification/v1_0/common_types.json#/$defs/${name}`,
+    });
+    const binding = {
+      type: 'object',
+      required: ['@path'],
+      properties: { '@path': { enum: ['/x'] } },
+    };
+    const alternatives = {
+      oneOf: [common('DataBinding'), common('FunctionCall')],
+    };
+    const names = ['foo', 'bar'].map((name) => ({
+      required: ['@call'],
+      properties: { '@call': { enum: [name] } },
+    }));
+    const fields = {
+      type: 'object',
+      properties: {
+        scalar: {
+          type: 'object',
+          required: ['args'],
+          properties: {
+            args: { anyOf: [{ type: 'string' }, { type: 'number' }] },
+          },
+        },
+        info: {
+          type: 'object',
+          required: ['@@tag'],
+          properties: { '@@tag': { type: 'string' } },
+        },
+        summary: {
+          type: 'object',
+          required: ['@call', 'args'],
+          properties: {
+            '@call': { enum: ['summarize'] },
+            args: { properties: { subject: binding } },
+          },
+        },
+      },
+    };
     await writeFile(
       join(root, 'input.json'),
       JSON.stringify({
         components: {
+          Panel: {
+            properties: {
+              item: {
+                ...common('Action'),
+                properties: { event: { properties: { context: fields } } },
+              },
+              lookup: alternatives,
+              access: common('AccessibilityAttributes'),
+              binding: { ...common('DataBinding'), properties: { label: {} } },
+              dynamic: {
+                ...common('DynamicString'),
+                properties: { label: {} },
+              },
+              path: {
+                ...common('DynamicValue'),
+                type: 'object',
+                required: ['@path'],
+                properties: { '@path': {}, label: {} },
+              },
+              call: {
+                ...common('DynamicValue'),
+                type: 'object',
+                required: ['@call'],
+                properties: { args: {}, label: {} },
+              },
+              named: { ...common('FunctionCall'), oneOf: names },
+              query: {
+                ...common('FunctionCall'),
+                properties: { args: fields },
+              },
+              targets: {
+                ...common('ChildList'),
+                type: 'array',
+                items: common('Child'),
+              },
+              target: {
+                anyOf: [
+                  { type: 'object', properties: { target: common('Child') } },
+                  { enum: [null] },
+                ],
+                required: ['target'],
+              },
+            },
+          },
           Edge: {
             properties: {
               empty: { allOf: [] },
@@ -601,7 +711,59 @@ test(
     await writeFile(
       join(root, 'usage.ts'),
       `
-import type { EdgeProps } from "./catalog.js";
+import type { EdgeProps, PanelProps } from "./catalog.js";
+const fields = { scalar: { args: 123 }, info: { '@tag': 'red' },
+  summary: {call:'summarize', args:{subject:{path:'/x'}}, returnType:'string'} } as const;
+const panel: PanelProps = {
+  item: {event:{name:'save', context:fields}},
+  query: {call:'lookup', args:fields, returnType:'string'},
+  targets:['entry'], target:null,
+};
+const fn = {call:'get', args:{}, returnType:'string'} as const;
+panel.access = {label: fn, description: {path:'/title'}};
+const mixed = {path:'/title', ...fn};
+// @ts-expect-error Accessibility fields encode one expression each.
+panel.access = {label: mixed};
+const labelled = {path:'/title', label:'tea'};
+panel.binding = panel.path = {path:'/title'};
+panel.dynamic = fn;
+panel.call = {call:'now', args:{n:1}};
+// @ts-expect-error A function inside args is not a JSON value.
+panel.call = {call:'now', args:{n:()=>true}};
+// @ts-expect-error A declared extra field still prevents path conversion.
+panel.binding = labelled;
+// @ts-expect-error The same rule applies to a dynamic expression.
+panel.dynamic = labelled;
+// @ts-expect-error An index signature cannot erase a declared extra path key.
+panel.path = labelled;
+// @ts-expect-error Calls with declared extra keys would also become literals.
+panel.call = {call:'now', args:{}, label:'tea'};
+// @ts-expect-error Empty property schemas cannot override the encoder's key types.
+panel.path = {path:42};
+// @ts-expect-error The JSON index signature cannot admit unknown wire keys.
+panel.path = {path:'/title', extra:'tea'};
+// @ts-expect-error Only encoded call keys can appear in a call literal.
+panel.call = {call:'now', args:{}, extra:12};
+// @ts-expect-error An undefined path cannot satisfy a required binding with a call.
+panel.path = {path:undefined, ...fn};
+// @ts-expect-error A function needs a map of arguments.
+panel.call = {call:'now',args:123};
+panel.lookup = {path:'/title'};
+panel.lookup = {call:'get', args:{}, returnType:'string'};
+// @ts-expect-error Mixing the two direct references would encode a literal.
+panel.lookup = {path:'/title', call:'get', args:{}, returnType:'string'};
+panel.named = {call:'foo', args:{}, returnType:'string'};
+panel.named = {call:'bar', args:{}, returnType:'string'};
+// @ts-expect-error Only the call name is narrowed by these alternatives.
+panel.named = {call:'other', args:{}, returnType:'string'};
+panel.target = {target:'entry'};
+// @ts-expect-error Object-only requirements still apply to objects.
+panel.target = {};
+// @ts-expect-error Wire escaping must not leak into SDK fields.
+panel.item = {event:{name:'save',context:{info:{'@@tag':'red'}}}};
+// @ts-expect-error The nested binding must honor the wire enum.
+panel.query = {...panel.query!,args:{summary:{call:'summarize',args:{subject:{path:'/y'}},returnType:'string'}}};
+
 const props: EdgeProps = { empty: {}, conditional: 42, array: [true], union: null };
 // @ts-expect-error An ignored conditional yields unknown, which requires narrowing.
 const value: string = props.conditional;

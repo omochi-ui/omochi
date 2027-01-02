@@ -131,6 +131,19 @@ enum Command {
 }
 #[derive(Subcommand)]
 enum GenerateCommand {
+    /// Generate SDK bindings with the catalog's child references and dynamic fields.
+    ///
+    /// The generator skips union branches excluded by the field's type
+    /// constraints and reports an error if no branch applies.
+    /// It rejects literal arguments that can be mistaken for a path binding
+    /// or a function call, even with optional fields, and property names
+    /// that collide after unescaping. Typed dictionary entries count as
+    /// possible fields. A child array or template union keeps its row scope.
+    /// The template must require a non-null string path.
+    /// For a DynamicValue call, include args ({} for no arguments)
+    /// so the SDK can distinguish it from a literal object.
+    /// Object branches that disagree on whether a child has a row index
+    /// are ambiguous and cannot be generated.
     Catalog(catalog::Options),
 }
 #[derive(Subcommand)]

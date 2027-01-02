@@ -2,9 +2,27 @@
 // Source SHA-256: 5ab1559b0f3d4b9121c884694fb4a8feffc858339f79629a41d1193df4d04678
 import type { CatalogDefinition, Accessibility, CheckRule, DynamicString } from '@omochi-ui/sdk'
 
+type ChoiceKeys<T> = T extends readonly unknown[] ? never : T extends object ? string extends keyof T ? never : keyof T : never
+type ExcludeFields<T, Keys extends PropertyKey> = T extends readonly unknown[] ? T :
+  T extends object ? T & { [K in Exclude<Keys, keyof T>]?: never } : T
+// Strip open JSON index signatures. Preserve the schema's declared fields,
+// including type-only bindings, but no additional wire keys.
+type ExpressionShape<T> = { [K in keyof T as string extends K ? never : number extends K ? never : K]:
+  K extends 'path' | 'call' | 'args' | 'returnType' | 'catalogId' ? T[K] : Extract<T[K], (value: never) => unknown> }
+type ExpressionChoice<E, L = never> =
+  (E extends readonly unknown[] ? E : E extends object ?
+    ExcludeFields<ExpressionShape<E>, ChoiceKeys<L>> &
+      ((E extends { path: unknown } ? never : { call: string; args: import('@omochi-ui/sdk').JsonObject; catalogId?: string; path?: never }) |
+       (E extends { call: unknown } | { args: unknown } | { returnType: unknown } | { catalogId: unknown } ? never :
+        { path: string; call?: never; args?: never; returnType?: never; catalogId?: never })) : E) |
+  ExcludeFields<L, Extract<ChoiceKeys<E>, 'path' | 'call'>>
+
+type ExpressionFields<T> = { [K in keyof T]:
+  K extends 'event' ? ExpressionFields<T[K]> : K extends 'context' ? T[K] : ExpressionChoice<T[K]> }
+
 export interface BadgeProps {
-  "accessibility"?: Accessibility
-  "checks"?: CheckRule[]
+  "accessibility"?: ExpressionFields<Accessibility>
+  "checks"?: ExpressionFields<CheckRule>[]
   "isValid"?: boolean
   "validationErrors"?: string[]
   "weight"?: number
@@ -13,7 +31,7 @@ export interface BadgeProps {
   "meta"?: { "count": number }
   "children"?: string[] | { componentId: string; path: string }
   "value"?: number | boolean
-  "dynamic"?: DynamicString
+  "dynamic"?: ExpressionChoice<DynamicString>
   "labels"?: string[]
 }
 
@@ -26,4 +44,4 @@ export interface TestCatalogComponentMap {
   "Empty": EmptyProps
 }
 
-export const TESTCATALOG: CatalogDefinition<TestCatalogComponentMap> = { id: "urn:test:catalog", name: "TestCatalog" }
+export const TESTCATALOG: CatalogDefinition<TestCatalogComponentMap> = { id: "urn:test:catalog", name: "TestCatalog", wireSites: [["Badge", "accessibility.description", "expression-value"], ["Badge", "accessibility.hidden", "expression-value"], ["Badge", "accessibility.label", "expression-value"], ["Badge", "checks.*.condition", "expression-value"], ["Badge", "children", "children"], ["Badge", "dynamic", "expression-value"]] }

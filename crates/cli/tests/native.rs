@@ -882,6 +882,558 @@ async fn catalog_same_directory_reference_documents_resolve_and_compile() {
     assert_eq!(json!(props.into_props()), json!({"value": "label"}));
 }
 
+#[path = "fixtures/catalog-binding-roles/expected.rs"]
+#[rustfmt::skip]
+mod generated_binding_roles;
+
+async fn check_rust_catalog(fixture: &str, expected: &[u8]) {
+    let root = tempfile::tempdir().unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let output = command(root.path())
+        .args(["generate", "catalog", "--catalog"])
+        .arg(source.join("../../spec/fixtures").join(fixture))
+        .arg("--rust")
+        .arg(root.path().join("catalog.rs"))
+        .output()
+        .await
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        std::fs::read(root.path().join("catalog.rs")).unwrap(),
+        expected
+    );
+}
+
+#[tokio::test]
+async fn catalog_v1_bindings_convert_only_the_declared_expressions_and_child_ids() {
+    use generated_binding_roles::{CATALOG_ID, PanelProps};
+    use omochi_ui::{Reconciler, Ui, WireVersion};
+    use serde_json::{Value, json};
+
+    check_rust_catalog(
+        "catalog-binding-roles.json",
+        include_bytes!("fixtures/catalog-binding-roles/expected.rs"),
+    )
+    .await;
+    let mut ui = Ui::new("main", CATALOG_ID);
+    for (key, caption, name, targets) in [
+        (
+            "a",
+            "/title",
+            json!({"call":"getIcon","args":{"icon":{"path":"/icon"}},"returnType":"string"}),
+            json!(false),
+        ),
+        ("b", "/name", json!({"path":"/icon"}), json!(["a"])),
+        (
+            "c",
+            "/title",
+            json!({"svgPath":{"path":"/svg"},"args":{"path":"/title"}}),
+            json!({"componentId":"a","path":"/rows"}),
+        ),
+    ] {
+        ui.component(
+            key,
+            PanelProps {
+                caption: json!({"path":caption}),
+                rule: (key == "b").then(|| json!({"condition":{"path":"/valid"},"message":"Check"})),
+                label: json!({"path":"/literal"}),
+                name,
+                source: (key == "a").then(|| json!({"path":"/name"})),
+                choice: match key {
+                    "a" => Some(json!({"path":"/name"})),
+                    "b" => Some(json!({"label":"Tea"})),
+                    _ => None,
+                },
+                selection: match key {
+                    "a" => Some(json!({"path":"/name"})),
+                    "b" => Some(json!(["abc"])),
+                    _ => None,
+                },
+                lookup: (key == "a").then(|| json!({"call":"now","args":{}})),
+                details: (key == "c").then(|| json!({"label":"Tea","path":"/url","title":"One"})),
+                layout: (key == "c")
+                    .then(|| json!({"filtered":targets,"single":targets,"nested":targets,"shared":targets})),
+                summary: (key == "a")
+                    .then(|| json!({"call":"getName","args":{},"returnType":"string"})),
+                targets,
+            },
+        )
+        .unwrap();
+    }
+    let (declaration, sites) = ui.build_with_sites();
+    let mut reconciler = Reconciler::with_version([], WireVersion::V1);
+    for (key, field, value) in [
+        ("b", "rule", json!({"condition":true})),
+        (
+            "b",
+            "rule",
+            json!({"condition":{"call":"validate","args":{},"returnType":"string"}}),
+        ),
+        (
+            "a",
+            "name",
+            json!({"call":"getIcon","args":{"icon":"wrong"}}),
+        ),
+        (
+            "c",
+            "name",
+            json!({"svgPath":{"path":"/svg"},"args":"wrong"}),
+        ),
+    ] {
+        let mut invalid = declaration.clone();
+        let node = invalid
+            .root
+            .slots
+            .iter_mut()
+            .flat_map(|slot| &mut slot.nodes)
+            .find(|node| node.key == key)
+            .unwrap();
+        node.props.insert(field.to_owned(), value);
+        assert!(
+            reconciler.render_with_sites(invalid, &sites).is_err(),
+            "{key} {field}"
+        );
+    }
+    let mut second = declaration.clone();
+    second
+        .root
+        .slots
+        .iter_mut()
+        .flat_map(|slot| &mut slot.nodes)
+        .find(|node| node.key == "a")
+        .unwrap()
+        .props
+        .insert(
+            "name".into(),
+            json!({"call":"getText","args":{"icon":"Tea"}}),
+        );
+    let rendered = reconciler.render_with_sites(second, &sites).unwrap();
+    assert_eq!(
+        rendered[1]["updateComponents"]["components"][0]["name"],
+        json!({"@call":"getText","args":{"icon":"Tea"}})
+    );
+    let mut reconciler = Reconciler::with_version([], WireVersion::V1);
+    let messages = reconciler.render_with_sites(declaration, &sites).unwrap();
+    let components = messages[1]["updateComponents"]["components"]
+        .as_array()
+        .unwrap();
+    let expected: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../spec/fixtures/catalog-binding-roles.expected.json"
+    ))
+    .unwrap();
+    assert_eq!(&components[..3], expected.as_slice());
+}
+
+#[path = "fixtures/catalog-call-constraints/expected.rs"]
+#[rustfmt::skip]
+mod generated_call_constraints;
+
+#[tokio::test]
+async fn catalog_selected_call_constraints_match_the_shared_fixture() {
+    use generated_call_constraints::{CATALOG_ID, PanelProps};
+    use omochi_ui::{Reconciler, Ui, WireVersion};
+    use serde_json::{Value, json};
+
+    check_rust_catalog(
+        "catalog-call-constraints.json",
+        include_bytes!("fixtures/catalog-call-constraints/expected.rs"),
+    )
+    .await;
+    let mut ui = Ui::new("main", CATALOG_ID);
+    ui.component(
+        "a",
+        PanelProps {
+            strict: json!({"call":"getIcon","args":{"icon":{"path":"/icon"}}}),
+            nullable: json!({"call":"getIcon","args":{"icon":null}}),
+            wrapped: json!({"call":"getText","args":{"icon":"Tea"}}),
+            pruned: json!({"call":"getIcon","args":{"icon":"Tea"}}),
+            factored: json!({"call":"getIcon","args":{"icon":{"path":"/icon"}}}),
+        },
+    )
+    .unwrap();
+    let (declaration, sites) = ui.build_with_sites();
+    let messages = Reconciler::with_version([], WireVersion::V1)
+        .render_with_sites(declaration.clone(), &sites)
+        .unwrap();
+    let expected: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../spec/fixtures/catalog-call-constraints.expected.json"
+    ))
+    .unwrap();
+    let components = messages[1]["updateComponents"]["components"]
+        .as_array()
+        .unwrap();
+    assert_eq!(&components[..expected.len()], expected.as_slice());
+
+    for field in ["strict", "wrapped", "factored"] {
+        let mut invalid = declaration.clone();
+        invalid.root.slots[0].nodes[0].props.insert(
+            field.to_owned(),
+            json!({"call":"getIcon","args":{"icon":null}}),
+        );
+        assert!(
+            Reconciler::with_version([], WireVersion::V1)
+                .render_with_sites(invalid, &sites)
+                .is_err(),
+            "{field} accepted a null argument"
+        );
+    }
+}
+
+#[tokio::test]
+async fn catalog_named_call_roles_survive_equivalent_unions() {
+    use serde_json::{Value, json};
+
+    let mut schema: Value = serde_json::from_str(include_str!(
+        "../../../spec/fixtures/catalog-binding-roles.json"
+    ))
+    .unwrap();
+    let name_path = "/components/Panel/properties/name";
+    let name = schema.pointer(name_path).unwrap();
+    let alternatives = name["oneOf"].as_array().unwrap();
+    let nested = alternatives[2]["oneOf"].as_array().unwrap();
+    let binding = &nested[0];
+    let calls = nested[1]["oneOf"].as_array().unwrap();
+    let mut dictionary_call = calls[0].clone();
+    dictionary_call["properties"]["args"]["properties"]["literalNote"] = json!({"type": "string"});
+    dictionary_call["properties"]["args"]["additionalProperties"] = binding.clone();
+    let shared = json!({"properties": {"args": {"properties": {"shared": binding}}}});
+    let mut inherited_icon = calls[0].clone();
+    let mut inherited_text = calls[1].clone();
+    let call_reference = inherited_icon
+        .as_object_mut()
+        .unwrap()
+        .remove("$ref")
+        .unwrap();
+    inherited_text.as_object_mut().unwrap().remove("$ref");
+    let mut inherited_third = inherited_text.clone();
+    inherited_third["properties"]["@call"]["enum"] = json!(["getThird"]);
+    let mut inherited_fourth = inherited_text.clone();
+    inherited_fourth["properties"]["@call"]["enum"] = json!(["getFourth"]);
+    let mut third = calls[1].clone();
+    third["properties"]["@call"]["enum"] = json!(["getThird"]);
+    let variants = [
+        (
+            json!({"$ref":call_reference, "oneOf":[
+                {"description":"Outer group","oneOf":[
+                    {"description":"Inner group","oneOf":[&inherited_icon,&inherited_text]},
+                    &inherited_third
+                ]},
+                inherited_fourth
+            ]}),
+            vec![],
+        ),
+        (
+            json!({"$ref":call_reference, "oneOf": [
+                {"description":"Grouped calls", "oneOf":[&inherited_icon, &inherited_text]},
+                inherited_third
+            ]}),
+            vec![],
+        ),
+        (
+            json!({"oneOf": [
+                {"description":"Grouped calls", "required":["@call","args"],
+                    "properties":shared["properties"], "oneOf":calls},
+                third
+            ]}),
+            vec![
+                ("name.~6.getIcon.args.shared", "binding"),
+                ("name.~6.getText.args.shared", "binding"),
+            ],
+        ),
+        (
+            json!({"$ref":call_reference, "oneOf": [
+                {"allOf":[
+                    {"required":["@call","args"], "properties":shared["properties"]},
+                    {"oneOf":[&inherited_icon, &inherited_text]}
+                ]},
+                &inherited_third
+            ]}),
+            vec![
+                ("name.~6.getIcon.args.shared", "binding"),
+                ("name.~6.getText.args.shared", "binding"),
+            ],
+        ),
+        (
+            json!({"oneOf": [&calls[1], {"description": "Icon only", "oneOf": [binding, &calls[0]]}]}),
+            vec![],
+        ),
+        (
+            json!({"$ref":call_reference, "oneOf": [inherited_text, inherited_icon]}),
+            vec![],
+        ),
+        (
+            json!({"oneOf": [&alternatives[0], &alternatives[1], binding, &calls[0], &calls[1]]}),
+            vec![("name.~4.args", "binding")],
+        ),
+        (
+            json!({"oneOf": [&calls[1], {"oneOf": [binding, &calls[0]]}]}),
+            vec![],
+        ),
+        (
+            json!({"oneOf": [binding, {"oneOf": calls}], "properties": shared["properties"]}),
+            vec![("name.args.shared", "binding")],
+        ),
+        (
+            json!({"oneOf": [binding, {"oneOf": [&dictionary_call, &calls[1]]}]}),
+            vec![
+                ("name.~6.getIcon.args.~3", "binding"),
+                ("name.~6.getIcon.args.literalNote", "literal"),
+            ],
+        ),
+    ];
+
+    let root = tempfile::tempdir().unwrap();
+    let input = root.path().join("catalog.json");
+    let generated = root.path().join("catalog.rs");
+    for (variant, additional_roles) in variants {
+        *schema.pointer_mut(name_path).unwrap() = variant;
+        std::fs::write(&input, serde_json::to_vec(&schema).unwrap()).unwrap();
+        let output = command(root.path())
+            .args(["generate", "catalog", "--catalog"])
+            .arg(&input)
+            .arg("--rust")
+            .arg(&generated)
+            .output()
+            .await
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stderr),
+            schema.pointer(name_path).unwrap()
+        );
+        let code = std::fs::read_to_string(&generated).unwrap();
+        assert!(
+            !code.contains("\"name.args.icon\""),
+            "{}\n{code}",
+            schema.pointer(name_path).unwrap()
+        );
+        if additional_roles
+            .iter()
+            .any(|(site, _)| site.ends_with(".args.shared") && site.contains(".~6."))
+        {
+            assert!(!code.contains("\"name.args.shared\""), "{code}");
+            assert!(!code.contains("\"name.~6.getThird.args.shared\""), "{code}");
+        }
+        for (site, role) in additional_roles
+            .into_iter()
+            .chain([("name.~6.getIcon.args.icon", "binding")])
+        {
+            assert!(code.contains(&format!("{site:?}, {role:?}")), "{code}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn catalog_named_calls_intersect_the_applicable_argument_constraints() {
+    use serde_json::{Value, json};
+
+    let mut schema: Value = serde_json::from_str(include_str!(
+        "../../../spec/fixtures/catalog-binding-roles.json"
+    ))
+    .unwrap();
+    let name_path = "/components/Panel/properties/name";
+    let name = schema.pointer(name_path).unwrap();
+    let calls = name["oneOf"][2]["oneOf"][1]["oneOf"].as_array().unwrap();
+    let icon = &calls[0];
+    let text = &calls[1];
+    let binding = &icon["properties"]["args"]["properties"]["icon"];
+    let nullable = json!({"anyOf": [binding, {"type": "null"}]});
+    let constrain = |value| json!({"properties": {"args": {"properties": {"icon": value}}}});
+    let mut nullable_icon = icon.clone();
+    nullable_icon["properties"]["args"]["properties"]["icon"] = nullable.clone();
+    let group = |value| json!({"allOf": [constrain(value), {"oneOf": [nullable_icon, text]}]});
+    let mut wrapped_name = icon.clone();
+    wrapped_name["properties"]["@call"] = json!({"allOf": [{"enum": ["getIcon"]}]});
+    let mut third = text.clone();
+    third["properties"]["@call"] = json!({"enum": ["getThird"]});
+    let mut unconstrained_icon = text.clone();
+    unconstrained_icon["properties"]["@call"] = json!({"enum": ["getIcon"]});
+    let mut inherited_icon = unconstrained_icon.clone();
+    inherited_icon.as_object_mut().unwrap().remove("$ref");
+    inherited_icon["properties"]["args"] = icon["properties"]["args"].clone();
+    let mut inherited_text = text.clone();
+    inherited_text.as_object_mut().unwrap().remove("$ref");
+    let variants = [
+        // Group and selected arm apply together, regardless of which allows null.
+        (group(binding), Some("binding")),
+        (
+            json!({"allOf": [constrain(&nullable), {"oneOf": [icon, text]}]}),
+            Some("binding"),
+        ),
+        (
+            json!({"allOf": [
+                {"oneOf": [binding, icon, text]},
+                {"oneOf": [binding, nullable_icon, text]}
+            ]}),
+            Some("binding"),
+        ),
+        (group(&nullable), Some("nullable-binding")),
+        (json!({"oneOf": [wrapped_name, text]}), Some("binding")),
+        // The selected call's shape comes from the neighboring union.
+        (
+            json!({"allOf": [
+                {"oneOf": [unconstrained_icon, text]},
+                {"oneOf": [inherited_icon, inherited_text]}
+            ]}),
+            Some("binding"),
+        ),
+        // The inner getIcon arm is eliminated before its arguments reach the
+        // unconstrained getIcon arm in the enclosing alternative.
+        (
+            json!({"$ref": icon["$ref"], "oneOf": [
+                {"allOf": [
+                    {"oneOf": [icon, text]},
+                    {"oneOf": [text, third]}
+                ]},
+                unconstrained_icon
+            ]}),
+            None,
+        ),
+    ];
+
+    let root = tempfile::tempdir().unwrap();
+    let input = root.path().join("catalog.json");
+    let generated = root.path().join("catalog.py");
+    for (variant, expected) in variants {
+        *schema.pointer_mut(name_path).unwrap() = variant;
+        std::fs::write(&input, serde_json::to_vec(&schema).unwrap()).unwrap();
+        let output = command(root.path())
+            .args(["generate", "catalog", "--catalog"])
+            .arg(&input)
+            .arg("--python")
+            .arg(&generated)
+            .output()
+            .await
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stderr),
+            schema.pointer(name_path).unwrap()
+        );
+        let code = std::fs::read_to_string(&generated).unwrap();
+        assert!(!code.contains(r#""name.args.icon""#), "{code}");
+        let icon_site = r#""name.~6.getIcon.args.icon""#;
+        let matches = match expected {
+            Some(role) => code.contains(&format!("{icon_site}, {role:?}")),
+            None => !code.contains(icon_site),
+        };
+        assert!(matches, "{}\n{code}", schema.pointer(name_path).unwrap());
+    }
+}
+
+#[tokio::test]
+async fn catalog_call_arguments_cannot_shadow_child_conversion() {
+    use serde_json::{Value, json};
+
+    let mut schema: Value = serde_json::from_str(include_str!(
+        "../../../spec/fixtures/catalog-binding-roles.json"
+    ))
+    .unwrap();
+    let name_path = "/components/Panel/properties/name";
+    let calls = schema.pointer(name_path).unwrap()["oneOf"][2]["oneOf"][1]["oneOf"]
+        .as_array()
+        .unwrap();
+    let mut icon = calls[0].clone();
+    let mut text = calls[1].clone();
+    icon["properties"]["args"]["properties"]["icon"] = json!({"$ref": "#/$defs/ChildRef"});
+    let single = icon.clone();
+    let direct = json!({"oneOf":[&icon, &text]});
+    let reference = icon.as_object_mut().unwrap().remove("$ref").unwrap();
+    text.as_object_mut().unwrap().remove("$ref");
+    let shared = json!({"$ref":reference,"oneOf":[icon,text]});
+    let mut ordinary_icon = calls[0].clone();
+    ordinary_icon["properties"]
+        .as_object_mut()
+        .unwrap()
+        .remove("args");
+    let factored = json!({"allOf":[
+        {"oneOf": [ordinary_icon, calls[1]]},
+        {"oneOf": [icon, text]}
+    ]});
+    let root = tempfile::tempdir().unwrap();
+    let input = root.path().join("catalog.json");
+    let generated = root.path().join("catalog.py");
+    for variant in [single, direct, shared, factored] {
+        *schema.pointer_mut(name_path).unwrap() = variant;
+        std::fs::write(&input, serde_json::to_vec(&schema).unwrap()).unwrap();
+        let output = command(root.path())
+            .args(["generate", "catalog", "--catalog"])
+            .arg(&input)
+            .arg("--python")
+            .arg(&generated)
+            .output()
+            .await
+            .unwrap();
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && error.contains("child conversion is shadowed by call"),
+            "{error}\n{}",
+            schema.pointer(name_path).unwrap()
+        );
+        assert!(!generated.exists());
+    }
+}
+
+#[allow(dead_code, unused_imports)]
+#[path = "fixtures/catalog-scoped-values/expected.rs"]
+#[rustfmt::skip]
+mod generated_scoped_values;
+
+#[tokio::test]
+async fn catalog_scoped_values_use_the_same_types_and_wire_roles() {
+    use generated_scoped_values::{CATALOG_ID, LeafProps, PanelProps};
+    use omochi_ui::{Reconciler, Ui, WireVersion};
+    use serde_json::{Value, json};
+
+    check_rust_catalog(
+        "catalog-scoped-values/catalog.json",
+        include_bytes!("fixtures/catalog-scoped-values/expected.rs"),
+    )
+    .await;
+    let mut ui = Ui::new("main", CATALOG_ID);
+    ui.component("a", LeafProps { text: "A".into() }).unwrap();
+    let binding = json!({"path":"/name"});
+    let named = json!({"call":"foo","args":{},"returnType":"string"});
+    let lookup = json!({"call":"lookup","args":{"q":"x"},"returnType":"string"});
+    let summary = json!({"call":"required","args":{"value":binding},"returnType":"boolean"});
+    ui.component(
+        "b",
+        PanelProps {
+            direct: "a".into(),
+            bundled: "a".into(),
+            pointer: "a".into(),
+            plain: "a".into(),
+            options: json!({"pick.*~":[{"path":"/nested"}],"byName":{"chosen":summary},
+                "choice":{"mode":"a","items":[binding]},"narrowed":binding,
+                "expression":{"call":"getName","args":{},"returnType":"string"},
+                "dynamicFirst":named,"callFirst":named,"constrained":lookup,"dynamicConstraint":lookup,
+                "dictionary":{"chosen":{"path":"/name"}},"either":{"path":"/a"}}),
+            binding,
+            summary,
+            maybe: Value::Null,
+            checks: json!({"@path":"/ordinary","path":"/literal"}),
+        },
+    )
+    .unwrap();
+    let messages = ui
+        .render(&mut Reconciler::with_version([], WireVersion::V1))
+        .unwrap();
+    let components = messages[1]["updateComponents"]["components"]
+        .as_array()
+        .unwrap();
+    let expected: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../spec/fixtures/catalog-scoped-values.expected.json"
+    ))
+    .unwrap();
+    assert_eq!(&components[..expected.len()], expected.as_slice());
+}
+
 #[allow(dead_code, unused_imports)]
 #[path = "fixtures/catalog-ref-siblings/expected.rs"]
 #[rustfmt::skip]
