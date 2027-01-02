@@ -27,7 +27,13 @@ const fixture = JSON.parse(
   ),
 ) as {
   catalogId: string;
-  slotCases:{path:string;props:JsonObject;expected?:unknown;kind?:'single'|'template';count?:number}[];
+  slotCases: {
+    path: string;
+    props: JsonObject;
+    expected?: unknown;
+    kind?: 'single' | 'template';
+    count?: number;
+  }[];
   keys: string[];
   builder: {
     defaults: Record<string, string>;
@@ -156,12 +162,30 @@ test('schemas and action inputs preserve literal JSON keys', async () => {
   assert.equal(calls, 1);
 });
 
-test('slot containers and cardinalities match shared IR',()=>{
- for(const c of fixture.slotCases){
- const nodes=Array.from({length:c.count??0},(_,i)=>({key:'n'+i,component:'Item',props:{}}));
- const root:NodeIR={key:'root',component:'Panel',props:c.props,slots:[{kind:c.kind??'list',path:c.path,nodes}]};
- const render=()=>new Reconciler().render({...declaration(root,{data:{},locals:{}}),catalogId:'urn:test:slots'});
- if(c.expected===undefined) assert.throws(render,DeclarationError);
- else assert.deepEqual((render()[1]!.updateComponents as {components:JsonObject[]}).components[0]!.items,c.expected);
- }
+test('slot containers and cardinalities match shared IR', () => {
+  for (const c of fixture.slotCases) {
+    const nodes = Array.from({ length: c.count ?? 0 }, (_, i) => ({
+      key: 'n' + i,
+      component: 'Item',
+      props: {},
+    }));
+    const root: NodeIR = {
+      key: 'root',
+      component: 'Panel',
+      props: c.props,
+      slots: [{ kind: c.kind ?? 'list', path: c.path, nodes }],
+    };
+    const render = () =>
+      new Reconciler().render({
+        ...declaration(root, { data: {}, locals: {} }),
+        catalogId: 'urn:test:slots',
+      });
+    if (c.expected === undefined) assert.throws(render, DeclarationError);
+    else
+      assert.deepEqual(
+        (render()[1]!.updateComponents as { components: JsonObject[] })
+          .components[0]!.items,
+        c.expected,
+      );
+  }
 });

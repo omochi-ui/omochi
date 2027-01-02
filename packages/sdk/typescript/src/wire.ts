@@ -87,23 +87,25 @@ export function flatten(
       .map((part) => part.replaceAll('~1', '/').replaceAll('~0', '~'));
     if (modern && ['id', 'component', '@catalogId'].includes(parts[0] ?? ''))
       throw new DeclarationError('reserved slot');
-    if (!pointer.startsWith("/") || pointer==="/" || !parts.length)
+    if (!pointer.startsWith('/') || pointer === '/' || !parts.length)
       throw new DeclarationError('slot path must be a non-root JSON Pointer');
-    const isIndex=(s:string)=>/^(0|[1-9][0-9]*)$/.test(s);
-    function indexOf(s:string){
-      if(!isIndex(s)||Number(s)>=100_000) throw new DeclarationError("invalid array slot index");
+    const isIndex = (s: string) => /^(0|[1-9][0-9]*)$/.test(s);
+    function indexOf(s: string) {
+      if (!isIndex(s) || Number(s) >= 100_000)
+        throw new DeclarationError('invalid array slot index');
       return Number(s);
     }
     let target: JsonObject | JsonValue[] = object;
     for (const [index, part] of parts.slice(0, -1).entries()) {
       const nextPart = parts[index + 1]!;
-      if(Array.isArray(target)) indexOf(part);
+      if (Array.isArray(target)) indexOf(part);
       const existing: JsonValue | undefined = Object.hasOwn(target, part)
         ? Array.isArray(target)
           ? target[Number(part)]
           : target[part]
         : undefined;
-      if(existing!=null && typeof existing!=='object') throw new DeclarationError("invalid slot parent");
+      if (existing != null && typeof existing !== 'object')
+        throw new DeclarationError('invalid slot parent');
       const next: JsonObject | JsonValue[] =
         existing !== null && typeof existing === 'object'
           ? existing
