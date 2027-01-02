@@ -27,6 +27,8 @@ fn is_call(obj: &JsonObject) -> bool {
 
 // A computed template or an embedded call can read any draft.
 fn format_paths(value: &Value) -> Vec<String> {
+    // Match ECMAScript whitespace, including BOM but excluding NEXT LINE.
+    let space = |c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace());
     let Some(template) = value.as_str() else {
         return vec!["/".into()];
     };
@@ -35,7 +37,7 @@ fn format_paths(value: &Value) -> Vec<String> {
         let Some((token, _)) = part.split_once('}') else {
             return vec!["/".into()];
         };
-        let path = token.trim();
+        let path = token.trim_matches(space);
         // Computed templates and unsupported argument syntax read the root.
         if let Some(call) = path.strip_suffix(')') {
             let Some((name, args)) = call.split_once('(') else {
@@ -48,11 +50,10 @@ fn format_paths(value: &Value) -> Vec<String> {
                 let Some((key, binding)) = arg.split_once(':') else {
                     return vec!["/".into()];
                 };
-                if key.trim().is_empty() || !key.trim().chars().all(unicode_ident::is_xid_continue)
-                {
+                if !crate::valid_identifier(key.trim_matches(space)) {
                     return vec!["/".into()];
                 }
-                paths.push(binding.trim().to_owned());
+                paths.push(binding.trim_matches(space).to_owned());
             }
         } else {
             paths.push(path.to_owned());
