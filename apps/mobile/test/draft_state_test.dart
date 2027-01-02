@@ -193,9 +193,9 @@ void main() {
     expect(live.get('/selection'), 'for B');
   });
 
-  for (final local in [false, true]) {
+  for (final trigger in ['server', 'local', 'rebind']) {
     test(
-      'revoking a draft checks projected siblings outside the write path (local=$local)',
+      'revoking a draft checks projected siblings outside the write path ($trigger)',
       () {
         final live = core.DataModel({
           'groups': [
@@ -229,7 +229,14 @@ void main() {
           ],
         );
         live.set('/', external.data);
-        final plan = local
+        final plan = trigger == 'rebind'
+            ? external.state.components(live, [
+                {
+                  'id': 'flags',
+                  'children': {'path': '/boxes', 'componentId': 'first'},
+                },
+              ])!
+            : trigger == 'local'
             ? external.state.edit(
                 live,
                 '/flags/0/id',

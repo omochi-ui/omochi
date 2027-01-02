@@ -736,10 +736,10 @@ class DraftState {
     core.DataModel server,
     Map<String, DraftChange> edits,
     Json? data, {
-    core.DataModel? previous,
-    String changedPath = '',
+    required core.DataModel previous,
+    String? changedPath,
     DraftInvalidation invalidated = const DraftInvalidation(),
-    Set<String>? projectionMaps,
+    Iterable<String> projectionMaps = const [],
     Iterable<String> templateRows = const [],
     String? ownWrite,
   }) {
@@ -756,7 +756,12 @@ class DraftState {
     var inactive = <String>{};
     var identityPasses = edits.length + 1;
     var collisions = invalidated;
-    while (data == null || edits.isNotEmpty) {
+    late final capturedMaps = {
+      ...projectionMaps,
+      ...changes.values.expand((change) => change.maps),
+      ...edits.values.expand((change) => change.maps),
+    };
+    while (data == null || edits.isNotEmpty || changes.isNotEmpty) {
       final projection = core.DataModel(data ?? server.get('/'));
       try {
         if (data == null) {
@@ -776,20 +781,31 @@ class DraftState {
           rebuild = true;
           continue;
         }
-        if (previous != null &&
-            projectionMaps != null &&
-            (ownWrite == null || data == null)) {
+        if (data == null) {
+          // A child edit can create its owning row. Recheck the projected
+          // rows after any rollback, including rows created by removed edits.
+          final count = edits.length;
+          _dropMissingOwners(edits, server, projection, previous, dependents);
+          if (edits.length != count) {
+            inactive = {};
+            identityPasses = edits.length + 1;
+            continue;
+          }
+        }
+        if (ownWrite == null || data == null) {
           final (rows, groups) = _invalidatedRows(
             previous,
             projection,
             {
-              changedPath,
+              if (changedPath != null) changedPath,
+              for (final key in edits.keys)
+                if (!changes.containsKey(key)) key,
               for (final key in changes.keys)
                 if (!edits.containsKey(key) ||
                     inactive.contains(key) != _inactive.contains(key))
                   key,
             },
-            projectionMaps,
+            capturedMaps,
             templateRows,
           );
           if (rows.isNotEmpty || groups.isNotEmpty) {
@@ -824,15 +840,6 @@ class DraftState {
           }
         }
         if (data == null) {
-          // A child edit can create its owning row. Recheck the projected
-          // rows after any rollback, including rows created by removed edits.
-          final count = edits.length;
-          _dropMissingOwners(edits, server, projection, previous, dependents);
-          if (edits.length != count) {
-            inactive = {};
-            identityPasses = edits.length + 1;
-            continue;
-          }
           data = Map<String, dynamic>.from(projection.get('/') as Map);
         }
         break;
@@ -848,7 +855,7 @@ class DraftState {
     // A nested write can undo just one branch of a larger form.
     final before = edits.length;
     core.DataModel? projection;
-    for (var key = changedPath; key.isNotEmpty;) {
+    for (var key = changedPath ?? ''; key.isNotEmpty;) {
       key = _parent(key);
       if (!edits.containsKey(key)) continue;
       final model = projection ??= core.DataModel(data);
@@ -906,8 +913,18 @@ class DraftState {
   // Approved edits already contain their final owners and dependencies.
   // Replaying them as user edits could invalidate an earlier field when
   // the collection it depends on appears later in the map.
-  DraftPlan restore(Map<String, DraftChange> approved) =>
-      _plan(confirmed, approved, null);
+  DraftPlan restore(
+    Map<String, DraftChange> approved, {
+    Iterable<String> collections = const [],
+    Iterable<String> templateRows = const [],
+  }) => _plan(
+    confirmed,
+    Map.of(approved),
+    null,
+    previous: confirmed,
+    projectionMaps: collections,
+    templateRows: templateRows,
+  );
 
   DraftPlan edit(
     core.DataModel live,
@@ -1109,7 +1126,12 @@ class DraftState {
     return true;
   }
 
-  DraftPlan? components(core.DataModel live, List<Json> components) {
+  DraftPlan? components(
+    core.DataModel live,
+    List<Json> components, {
+    Iterable<String> collections = const [],
+    Iterable<String> templateRows = const [],
+  }) {
     final paths = <String, String>{
       for (final component in components)
         if (component['children'] case {'path': final String path})
@@ -1132,7 +1154,14 @@ class DraftState {
     });
     return edits.length == changes.length
         ? null
-        : _plan(confirmed, edits, null, previous: live);
+        : _plan(
+            confirmed,
+            edits,
+            null,
+            previous: live,
+            projectionMaps: collections,
+            templateRows: templateRows,
+          );
   }
 
   DraftPlan server(
@@ -1267,12 +1296,7 @@ class DraftState {
       previous: live,
       changedPath: path,
       invalidated: reset,
-      projectionMaps: {
-        ...collections,
-        ...changes.values.expand((change) => change.maps),
-        ...ruleMaps,
-        ...watchedMaps,
-      },
+      projectionMaps: {...collections, ...ruleMaps, ...watchedMaps},
       templateRows: templateRows,
     );
   }
