@@ -31,6 +31,29 @@ fn bundled(source: &str, name: &str) -> Value {
     value
 }
 
+// Basic bounds allow a space in addition to T/t, with a full zoned clock.
+fn basic_datetime(value: &str) -> bool {
+    static SHAPE: LazyLock<fancy_regex::Regex> = LazyLock::new(|| {
+        fancy_regex::Regex::new(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:[Zz]|[+-][0-9]{2}:[0-9]{2})\z").unwrap()
+    });
+    !value.starts_with("0000")
+        && SHAPE.is_match(value).unwrap_or(false)
+        && crate::input_clock(value).is_some()
+}
+
+#[test]
+fn validate_basic_datetime_bounds() {
+    for (min, valid) in [
+        ("2020-01-03 12:12:00Z", true),
+        ("2020-01-03t12:12:00+01:00", true),
+        ("2020-02-30 12:12:00Z", false),
+        ("2020-01-03 12:12:00", false),
+    ] {
+        let field = json!({"id":"root","component":"DateTimeInput","enableDate":true,"enableTime":true,"value":"2026-02-04T12:12:00Z","min":min});
+        assert_eq!(validate(&field).is_ok(), valid, "{min}");
+    }
+}
+
 static VALIDATORS: LazyLock<HashMap<String, jsonschema::Validator>> = LazyLock::new(|| {
     let mut basic = bundled(include_str!("../schema/catalog.json"), "basic");
     basic["functions"]["openUrl"]["properties"]["args"]["properties"]["url"] = json!({
@@ -133,6 +156,7 @@ static VALIDATORS: LazyLock<HashMap<String, jsonschema::Validator>> = LazyLock::
             schema["$ref"] = json!(format!("#/$defs/basic/components/{name}"));
             let validator = jsonschema::options()
                 .should_validate_formats(true)
+                .with_format("date-time", basic_datetime)
                 .with_format("time", |s| {
                     crate::split_input_datetime(s).0.is_empty() && crate::input_clock(s).is_some()
                 })

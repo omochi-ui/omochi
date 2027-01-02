@@ -180,7 +180,7 @@ const COMMON_09: &str = "https://a2ui.org/specification/v0_9/common_types.json";
 
 fn common_name(reference: &str) -> Option<&str> {
     let (id, name) = reference.split_once("#/$defs/")?;
-    (matches!(id, COMMON_1 | COMMON_09)
+    (id == COMMON_1
         && (common_type(name).is_some() || matches!(name, "ComponentCommon" | "Checkable")))
     .then_some(name)
 }
@@ -401,6 +401,9 @@ impl<'a> Document<'a> {
             } else {
                 base.nested(file)?.id
             };
+            if id == COMMON_09 {
+                bail!("migrate legacy common types reference {reference} to {COMMON_1}");
+            }
             let (doc, id) = if let Some(owner) = self.owner(&id) {
                 (owner, id)
             } else if common_name(reference).is_some() {
@@ -483,6 +486,11 @@ impl<'a> Document<'a> {
 }
 
 fn resolve(document: &Value, path: &Path) -> Result<Value> {
+    if let Some(version) = document.get("protocolVersion")
+        && version != "1.0"
+    {
+        bail!("migrate catalog protocolVersion {version} to 1.0");
+    }
     let doc = Document::new(path, document)?;
     doc.resolve(document, &doc.root_id, &BTreeSet::new(), 0)
 }
@@ -1788,6 +1796,23 @@ mod resource_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reject_legacy_catalog_before_generation() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("catalog.json");
+        for (schema, expected) in [
+            (json!({"protocolVersion":"v0.9"}), "protocolVersion"),
+            (
+                json!({"components":{"Badge":{"allOf":[{"$ref":format!("{COMMON_09}#/$defs/Checkable")}]}}}),
+                COMMON_09,
+            ),
+        ] {
+            std::fs::write(&path, schema.to_string()).unwrap();
+            let error = resolve(&schema, &path).unwrap_err().to_string();
+            assert!(error.contains(expected), "{error}");
+        }
+    }
 
     #[test]
     fn pointer_and_uri_references_use_the_target_resource_scope() {

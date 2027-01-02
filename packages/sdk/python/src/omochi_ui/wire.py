@@ -120,7 +120,9 @@ def flatten(
         value: dict[str, Any] = {
             "id": node_id,
             "component": node.component,
-            **v1.properties(props, node.component, catalog_id, scope, sites + node._sites),
+            **v1.properties(
+                props, node.component, catalog_id, scope, sites + node._sites
+            ),
         }
         if catalog_id == STANDARD_CATALOG:
             v1.basic(node.component, value)
