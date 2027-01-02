@@ -10,8 +10,8 @@ from .expression import MERGE_OBJECTS_CAPABILITY
 from .ir import Declaration, validate_declaration_surface_id
 from .snapshot import (
     _clone,
-    _ordinary_children,
     _order_template_components,
+    _ordinary_children,
     _pointer_parts,
     _template_updates_commute,
     _validate_template_data_updates,
