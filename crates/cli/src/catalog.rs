@@ -2460,12 +2460,26 @@ mod tests {
             "@call":{"enum":["getIcon"]},
             "args":{"type":"object","properties":{"icon": common_ref("DataBinding")}}
         }}]});
-        for generic in [
-            common_ref("FunctionCall"),
-            json!({"allOf":[common_ref("FunctionCall"), {"properties":{
-                "@call":{"pattern":"^getText"}
-            }}]}),
+        let patterned = |pattern: &str| json!({"allOf":[common_ref("FunctionCall"), {"properties":{"@call":{"pattern":pattern}}}]});
+        let mut open = named.clone();
+        open["allOf"][1]["properties"]["@call"] = json!({"pattern":"^getIcon"});
+        for (left, right) in [
+            (named.clone(), common_ref("FunctionCall")),
+            (named.clone(), patterned("^get")),
+            (open, patterned("^getText")),
         ] {
+            for branches in [json!([left, right]), json!([right, left])] {
+                assert!(
+                    Property::analyze("content".into(), json!({"oneOf":branches}), false, false)
+                        .err()
+                        .unwrap()
+                        .to_string()
+                        .contains("cannot select argument conversion")
+                );
+            }
+        }
+        {
+            let generic = patterned("^getText");
             for alternatives in [json!([named, generic]), json!([generic, named])] {
                 let decl = Property::analyze(
                     "content".into(),
