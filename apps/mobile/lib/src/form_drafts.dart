@@ -124,8 +124,9 @@ DraftInvalidation _invalidatedRows(
         (key) => key != changedPath && invalidatesDraft({key}, changedPath),
       );
   final visibilityChanged = plan.state.visibilityChanged(previous);
-  if (removed.isEmpty && !changesProjectedAncestor && !visibilityChanged)
+  if (removed.isEmpty && !changesProjectedAncestor && !visibilityChanged) {
     return plan.invalidated;
+  }
   final invalidated = {...plan.invalidated.paths};
   final retired = plan.invalidated.retiredRows?.toSet();
   final next = core.DataModel(plan.data);
