@@ -420,14 +420,14 @@ fn encode(
                     | "DateTimeInput.max"
             )
     {
+        if scope.capabilities_only {
+            expression(value, scope);
+            return Ok(());
+        }
         if path == "@checks.*.condition"
             || path == "checks.*.condition" && !roles.iter().any(|(field, _)| *field == "checks")
         {
             validate_check_call(value, catalog)?;
-        }
-        if scope.capabilities_only {
-            expression(value, scope);
-            return Ok(());
         }
         // Generated Action sites pair functionCall with an event context.
         let action = if catalog == BASIC_V1 {

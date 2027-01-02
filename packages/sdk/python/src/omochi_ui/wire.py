@@ -132,7 +132,7 @@ def flatten(
                     node.component,
                     v1.BASIC_V1 if catalog_id == STANDARD_CATALOG else catalog_id,
                     scope,
-                    sites,
+                    sites + node._sites,
                 )
                 if modern
                 else props
