@@ -68,7 +68,7 @@ impl Reconciler {
             }
             crate::v1::encode_tree(&mut declaration.root, &declaration.catalog_id, sites)?;
         }
-        let (component_values, components) = flatten(&declaration.root);
+        let (component_values, components) = flatten(&declaration.root)?;
         let mut previous = self.surfaces.get(&surface_id).cloned();
         let mut messages = vec![];
         if previous
