@@ -1148,7 +1148,11 @@ fn visit(
     for slot in &mut node.slots {
         for child in &mut slot.nodes {
             visit(child, catalog, sites, scopes)?;
-            if slot.kind == "template" {
+            if slot.kind == "template"
+                || (catalog == BASIC_V1
+                    && matches!(node.component.as_str(), "List" | "Column" | "Row")
+                    && slot.path == "/children/componentId")
+            {
                 scope.templates.push(child.key.clone());
             } else {
                 scope.children.push(child.key.clone());

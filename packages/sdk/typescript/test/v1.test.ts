@@ -455,6 +455,32 @@ test('1.0 treats undefined optional properties as omitted without accepting null
   assert.throws(() => reconciler.render(bad), /invalid check/);
 });
 
+test('slot masking only updates one occurrence of a shared tab', () => {
+  const { declaration } = fixture('basic');
+  const tab = { title: 'Tab', child: 'a' };
+  const root = {
+    key: 'root',
+    component: 'Tabs',
+    props: { tabs: [tab, tab] },
+    slots: [
+      {
+        path: '/tabs/0/child',
+        kind: 'single' as const,
+        nodes: [{ key: 'a', component: 'Text', props: { text: 'A' } }],
+      },
+    ],
+  };
+  const messages = new Reconciler([], '1.0').render({ ...declaration, root });
+  assert.deepEqual(
+    (messages[1] as any).updateComponents.components.at(-1).tabs,
+    [
+      { title: 'Tab', child: 'x61' },
+      { title: 'Tab', child: 'x61' },
+    ],
+  );
+  assert.equal(tab.child, 'a');
+});
+
 test('previous templates cannot supply undeclared static children', () => {
   const { declaration, references } = fixture('basic');
   const r = new Reconciler([], '1.0');

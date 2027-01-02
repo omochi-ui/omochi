@@ -89,7 +89,7 @@ def flatten(
         ]
         if modern and parts and parts[0] in {"id", "component", "@catalogId"}:
             raise DeclarationError("reserved slot")
-        if not pointer.startswith("/") or pointer == "/":
+        if not pointer.startswith("/"):
             raise DeclarationError("slot path must be a non-root JSON Pointer")
 
         def is_index(key: str) -> bool:
@@ -115,6 +115,8 @@ def flatten(
                 current[key] = value
             elif current[key] is None:
                 current[key] = [] if is_index(parts[index + 1]) else {}
+            elif isinstance(current[key], (list, dict)):
+                current[key] = current[key].copy()
             current = current[key]
 
     scopes: dict[str, v1.IndexScope] = {}
@@ -148,22 +150,18 @@ def flatten(
         if modern:
             v1.validate_checks(value)
         for slot in node.slots:
+            slot.validate()
             ids = [visit(child) for child in slot.nodes]
-            if modern and slot.kind != "template":
-                scope.children.extend(ids)
+            if modern:
+                template = slot.kind == "template" or (
+                    slot.path == "/children/componentId"
+                    and node.component in ("List", "Column", "Row")
+                    and catalog_id in (STANDARD_CATALOG, v1.BASIC_V1)
+                )
+                (scope.templates if template else scope.children).extend(ids)
             if slot.kind == "single":
-                if len(ids) != 1:
-                    raise DeclarationError(
-                        f"single slot {slot.path} must contain exactly one node"
-                    )
                 slot_value: Any = ids[0]
             elif slot.kind == "template":
-                if len(ids) != 1 or not slot.data_path:
-                    raise DeclarationError(
-                        f"template slot {slot.path} requires one node and data_path"
-                    )
-                if modern:
-                    scope.templates.append(ids[0])
                 slot_value = {"componentId": ids[0], "path": slot.data_path}
             else:
                 slot_value = ids

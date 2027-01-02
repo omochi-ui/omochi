@@ -247,12 +247,11 @@
           {
             "key": "l",
             "component": "List",
-            "props": {},
+            "props": {"children":{"path":"/items","componentId":"placeholder"}},
             "slots": [
               {
-                "path": "/children",
-                "kind": "template",
-                "dataPath": "/items",
+                "path": "/children/componentId",
+                "kind": "single",
                 "nodes": [
                   {
                     "key": "s",
