@@ -451,6 +451,7 @@ function inputPaths(
         base,
         relative: !path.startsWith('/'),
       };
+      if (!prefix && !Object.hasOwn(data, '$local')) mount(edge, '/$local');
       const local = prefix === '/$local' || prefix.startsWith('/$local/');
       const rows =
         prefix === '/$local'
@@ -1822,22 +1823,18 @@ function orderTemplateUpdates(
     if (ordered) messages[componentIndex] = ordered;
   } catch (cause) {
     // Keep writes to input and row roots in their replayed order.
-    const root = (path: string) => path.split('/', 2)[1] ?? '';
     const protectedRoots = new Set<string>();
     for (const history of [previous?.inputs, inputs]) {
       if (!history) continue;
       if (history.overflow) protectedRoots.add('');
       for (const [binding, occurrences] of history.owners) {
-        protectedRoots.add(root(binding));
+        protectedRoots.add(binding);
         for (const occurrence of occurrences.values())
-          for (const owner of occurrence.chain)
-            protectedRoots.add(root(owner.row));
+          for (const owner of occurrence.chain) protectedRoots.add(owner.row);
       }
     }
-    const independent = (path: string) =>
-      !protectedRoots.has('') &&
-      path !== '/' &&
-      !protectedRoots.has(root(path));
+    const overlaps = pathOverlap(protectedRoots);
+    const independent = (path: string) => path !== '/' && !overlaps(path);
     // An invalid write waits for a commuting data patch or a graph change.
     // Replay prefixes instead of storing a model per branch. Bound retries
     // to avoid factorial work on an unsatisfiable batch.

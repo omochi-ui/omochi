@@ -562,6 +562,8 @@ def _bindings(
             templates.setdefault(prefix, []).append(edge)
             for row in new_rows.get(prefix, set()):
                 visit_row(edge, row)
+            if not prefix and "$local" not in data:
+                pending.append(edge.occurrence("/$local"))
             local = prefix == "/$local" or prefix.startswith("/$local/")
             rows = (
                 locals_
@@ -1625,7 +1627,7 @@ def _order_template_updates(
             messages[component_index] = ordered
     except ValueError as first:
         # Keep writes to input and row roots in their replayed order.
-        # Independent roots may commute even while another field is dirty.
+        # Independent paths may commute even while another field is dirty.
         protected = set()
         for history in (previous.inputs if previous else None, inputs):
             if not history:
@@ -1633,17 +1635,15 @@ def _order_template_updates(
             if history.overflow:
                 protected.add("")
             for binding, occurrences in history.owners.items():
-                protected.add(binding.split("/", 2)[1] if binding else "")
+                protected.add(binding)
                 for occurrence in occurrences:
                     for owner in occurrence.chain:
-                        protected.add(owner.row.split("/", 2)[1])
+                        protected.add(owner.row)
+
+        overlaps = _path_overlap(iter(protected))
 
         def independent(path: str) -> bool:
-            return (
-                "" not in protected
-                and path != "/"
-                and path.split("/", 2)[1] not in protected
-            )
+            return path != "/" and not overlaps(path)
 
         # Prefer the original sequence. On failure, hold an invalid write
         # until a commuting write or the component batch makes it applicable.

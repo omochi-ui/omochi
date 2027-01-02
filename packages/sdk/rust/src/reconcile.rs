@@ -284,7 +284,7 @@ fn path_overlap<'a>(paths: impl Iterator<Item = &'a str>) -> impl Fn(&str) -> bo
         .collect();
     move |path| {
         let key = crate::snapshot::merge_path(path, true);
-        (1..=key.len()).any(|i| targets.contains(&key[..i]))
+        (0..=key.len()).any(|i| targets.contains(&key[..i]))
             || targets
                 .range(key.clone()..)
                 .next()
@@ -363,25 +363,22 @@ fn order_template_updates(
     };
 
     // Keep writes to input and row roots in their replayed order.
-    fn root(path: &str) -> &str {
-        path.split('/').nth(1).unwrap_or_default()
-    }
     let mut protected = BTreeSet::new();
     for history in previous.map(|p| &p.inputs).into_iter().chain([inputs]) {
         if history.overflow {
             protected.insert("");
         }
         for (binding, occurrences) in &history.owners {
-            protected.insert(root(binding));
+            protected.insert(binding.as_str());
             for occurrence in occurrences {
                 for owner in &occurrence.chain {
-                    protected.insert(root(&owner.row));
+                    protected.insert(owner.row.as_str());
                 }
             }
         }
     }
-    let independent =
-        |path: &str| !protected.contains("") && path != "/" && !protected.contains(root(path));
+    let overlaps = path_overlap(protected.into_iter());
+    let independent = |path: &str| path != "/" && !overlaps(path);
     // An invalid write waits for a commuting data patch or a graph change.
     let declaration_error = || Error::Declaration(result.to_string());
     // Replay prefixes instead of keeping a model per branch. Cap retries
@@ -2037,6 +2034,9 @@ fn input_paths(
                 owners: owners.clone(),
                 relative: !path.starts_with('/'),
             };
+            if prefix.is_empty() && data.get("$local").is_none() {
+                pending.push(edge.occurrence("/$local".into()));
+            }
             let local = prefix == "/$local" || prefix.starts_with("/$local/");
             // An editor can populate both local and server collections.
             for row in new_rows.get(&prefix).into_iter().flatten() {

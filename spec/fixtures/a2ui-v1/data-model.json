@@ -2343,7 +2343,7 @@
               "input": {
                 "call": "formatString",
                 "args": {
-                  "value": "\\${/profile/name} says ${/other} ${/नाम} ${/Café} ${/\u0558}"
+                  "value": "\\${/profile/name} says ${formatNumber(value:/total)} ${/total} ${/other} ${/नाम} ${/Café} ${/\u0558}"
                 }
               }
             }
@@ -2367,11 +2367,13 @@
       ]
     },
     "before": {
+      "total": 1,
       "profile": {
         "name": "Alice"
       }
     },
     "after": {
+      "total": 1,
       "profile": {
         "id": "new",
         "name": "Alice",
@@ -2400,7 +2402,7 @@
                     "input": {
                       "@call": "formatString",
                       "args": {
-                        "value": "\\${/profile/name} says ${/other} ${/नाम} ${/Café} ${/\u0558}"
+                        "value": "\\${/profile/name} says ${formatNumber(value:/total)} ${/total} ${/other} ${/नाम} ${/Café} ${/\u0558}"
                       }
                     }
                   }

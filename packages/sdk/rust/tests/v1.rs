@@ -1326,6 +1326,8 @@ fn generated_action_protects_arguments_after_editor_closes() {
         reconciler.render_with_sites(declaration, &sites)
     };
     render("editor", "before").unwrap();
+    assert!(render("checkRead", "rejected").is_err());
+    assert!(render("labelRead", "rejected").is_err());
     assert!(render("confirmMessage", "rejected").is_err());
     assert!(render("confirm", "rejected").is_err());
     assert_eq!(
@@ -1360,7 +1362,7 @@ fn draft_delivery() {
     for (a, z) in [(50, 120), (120, 50)] {
         let view = declaration(
             &cases["independentLists"],
-            &json!({"query":"","a":vec![Value::Null;a],"z":vec![Value::Null;z]}),
+            &json!({"page":{"query":"","a":vec![Value::Null;a],"z":vec![Value::Null;z]}}),
         );
         for message in independent.render(view).unwrap() {
             replay.apply(&message).unwrap();

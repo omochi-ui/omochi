@@ -1547,6 +1547,10 @@ class WireTests(unittest.TestCase):
 
         render("editor", "before")
         with self.assertRaises(DeclarationError):
+            render("checkRead", "rejected")
+        with self.assertRaises(DeclarationError):
+            render("labelRead", "rejected")
+        with self.assertRaises(DeclarationError):
             render("confirmMessage", "rejected")
         with self.assertRaises(DeclarationError):
             render("confirm", "rejected")
@@ -1854,7 +1858,7 @@ class WireTests(unittest.TestCase):
                 "main",
                 STANDARD_CATALOG,
                 node(cases["independentLists"]),
-                {"query": "", "a": [None] * a, "z": [None] * z},
+                {"page": {"query": "", "a": [None] * a, "z": [None] * z}},
             )
             for message in independent.render(view):
                 snapshot.apply(message)

@@ -1719,6 +1719,8 @@ test('generated Action calls protect arguments after the editor closes', () => {
       ['Form', 'onSave.event.context', 'fields'],
     ]);
   render(action.editor, action.before);
+  assert.throws(() => render(action.checkRead, action.rejected));
+  assert.throws(() => render(action.labelRead, action.rejected));
   assert.throws(() => render(action.confirmMessage, action.rejected));
   assert.throws(() => render(action.confirm, action.rejected));
   assert.deepEqual(render(action.confirm, action.after), action.messages);
@@ -1737,7 +1739,9 @@ test('drafts survive loading screens and each intermediate row update', () => {
     for (const message of independent.render({
       ...fixture('basic').declaration,
       root: cases.independentLists,
-      data: { query: '', a: Array(a).fill(null), z: Array(z).fill(null) },
+      data: {
+        page: { query: '', a: Array(a).fill(null), z: Array(z).fill(null) },
+      },
     }))
       replay.apply(message);
   }

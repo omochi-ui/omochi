@@ -71,6 +71,7 @@
     "collectionChanged": {"rows":{},"labels":{"id":9007199254740992},"n":0}
   },
   "transitions": [
+    {"source":"rootLocal","loading":1,"locals":{"rows":{"initial":[{}],"resetKey":0}},"before":{"profile":{"name":"abc"}},"unsafe":{"profile":{"name":"abc","extra":null}},"unsafeRoot":{"key":"root","component":"Text","props":{"text":"Loading 0"}},"error":"unrepresentable data patch","retry":{"profile":{"name":"abc"}},"patches":[]},
     {
       "source":"localRoot","loading":1,
       "locals":{"0":{"initial":{},"resetKey":0},"a":{"initial":{},"resetKey":0}},
@@ -2039,11 +2040,11 @@
   ],
   "independentLists":{"key":"root","component":"Column","props":{},"slots":[
     {"path":"/children","kind":"list","nodes":[
-      {"key":"query","component":"TextField","props":{"label":"Query","value":{"path":"/query"}}},
+      {"key":"query","component":"TextField","props":{"label":"Query","value":{"path":"/page/query"}}},
       {"key":"outer","component":"List","props":{},"slots":[
-        {"path":"/children","kind":"template","dataPath":"/a","nodes":[
+        {"path":"/children","kind":"template","dataPath":"/page/a","nodes":[
           {"key":"inner","component":"List","props":{},"slots":[
-            {"path":"/children","kind":"template","dataPath":"/z","nodes":[
+            {"path":"/children","kind":"template","dataPath":"/page/z","nodes":[
               {"key":"text","component":"Text","props":{"text":"row"}}
             ]}
           ]}
@@ -2052,6 +2053,7 @@
     ]}
   ]},
   "views": {
+    "rootLocal":{"root":{"key":"root","component":"List","props":{},"slots":[{"path":"/children","kind":"template","dataPath":"/","nodes":[{"key":"list","component":"List","props":{},"slots":[{"path":"/children","kind":"template","dataPath":"rows","nodes":[{"key":"name","component":"TextField","props":{"label":"Name","value":{"path":"/profile/name"}}}]}]}]}]}},
     "localRoot":{"root":{"key":"root","component":"List","props":{},"slots":[
       {"path":"/children","kind":"template","dataPath":"/$local","nodes":[
         {"key":"name","component":"TextField","props":{"label":"Name","value":{"path":"/profile/name"}}}

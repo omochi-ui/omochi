@@ -808,6 +808,31 @@
         }
       }
     ],
+    "checkRead": {
+      "key": "root",
+      "component": "Form",
+      "props": {
+        "@checks": [
+          {
+            "condition": {
+              "path": "/profile/url"
+            },
+            "message": "Check"
+          }
+        ]
+      }
+    },
+    "labelRead": {
+      "key": "root",
+      "component": "Form",
+      "props": {
+        "@accessibility": {
+          "label": {
+            "path": "/profile/url"
+          }
+        }
+      }
+    },
     "confirmMessage": {
       "key": "root",
       "component": "Form",

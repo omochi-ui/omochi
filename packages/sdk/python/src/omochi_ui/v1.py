@@ -25,22 +25,32 @@ def component_id(key: str) -> str:
 
 
 def _format_paths(value: Any) -> list[str]:
-    # A computed template or an embedded call can read any draft.
+    # Computed templates and unsupported call syntax can read any draft.
     if not isinstance(value, str):
         return ["/"]
     paths = []
     for part in value.replace(r"\${", "").split("${")[1:]:
         token, end, _ = part.partition("}")
+        if not end:
+            return ["/"]
         path = token.strip()
+        if path.endswith(")"):
+            name, _, args = path[:-1].partition("(")
+            if name == "formatString" or _extension(name):
+                return ["/"]
+            arguments = args.split(",")
+            for arg in arguments:
+                key, _, binding = arg.partition(":")
+                if not IDENTIFIER.fullmatch(key.strip()):
+                    return ["/"]
+                paths.append(binding.strip())
+            continue
+        paths.append(path)
+    for path in paths:
         # Prefix a valid start so the pinned identifier table checks every
         # non-separator as XID_Continue, including combining marks.
-        if (
-            not end
-            or not path
-            or not IDENTIFIER.fullmatch("_" + re.sub(r"[./-]", "", path))
-        ):
+        if not path or not IDENTIFIER.fullmatch("_" + re.sub(r"[./-]", "", path)):
             return ["/"]
-        paths.append(path)
     return paths
 
 
@@ -1275,10 +1285,11 @@ def properties(
                 _validate_calls(field_value, catalog, scope)
             return result
         site = component + "." + path
+        common = path in _COMMON and path.partition(".")[0] not in custom
         if (
             kind == "expression"
             or kind in _STRICT_EXPRESSION_SITES
-            or (path in _COMMON and path.partition(".")[0] not in custom)
+            or common
             or (catalog == BASIC_V1 and site in _DYNAMIC)
         ):
             if capabilities_only:
@@ -1336,7 +1347,12 @@ def properties(
                             },
                         }
                     scope.hinted_checks.append(projected)
-            on_press = catalog == BASIC_V1 or action or in_action(".event.userMessage")
+            on_press = (
+                catalog == BASIC_V1
+                or common
+                or action
+                or in_action(".event.userMessage")
+            )
             encoded = expression(value, scope, on_press)
             if path == "value" and isinstance(encoded, dict) and "@path" in encoded:
                 scope.binding = encoded["@path"]
