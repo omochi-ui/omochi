@@ -258,6 +258,17 @@ impl ScopedSubscription {
         self.in_flight = None;
     }
     pub fn acknowledge(&mut self, sequence: u64) -> Result<()> {
+        self.finish_batch(sequence).map(drop)
+    }
+
+    /// Release the in-flight slot only after the browser has either applied
+    /// the batch or rejected its Surface. The batch identifies the exact scope.
+    #[cfg(feature = "browser")]
+    pub(crate) fn reject(&mut self, sequence: u64) -> Result<Arc<ScopedBatch>> {
+        self.finish_batch(sequence)
+    }
+
+    fn finish_batch(&mut self, sequence: u64) -> Result<Arc<ScopedBatch>> {
         if self.events.has_gap() {
             self.cancel();
             bail!("subscription overflow; discard old UI and resubscribe")
@@ -272,8 +283,7 @@ impl ScopedSubscription {
         {
             bail!("incorrect batch acknowledgement")
         }
-        self.in_flight = None;
-        Ok(())
+        Ok(self.in_flight.take().expect("checked above"))
     }
     pub async fn next_batch(&mut self) -> Result<Arc<ScopedBatch>> {
         self.read_batch(true).await

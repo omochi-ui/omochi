@@ -21,6 +21,11 @@ transactional rollback of a partially applied batch. The connection owner must
 reset after a failed replay before accepting interactions. The standalone
 renderer requires nonempty surface IDs and preserves each ID verbatim.
 
+A failed A2UI 1.0 inline create leaves the surface ID available for retry.
+Each surface can expand to 10,000 component instances, including the root,
+repeated children and template rows. The renderer checks the resulting tree
+before applying a create, component update or data patch.
+
 A v0.9 data update with an explicit `null` stores that value. Omitting
 `value` removes the entry, shifting subsequent array items. A pointer edit can
 create up to 100,000 skipped array slots across its path. Each receives JSON

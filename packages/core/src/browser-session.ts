@@ -90,7 +90,8 @@ export interface RenderBudget {
   reserve(bytes: number): Unsubscribe;
 }
 export type ApplyResult =
-  { ok: true } | { ok: false; code: 'RenderError' | 'CapacityExceeded' };
+  | { ok: true }
+  | { ok: false; code: 'RenderError' | 'CapacityExceeded' | 'ProtocolError' };
 export type RenderEvent =
   | {
       kind: 'commit';
@@ -147,7 +148,9 @@ export function applyToRenderer(
       keys.length === 2 &&
       Object.hasOwn(record, 'ok') &&
       Object.hasOwn(record, 'code') &&
-      (record.code === 'RenderError' || record.code === 'CapacityExceeded')
+      (record.code === 'ProtocolError' ||
+        record.code === 'RenderError' ||
+        record.code === 'CapacityExceeded')
     )
       return { ok: false, code: record.code };
   } catch {

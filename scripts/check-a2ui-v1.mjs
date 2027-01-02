@@ -76,6 +76,32 @@ function fixture(name) {
   assert(remaining.delete(file), file);
   return JSON.parse(readFileSync(join(dir, file)));
 }
+// Only server steps describe wire updates. Entries named edit are renderer operations.
+function validateDraftUpdate(server) {
+  validateBasicMessage({
+    version: '1.0',
+    updateDataModel: { surfaceId: 'main', ...server },
+  });
+}
+for (const { steps } of fixture('draft-state'))
+  for (const { server } of steps) if (server) validateDraftUpdate(server);
+for (const { before, path = '/groups', after, expected } of fixture(
+  'template-owners',
+)) {
+  validateDraftUpdate({ path: '/groups', value: before });
+  validateDraftUpdate({ path, value: after });
+  assert(['initial', 'draft'].includes(expected));
+}
+const ownership = fixture('draft-ownership');
+validateBasicMessage({
+  version: '1.0',
+  createSurface: {
+    surfaceId: 'main',
+    catalogId: catalog.$id,
+    ...ownership.surface,
+  },
+});
+for (const { server } of ownership.cases) validateDraftUpdate(server);
 const basic = fixture('basic');
 const snapshot = fixture('snapshot');
 for (const message of [
@@ -207,6 +233,13 @@ for (const [min, valid] of [
   ['2026-01-01T23:59:00+01:00', true],
 ])
   assert.equal(dateInput({ ...input, min }), valid, min);
+// Bounds come from the model. The renderers check the validity of the edit.
+for (const { mode, valid, ...model } of fixture('datetime-limits')) {
+  assert(['date', 'time', 'datetime'].includes(mode));
+  assert.equal(typeof valid, 'boolean');
+  assert.equal(typeof model.value, 'string');
+  validateDraftUpdate({ path: '/', value: model });
+}
 const ids = fixture('component-ids').map((test) => test.id);
 assert.equal(new Set(ids).size, ids.length);
 for (const id of ids) assert.match(id, /^[a-z][a-z0-9]*$/);

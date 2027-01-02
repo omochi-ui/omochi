@@ -1,0 +1,874 @@
+[
+  {
+    "name": "deletion is validated against the confirmed model before rebasing local rows",
+    "initial": {},
+    "steps": [
+      {
+        "edit": { "path": "/profile/0/name", "value": "local" },
+        "confirmed": {},
+        "display": {"profile": [{"name": "local"}]},
+        "input": {"profile": [{"name": "local"}]}
+      },
+      {
+        "server": { "path": "/profile/name", "value": null },
+        "confirmed": {},
+        "display": {"profile": [{"name": "local"}]},
+        "input": {"profile": [{"name": "local"}]},
+        "draftCount": 1
+      },
+      {
+        "server": { "path": "/profile/0", "value": null },
+        "confirmed": {},
+        "display": {},
+        "input": {},
+        "draftCount": 0
+      }
+    ]
+  },
+  {
+    "name": "deleting a missing key preserves an edited selection array",
+    "initial": {},
+    "steps": [
+      {
+        "edit": { "path": "/profile", "value": ["a"] },
+        "confirmed": {},
+        "display": {"profile": ["a"]},
+        "input": {"profile": ["a"]}
+      },
+      {
+        "server": { "path": "/profile/name", "value": null },
+        "confirmed": {},
+        "display": {"profile": ["a"]},
+        "input": {"profile": ["a"]},
+        "draftCount": 1
+      }
+    ]
+  },
+  {
+    "name": "a local child at /profile/0/name yields to the first confirmed child at /profile/name",
+    "initial": {},
+    "steps": [
+      {
+        "edit": { "path": "/profile/0/name", "value": "local" },
+        "confirmed": {},
+        "display": {"profile": [{"name": "local"}]},
+        "input": {"profile": [{"name": "local"}]}
+      },
+      {
+        "server": { "path": "/profile/name", "value": "server" },
+        "confirmed": {"profile": {"name": "server"}},
+        "display": {"profile": {"name": "server"}},
+        "input": {"profile": {"name": "server"}},
+        "draftCount": 0
+      }
+    ]
+  },
+  {
+    "name": "a local child at /profile/name yields to the first confirmed child at /profile/0/name",
+    "initial": {},
+    "steps": [
+      {
+        "edit": { "path": "/profile/name", "value": "local" },
+        "confirmed": {},
+        "display": {"profile": {"name": "local"}},
+        "input": {"profile": {"name": "local"}}
+      },
+      {
+        "server": { "path": "/profile/0/name", "value": "server" },
+        "confirmed": {"profile": [{"name": "server"}]},
+        "display": {"profile": [{"name": "server"}]},
+        "input": {"profile": [{"name": "server"}]},
+        "draftCount": 0
+      }
+    ]
+  },
+  {
+    "name": "a confirmed child supersedes only the incompatible parent draft",
+    "initial": {},
+    "steps": [
+      {
+        "edit": { "path": "/note", "value": "Tea" },
+        "confirmed": {},
+        "display": { "note": "Tea" },
+        "input": { "note": "Tea" }
+      },
+      {
+        "edit": { "path": "/profile", "value": "old" },
+        "confirmed": {},
+        "display": { "note": "Tea", "profile": "old" },
+        "input": { "note": "Tea", "profile": "old" }
+      },
+      {
+        "server": { "path": "/profile/name", "value": "Alice" },
+        "confirmed": { "profile": { "name": "Alice" } },
+        "display": { "note": "Tea", "profile": { "name": "Alice" } },
+        "input": { "note": "Tea", "profile": { "name": "Alice" } },
+        "draftCount": 1
+      }
+    ]
+  },
+  {
+    "name": "an input named id is independent of its siblings",
+    "initial": { "inputs": { "id": "A" } },
+    "steps": [
+      {
+        "edit": { "path": "/inputs/name", "value": "Tea" },
+        "confirmed": { "inputs": { "id": "A" } },
+        "display": { "inputs": { "id": "A", "name": "Tea" } },
+        "input": { "inputs": { "id": "A", "name": "Tea" } }
+      },
+      {
+        "server": { "path": "/inputs/id", "value": "B" },
+        "confirmed": { "inputs": { "id": "B" } },
+        "display": { "inputs": { "id": "B", "name": "Tea" } },
+        "input": { "inputs": { "id": "B", "name": "Tea" } },
+        "draftCount": 1
+      }
+    ]
+  },
+  {
+    "name": "a child cancels a parent edit without releasing another field",
+    "initial": { "rows": ["A"] },
+    "steps": [
+      {
+        "edit": { "path": "/note", "value": "Tea" },
+        "confirmed": { "rows": ["A"] },
+        "display": { "rows": ["A"], "note": "Tea" },
+        "input": { "rows": ["A"], "note": "Tea" }
+      },
+      {
+        "edit": { "path": "/rows", "value": ["B"] },
+        "confirmed": { "rows": ["A"] },
+        "display": { "rows": ["B"], "note": "Tea" },
+        "input": { "rows": ["B"], "note": "Tea" }
+      },
+      {
+        "edit": { "path": "/rows/0", "value": "A" },
+        "confirmed": { "rows": ["A"] },
+        "display": { "rows": ["A"], "note": "Tea" },
+        "input": { "rows": ["A"], "note": "Tea" },
+        "draftCount": 1
+      }
+    ]
+  },
+  {
+    "name": "replace the owner after patching a selection",
+    "initial": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+    "steps": [
+      {
+        "edit": { "path": "/items/0/choices", "value": ["a", "c"] },
+        "confirmed": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+        "display": { "items": [{ "id": "A", "choices": ["a", "c"] }] },
+        "input": { "items": [{ "id": "A", "choices": ["a", "c"] }] }
+      },
+      {
+        "server": { "path": "/items/0/choices/0", "value": "d" },
+        "confirmed": { "items": [{ "id": "A", "choices": ["d", "b"] }] },
+        "display": { "items": [{ "id": "A", "choices": ["d", "c"] }] },
+        "input": { "items": [{ "id": "A", "choices": ["d", "c"] }] }
+      },
+      {
+        "server": { "path": "/items/0/id", "value": "B" },
+        "confirmed": { "items": [{ "id": "B", "choices": ["d", "b"] }] },
+        "display": { "items": [{ "id": "B", "choices": ["d", "b"] }] },
+        "input": { "items": [{ "id": "B", "choices": ["d", "b"] }] }
+      }
+    ]
+  },
+  {
+    "name": "confirm only the remaining difference",
+    "initial": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+    "steps": [
+      {
+        "edit": { "path": "/items/0/choices", "value": ["a", "c"] },
+        "confirmed": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+        "display": { "items": [{ "id": "A", "choices": ["a", "c"] }] },
+        "input": { "items": [{ "id": "A", "choices": ["a", "c"] }] }
+      },
+      {
+        "server": { "path": "/items/0/choices/0", "value": "d" },
+        "confirmed": { "items": [{ "id": "A", "choices": ["d", "b"] }] },
+        "display": { "items": [{ "id": "A", "choices": ["d", "c"] }] },
+        "input": { "items": [{ "id": "A", "choices": ["d", "c"] }] }
+      },
+      {
+        "server": { "path": "/items/0/choices/1", "value": "c" },
+        "confirmed": { "items": [{ "id": "A", "choices": ["d", "c"] }] },
+        "display": { "items": [{ "id": "A", "choices": ["d", "c"] }] },
+        "input": { "items": [{ "id": "A", "choices": ["d", "c"] }] }
+      },
+      {
+        "server": { "path": "/items/0/id", "value": "B" },
+        "confirmed": { "items": [{ "id": "B", "choices": ["d", "c"] }] },
+        "display": { "items": [{ "id": "B", "choices": ["d", "c"] }] },
+        "input": { "items": [{ "id": "B", "choices": ["d", "c"] }] }
+      }
+    ]
+  },
+  {
+    "name": "child parent child reset",
+    "initial": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+    "steps": [
+      {
+        "edit": { "path": "/items/0/choices/1", "value": "c" },
+        "confirmed": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+        "display": { "items": [{ "id": "A", "choices": ["a", "c"] }] },
+        "input": { "items": [{ "id": "A", "choices": ["a", "c"] }] }
+      },
+      {
+        "edit": { "path": "/items/0/choices", "value": ["x", "y"] },
+        "confirmed": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+        "display": { "items": [{ "id": "A", "choices": ["x", "y"] }] },
+        "input": { "items": [{ "id": "A", "choices": ["x", "y"] }] }
+      },
+      {
+        "edit": { "path": "/items/0/choices/1", "value": "b" },
+        "confirmed": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+        "display": { "items": [{ "id": "A", "choices": ["x", "b"] }] },
+        "input": { "items": [{ "id": "A", "choices": ["x", "b"] }] }
+      },
+      {
+        "server": { "path": "/items/0/choices/0", "value": "d" },
+        "confirmed": { "items": [{ "id": "A", "choices": ["d", "b"] }] },
+        "display": { "items": [{ "id": "A", "choices": ["d", "b"] }] },
+        "input": { "items": [{ "id": "A", "choices": ["d", "b"] }] }
+      },
+      {
+        "edit": { "path": "/items/0/choices", "value": ["d", "c"] },
+        "confirmed": { "items": [{ "id": "A", "choices": ["d", "b"] }] },
+        "display": { "items": [{ "id": "A", "choices": ["d", "c"] }] },
+        "input": { "items": [{ "id": "A", "choices": ["d", "c"] }] }
+      },
+      {
+        "server": { "path": "/items/0/id", "value": "B" },
+        "confirmed": { "items": [{ "id": "B", "choices": ["d", "b"] }] },
+        "display": { "items": [{ "id": "B", "choices": ["d", "b"] }] },
+        "input": { "items": [{ "id": "B", "choices": ["d", "b"] }] }
+      }
+    ]
+  },
+  {
+    "name": "server owns a repeated path and a delayed echo",
+    "initial": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+    "steps": [
+      {
+        "edit": { "path": "/items/0/choices", "value": ["a", "c"] },
+        "confirmed": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+        "display": { "items": [{ "id": "A", "choices": ["a", "c"] }] },
+        "input": { "items": [{ "id": "A", "choices": ["a", "c"] }] }
+      },
+      {
+        "server": { "path": "/items/0/choices/1", "value": "b" },
+        "confirmed": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+        "display": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+        "input": { "items": [{ "id": "A", "choices": ["a", "b"] }] }
+      },
+      {
+        "edit": { "path": "/items/0/choices", "value": ["a", "c"] },
+        "confirmed": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+        "display": { "items": [{ "id": "A", "choices": ["a", "c"] }] },
+        "input": { "items": [{ "id": "A", "choices": ["a", "c"] }] }
+      },
+      {
+        "edit": { "path": "/items/0/choices", "value": ["a", "d"] },
+        "confirmed": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+        "display": { "items": [{ "id": "A", "choices": ["a", "d"] }] },
+        "input": { "items": [{ "id": "A", "choices": ["a", "d"] }] }
+      },
+      {
+        "server": { "path": "/items/0/choices", "value": ["a", "c"] },
+        "confirmed": { "items": [{ "id": "A", "choices": ["a", "c"] }] },
+        "display": { "items": [{ "id": "A", "choices": ["a", "c"] }] },
+        "input": { "items": [{ "id": "A", "choices": ["a", "c"] }] }
+      }
+    ]
+  },
+  {
+    "name": "restoring the confirmed ID keeps the original sibling draft",
+    "initial": { "items": [{ "id": "A", "name": "A" }] },
+    "steps": [
+      {
+        "edit": { "path": "/items/0/name", "value": "A1" },
+        "confirmed": { "items": [{ "id": "A", "name": "A" }] },
+        "display": { "items": [{ "id": "A", "name": "A1" }] },
+        "input": { "items": [{ "id": "A", "name": "A1" }] }
+      },
+      {
+        "edit": { "path": "/items/0/id", "value": "A2" },
+        "confirmed": { "items": [{ "id": "A", "name": "A" }] },
+        "display": { "items": [{ "id": "A2", "name": "A1" }] },
+        "input": { "items": [{ "id": "A2", "name": "A1" }] }
+      },
+      {
+        "server": { "path": "/items/0/id", "value": "A" },
+        "confirmed": { "items": [{ "id": "A", "name": "A" }] },
+        "display": { "items": [{ "id": "A", "name": "A1" }] },
+        "input": { "items": [{ "id": "A", "name": "A1" }] }
+      }
+    ]
+  },
+  {
+    "name": "restoring the confirmed ID discards edits made under the local ID",
+    "initial": { "items": [{ "id": "A", "name": "A" }] },
+    "steps": [
+      {
+        "edit": { "path": "/items/0/id", "value": "A2" },
+        "confirmed": { "items": [{ "id": "A", "name": "A" }] },
+        "display": { "items": [{ "id": "A2", "name": "A" }] },
+        "input": { "items": [{ "id": "A2", "name": "A" }] }
+      },
+      {
+        "edit": { "path": "/items/0/name", "value": "A1" },
+        "confirmed": { "items": [{ "id": "A", "name": "A" }] },
+        "display": { "items": [{ "id": "A2", "name": "A1" }] },
+        "input": { "items": [{ "id": "A2", "name": "A1" }] }
+      },
+      {
+        "server": { "path": "/items/0/id", "value": "A" },
+        "confirmed": { "items": [{ "id": "A", "name": "A" }] },
+        "display": { "items": [{ "id": "A", "name": "A" }] },
+        "input": { "items": [{ "id": "A", "name": "A" }] }
+      }
+    ]
+  },
+  {
+    "name": "restore an anonymous record after a temporary ID (absent)",
+    "initial": {"items": [{"name": "A"}]},
+    "steps": [
+      {
+        "edit": {"path": "/items/0/name", "value": "A1"},
+        "confirmed": {"items": [{"name": "A"}]},
+        "display": {"items": [{"name": "A1"}]},
+        "input": {"items": [{"name": "A1"}]}
+      },
+      {
+        "edit": {"path": "/items/0/id", "value": "B"},
+        "confirmed": {"items": [{"name": "A"}]},
+        "display": {"items": [{"name": "A1", "id": "B"}]},
+        "input": {"items": [{"name": "A1", "id": "B"}]}
+      },
+      {
+        "server": {"path": "/items/0/id", "value": null},
+        "confirmed": {"items": [{"name": "A"}]},
+        "display": {"items": [{"name": "A1"}]},
+        "input": {"items": [{"name": "A1"}]}
+      }
+    ]
+  },
+  {
+    "name": "restore an anonymous record after a temporary ID (boolean)",
+    "initial": {"items": [{"name": "A", "id": false}]},
+    "steps": [
+      {
+        "edit": {"path": "/items/0/name", "value": "A1"},
+        "confirmed": {"items": [{"name": "A", "id": false}]},
+        "display": {"items": [{"name": "A1", "id": false}]},
+        "input": {"items": [{"name": "A1", "id": false}]}
+      },
+      {
+        "edit": {"path": "/items/0/id", "value": "B"},
+        "confirmed": {"items": [{"name": "A", "id": false}]},
+        "display": {"items": [{"name": "A1", "id": "B"}]},
+        "input": {"items": [{"name": "A1", "id": "B"}]}
+      },
+      {
+        "server": {"path": "/items/0/id", "value": false},
+        "confirmed": {"items": [{"name": "A", "id": false}]},
+        "display": {"items": [{"name": "A1", "id": false}]},
+        "input": {"items": [{"name": "A1", "id": false}]}
+      }
+    ]
+  },
+  {
+    "name": "undoing the local ID releases its dependent edits immediately",
+    "initial": {"id": "A", "name": "A"},
+    "steps": [
+      {
+        "edit": {"path": "/id", "value": "B"},
+        "confirmed": {"id": "A", "name": "A"},
+        "display": {"id": "B", "name": "A"},
+        "input": {"id": "B", "name": "A"}
+      },
+      {
+        "edit": {"path": "/name", "value": "for B"},
+        "confirmed": {"id": "A", "name": "A"},
+        "display": {"id": "B", "name": "for B"},
+        "input": {"id": "B", "name": "for B"}
+      },
+      {
+        "edit": {"path": "/id", "value": "A"},
+        "confirmed": {"id": "A", "name": "A"},
+        "display": {"id": "A", "name": "A"},
+        "input": {"id": "A", "name": "A"}
+      }
+    ]
+  },
+  {
+    "name": "a child depends on its temporary ID independently of an edited list",
+    "initial": {"items": [{"id": "A", "name": "A"}]},
+    "steps": [
+      {
+        "edit": {"path": "/items", "value": [{"id": "A", "name": "A"}, {"id": "C"}]},
+        "confirmed": {"items": [{"id": "A", "name": "A"}]},
+        "display": {"items": [{"id": "A", "name": "A"}, {"id": "C"}]},
+        "input": {"items": [{"id": "A", "name": "A"}, {"id": "C"}]}
+      },
+      {
+        "edit": {"path": "/items/0/id", "value": "B"},
+        "confirmed": {"items": [{"id": "A", "name": "A"}]},
+        "display": {"items": [{"id": "B", "name": "A"}, {"id": "C"}]},
+        "input": {"items": [{"id": "B", "name": "A"}, {"id": "C"}]}
+      },
+      {
+        "edit": {"path": "/items/0/name", "value": "for B"},
+        "confirmed": {"items": [{"id": "A", "name": "A"}]},
+        "display": {"items": [{"id": "B", "name": "for B"}, {"id": "C"}]},
+        "input": {"items": [{"id": "B", "name": "for B"}, {"id": "C"}]}
+      },
+      {
+        "server": {"path": "/items/0/id", "value": "A"},
+        "confirmed": {"items": [{"id": "A", "name": "A"}]},
+        "display": {"items": [{"id": "A", "name": "A"}, {"id": "C"}]},
+        "input": {"items": [{"id": "A", "name": "A"}, {"id": "C"}]}
+      }
+    ]
+  },
+  {
+    "name": "boolean id fields do not define a record",
+    "initial": { "id": false, "name": "initial" },
+    "steps": [
+      {
+        "edit": { "path": "/id", "value": true },
+        "confirmed": { "id": false, "name": "initial" },
+        "display": { "id": true, "name": "initial" },
+        "input": { "id": true, "name": "initial" }
+      },
+      {
+        "edit": { "path": "/name", "value": "edited" },
+        "confirmed": { "id": false, "name": "initial" },
+        "display": { "id": true, "name": "edited" },
+        "input": { "id": true, "name": "edited" }
+      },
+      {
+        "server": { "path": "/id", "value": false },
+        "confirmed": { "id": false, "name": "initial" },
+        "display": { "id": false, "name": "edited" },
+        "input": { "id": false, "name": "edited" }
+      }
+    ]
+  },
+  {
+    "name": "a local ID does not assign the next owner",
+    "initial": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+    "steps": [
+      {
+        "edit": { "path": "/items/0/id", "value": "B" },
+        "confirmed": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+        "display": { "items": [{ "id": "B", "choices": ["a", "b"] }] },
+        "input": { "items": [{ "id": "B", "choices": ["a", "b"] }] }
+      },
+      {
+        "edit": { "path": "/items/0/choices/1", "value": "c" },
+        "confirmed": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+        "display": { "items": [{ "id": "B", "choices": ["a", "c"] }] },
+        "input": { "items": [{ "id": "B", "choices": ["a", "c"] }] }
+      },
+      {
+        "server": { "path": "/items/0/id", "value": "B" },
+        "confirmed": { "items": [{ "id": "B", "choices": ["a", "b"] }] },
+        "display": { "items": [{ "id": "B", "choices": ["a", "b"] }] },
+        "input": { "items": [{ "id": "B", "choices": ["a", "b"] }] }
+      }
+    ]
+  },
+  {
+    "name": "anonymous sibling and parent replacement",
+    "initial": { "items": [{ "note": "a" }] },
+    "steps": [
+      {
+        "edit": { "path": "/items/0/note", "value": "b" },
+        "confirmed": { "items": [{ "note": "a" }] },
+        "display": { "items": [{ "note": "b" }] },
+        "input": { "items": [{ "note": "b" }] }
+      },
+      {
+        "server": { "path": "/items/0/n", "value": 1 },
+        "confirmed": { "items": [{ "note": "a", "n": 1 }] },
+        "display": { "items": [{ "note": "b", "n": 1 }] },
+        "input": { "items": [{ "note": "b", "n": 1 }] }
+      },
+      {
+        "server": { "path": "/items/0", "value": { "note": "a", "n": 1 } },
+        "confirmed": { "items": [{ "note": "a", "n": 1 }] },
+        "display": { "items": [{ "note": "a", "n": 1 }] },
+        "input": { "items": [{ "note": "a", "n": 1 }] }
+      }
+    ]
+  },
+  {
+    "name": "escaped key and explicit null",
+    "initial": { "a/b": { "~": null } },
+    "steps": [
+      {
+        "edit": { "path": "/a~1b/~0", "value": "draft" },
+        "confirmed": { "a/b": { "~": null } },
+        "display": { "a/b": { "~": "draft" } },
+        "input": { "a/b": { "~": "draft" } }
+      },
+      {
+        "server": { "path": "/a~1b/other", "value": true },
+        "confirmed": { "a/b": { "~": null, "other": true } },
+        "display": { "a/b": { "~": "draft", "other": true } },
+        "input": { "a/b": { "~": "draft", "other": true } }
+      },
+      {
+        "server": { "path": "/a~1b/~0", "value": null },
+        "confirmed": { "a/b": { "other": true } },
+        "display": { "a/b": { "other": true } },
+        "input": { "a/b": { "other": true } }
+      }
+    ]
+  },
+  {
+    "name": "discard local containers",
+    "initial": { "items": [] },
+    "steps": [
+      {
+        "edit": { "path": "/items/0/name", "value": "draft" },
+        "confirmed": { "items": [] },
+        "display": { "items": [{ "name": "draft" }] },
+        "input": { "items": [{ "name": "draft" }] }
+      },
+      {
+        "server": { "path": "/items/0/name", "value": null },
+        "confirmed": { "items": [] },
+        "display": { "items": [] },
+        "input": { "items": [] }
+      }
+    ]
+  },
+  {
+    "name": "reset only one local key",
+    "initial": { "$local": { "a": "", "b": "" } },
+    "steps": [
+      {
+        "edit": { "path": "/$local/a", "value": "a" },
+        "confirmed": { "$local": { "a": "", "b": "" } },
+        "display": { "$local": { "a": "a", "b": "" } },
+        "input": { "$local": { "a": "a", "b": "" } }
+      },
+      {
+        "edit": { "path": "/$local/b", "value": "b" },
+        "confirmed": { "$local": { "a": "", "b": "" } },
+        "display": { "$local": { "a": "a", "b": "b" } },
+        "input": { "$local": { "a": "a", "b": "b" } }
+      },
+      {
+        "server": { "path": "/$local/a", "value": "" },
+        "confirmed": { "$local": { "a": "", "b": "" } },
+        "display": { "$local": { "a": "", "b": "b" } },
+        "input": { "$local": { "a": "", "b": "b" } }
+      },
+      {
+        "server": { "path": "/", "value": { "$local": { "a": "", "b": "" } } },
+        "confirmed": { "$local": { "a": "", "b": "" } },
+        "display": { "$local": { "a": "", "b": "" } },
+        "input": { "$local": { "a": "", "b": "" } }
+      }
+    ]
+  },
+  {
+    "name": "restore null after local deletion",
+    "initial": { "items": [null] },
+    "steps": [
+      {
+        "edit": { "path": "/items/0/name", "value": "draft" },
+        "confirmed": { "items": [null] },
+        "display": { "items": [{ "name": "draft" }] },
+        "input": { "items": [{ "name": "draft" }] }
+      },
+      {
+        "edit": { "path": "/items/0/name", "value": null },
+        "confirmed": { "items": [null] },
+        "display": { "items": [null] },
+        "input": { "items": [null] }
+      }
+    ]
+  },
+  {
+    "name": "replace owner within an edited parent",
+    "initial": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+    "steps": [
+      {
+        "edit": {
+          "path": "/items",
+          "value": [{ "id": "A", "choices": ["a", "c"] }]
+        },
+        "confirmed": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+        "display": { "items": [{ "id": "A", "choices": ["a", "c"] }] },
+        "input": { "items": [{ "id": "A", "choices": ["a", "c"] }] }
+      },
+      {
+        "server": { "path": "/items/0/id", "value": "B" },
+        "confirmed": { "items": [{ "id": "B", "choices": ["a", "b"] }] },
+        "display": { "items": [{ "id": "B", "choices": ["a", "b"] }] },
+        "input": { "items": [{ "id": "B", "choices": ["a", "b"] }] }
+      }
+    ]
+  },
+  {
+    "name": "missing required input",
+    "initial": { "note": "a" },
+    "steps": [
+      {
+        "edit": { "path": "/note", "value": "b" },
+        "confirmed": { "note": "a" },
+        "display": { "note": "b" },
+        "input": "b"
+      },
+      {
+        "server": { "path": "/note", "value": null },
+        "confirmed": {},
+        "display": {},
+        "blocked": "missing input"
+      }
+    ],
+    "inputPath": "/note"
+  },
+  {
+    "name": "ambiguous anonymous rows 0",
+    "initial": {
+      "items": [
+        { "n": 1, "note": "x" },
+        { "n": 2, "note": "x" }
+      ]
+    },
+    "steps": [
+      {
+        "edit": { "path": "/items/1/note", "value": "draft" },
+        "confirmed": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 2, "note": "x" }
+          ]
+        },
+        "display": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 2, "note": "draft" }
+          ]
+        },
+        "input": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 2, "note": "draft" }
+          ]
+        }
+      },
+      {
+        "server": { "path": "/items/0/n", "value": 2 },
+        "confirmed": {
+          "items": [
+            { "n": 2, "note": "x" },
+            { "n": 2, "note": "x" }
+          ]
+        },
+        "display": {
+          "items": [
+            { "n": 2, "note": "x" },
+            { "n": 2, "note": "x" }
+          ]
+        },
+        "input": {
+          "items": [
+            { "n": 2, "note": "x" },
+            { "n": 2, "note": "x" }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "ambiguous anonymous rows 1",
+    "initial": {
+      "items": [
+        { "n": 1, "note": "x" },
+        { "n": 2, "note": "x" }
+      ]
+    },
+    "steps": [
+      {
+        "edit": { "path": "/items/1/note", "value": "draft" },
+        "confirmed": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 2, "note": "x" }
+          ]
+        },
+        "display": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 2, "note": "draft" }
+          ]
+        },
+        "input": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 2, "note": "draft" }
+          ]
+        }
+      },
+      {
+        "server": { "path": "/items/1/n", "value": 1 },
+        "confirmed": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 1, "note": "x" }
+          ]
+        },
+        "display": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 1, "note": "x" }
+          ]
+        },
+        "input": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 1, "note": "x" }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "ambiguous row replaced under an edited list",
+    "initial": {
+      "items": [
+        { "n": 1, "note": "x" },
+        { "n": 2, "note": "x" }
+      ]
+    },
+    "steps": [
+      {
+        "edit": {
+          "path": "/items",
+          "value": [
+            { "n": 1, "note": "x" },
+            { "n": 2, "note": "draft" }
+          ]
+        },
+        "confirmed": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 2, "note": "x" }
+          ]
+        },
+        "display": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 2, "note": "draft" }
+          ]
+        },
+        "input": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 2, "note": "draft" }
+          ]
+        }
+      },
+      {
+        "server": { "path": "/items/0", "value": { "n": 2, "note": "x" } },
+        "confirmed": {
+          "items": [
+            { "n": 2, "note": "x" },
+            { "n": 2, "note": "x" }
+          ]
+        },
+        "display": {
+          "items": [
+            { "n": 2, "note": "x" },
+            { "n": 2, "note": "x" }
+          ]
+        },
+        "input": {
+          "items": [
+            { "n": 2, "note": "x" },
+            { "n": 2, "note": "x" }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "deleting an absent branch does not duplicate a row",
+    "initial": {
+      "items": [
+        { "n": 1, "note": "x" },
+        { "n": 1, "note": "x", "detail": {} }
+      ]
+    },
+    "steps": [
+      {
+        "edit": { "path": "/items/1/note", "value": "draft" },
+        "confirmed": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 1, "note": "x", "detail": {} }
+          ]
+        },
+        "display": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 1, "note": "draft", "detail": {} }
+          ]
+        },
+        "input": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 1, "note": "draft", "detail": {} }
+          ]
+        }
+      },
+      {
+        "server": { "path": "/items/0/detail/missing", "value": null },
+        "confirmed": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 1, "note": "x", "detail": {} }
+          ]
+        },
+        "display": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 1, "note": "draft", "detail": {} }
+          ]
+        },
+        "input": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 1, "note": "draft", "detail": {} }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "appending an indistinguishable row",
+    "initial": { "items": [{ "note": "x" }] },
+    "steps": [
+      {
+        "edit": { "path": "/items/0/note", "value": "draft" },
+        "confirmed": { "items": [{ "note": "x" }] },
+        "display": { "items": [{ "note": "draft" }] },
+        "input": { "items": [{ "note": "draft" }] }
+      },
+      {
+        "server": { "path": "/items/1", "value": { "note": "x" } },
+        "confirmed": { "items": [{ "note": "x" }, { "note": "x" }] },
+        "display": { "items": [{ "note": "x" }, { "note": "x" }] },
+        "input": { "items": [{ "note": "x" }, { "note": "x" }] }
+      }
+    ]
+  }
+]

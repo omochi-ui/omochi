@@ -4,13 +4,15 @@ import { type BrowserImageScope } from './images.js';
 import { ScopedImage } from './image_view.js';
 
 const markdown = new MarkdownIt({ html: false });
-/** Render Markdown tokens as elements: image URLs are never inserted into HTML. */
+/** Only unscoped native hosts may opt into URL-based image rendering. */
 export function ScopedMarkdown({
   text,
   imageScope,
+  resolveImage,
 }: {
   text: string;
   imageScope?: BrowserImageScope;
+  resolveImage?: (uri: string) => string;
 }) {
   return useMemo(() => {
     const render = (tokens: ReturnType<MarkdownIt['parse']>): ReactNode[] => {
@@ -30,14 +32,24 @@ export function ScopedMarkdown({
             continue;
           }
           if (token.type === 'image') {
+            const uri = token.attrGet('src') ?? '';
             result.push(
-              <ScopedImage
-                key={key}
-                scope={imageScope}
-                uri={token.attrGet('src') ?? ''}
-                description={token.content}
-                style={{ maxWidth: '100%' }}
-              />,
+              resolveImage && !imageScope ? (
+                <img
+                  key={key}
+                  src={uri ? resolveImage(uri) || undefined : undefined}
+                  alt={token.content}
+                  style={{ maxWidth: '100%' }}
+                />
+              ) : (
+                <ScopedImage
+                  key={key}
+                  scope={imageScope}
+                  uri={uri}
+                  description={token.content}
+                  style={{ maxWidth: '100%' }}
+                />
+              ),
             );
           } else if (token.type === 'code_inline')
             result.push(<code key={key}>{token.content}</code>);
@@ -74,5 +86,5 @@ export function ScopedMarkdown({
       return children();
     };
     return render(markdown.parse(text, {}));
-  }, [text, imageScope]);
+  }, [text, imageScope, resolveImage]);
 }
