@@ -83,6 +83,7 @@ fn expression(value: &Value, scope: &mut IndexScope) -> Value {
 
 #[derive(Default)]
 pub(crate) struct IndexScope {
+    button_context: bool,
     pub(crate) needs_merge: bool,
     capabilities_only: bool,
     uses_index: bool,
@@ -423,6 +424,22 @@ fn check_bindings(path: &str, value: &Value, roles: &[(&str, &str)], catalog: &s
     Ok(())
 }
 
+// Plain IR v2 has no private node metadata. Ui::button emits a single
+// Text label slot with a key derived from its parent, even for custom catalogs.
+fn button_context(node: &Node) -> bool {
+    let [slot] = node.slots.as_slice() else {
+        return false;
+    };
+    let [label] = slot.nodes.as_slice() else {
+        return false;
+    };
+    node.component == "Button"
+        && slot.kind == "single"
+        && slot.path == "/child"
+        && label.component == "Text"
+        && label.key.strip_suffix(":label") == Some(&node.key)
+}
+
 fn encode(
     path: &str,
     value: &mut Value,
@@ -436,10 +453,7 @@ fn encode(
         .find(|(field, _)| *field == path)
         .map(|(_, kind)| *kind)
         .or_else(|| {
-            (catalog != BASIC_V1
-                && roles.is_empty()
-                && component == "Button"
-                && path == "action.event.context")
+            (catalog != BASIC_V1 && scope.button_context && path == "action.event.context")
                 .then_some("fields")
         });
     if kind == Some("fields") {
@@ -647,6 +661,7 @@ pub(crate) fn uses_object_merge(root: &Node, catalog: &str, sites: &CatalogSites
     };
     let mut pending = vec![root];
     while let Some(node) = pending.pop() {
+        scope.button_context = button_context(node);
         let roles = if catalog == BASIC_V1 {
             &[][..]
         } else {
@@ -991,7 +1006,10 @@ fn visit(
         }
         crate::wire::set_pointer(&mut node.props, &slot.path, Value::Null)?;
     }
-    let mut scope = IndexScope::default();
+    let mut scope = IndexScope {
+        button_context: button_context(node),
+        ..Default::default()
+    };
     node.props = properties(&node.props, &node.component, catalog, sites, &mut scope)?;
     if catalog == BASIC_V1 {
         basic(&node.component, &mut node.props)?;
