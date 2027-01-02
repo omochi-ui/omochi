@@ -152,7 +152,8 @@ static void check_restored_id_cancels_checkbox_press(IdentityChange change) {
     check(panel.edit("main", "identity", R"("B")"),
           "could not set the temporary ID");
   };
-  if (!overwrite) write();
+  if (!overwrite)
+    write();
   int toggled = 0;
   omochi::QtPanel view(panel, "main", [](std::string) {});
   view.show();
@@ -180,7 +181,8 @@ static void check_restored_id_cancels_checkbox_press(IdentityChange change) {
   QKeyEvent released(QEvent::KeyRelease, Qt::Key_Space, Qt::NoModifier);
   QApplication::sendEvent(replacement, &released);
   check(toggled == 0, "Space transferred to a different record");
-  if (overwrite) return;
+  if (overwrite)
+    return;
   const auto row = omochi::parse_json(
       panel.action("main", "save"))["action"]["context"]["groups"][0];
   check(row["id"] == "A" && row["ok"] == false,
@@ -406,9 +408,9 @@ int main(int argc, char **argv) {
   try {
     check_scalar_editor();
     check_deleted_row_cancels_checkbox_press();
-    for (auto change : {IdentityChange::Direct, IdentityChange::Indirect,
-                        IdentityChange::Row, IdentityChange::Collection,
-                        IdentityChange::Overwrite})
+    for (auto change :
+         {IdentityChange::Direct, IdentityChange::Indirect, IdentityChange::Row,
+          IdentityChange::Collection, IdentityChange::Overwrite})
       check_restored_id_cancels_checkbox_press(change);
     check_slider_steps();
     check_daily_time_limit();

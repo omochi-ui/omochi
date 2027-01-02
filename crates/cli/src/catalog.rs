@@ -13,6 +13,7 @@ use std::{
 #[derive(Args)]
 pub struct Options {
     /// Local catalog JSON. Use ASCII component identifiers. A2UI 1.0 reserves Surface.
+    /// Set protocolVersion to 1.0 if present. Migrate v0.9 common types references first.
     /// Relative references use the enclosing local schema resource URI, including nested $id values.
     /// Component-level anyOf and oneOf are unsupported.
     /// Use uniform items or named properties for child IDs and expressions.

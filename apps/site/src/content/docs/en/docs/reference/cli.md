@@ -150,6 +150,8 @@ omochi-ui trust forget workstation
 
 ## generate catalog
 
+If the catalog declares `protocolVersion`, set it to `"1.0"`. Migrate references to `v0_9/common_types.json` to their 1.0 equivalents before generating bindings.
+
 ```sh
 omochi-ui generate catalog --catalog ./catalog.json --name ProductCatalog \
   --typescript ./src/product.ts --python ./src/product.py --rust ./src/product.rs
