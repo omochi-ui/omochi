@@ -614,63 +614,76 @@ test('missing interpolation bindings block only the affected click', async (t) =
   );
 });
 
-test('missing selected plural bindings block only the affected click', async (t) => {
-  const input = {
-    '@call': 'formatString',
-    args: {
-      value: {
-        '@call': 'pluralize',
-        args: { value: 1, one: 'Qty: ${/total}', other: 'Cost: ${/price}' },
+for (const embedded of [true, false]) {
+  test(`missing selected plural bindings block only the affected click (embedded=${embedded})`, async (t) => {
+    const input = {
+      '@call': 'formatString',
+      args: {
+        value: embedded
+          ? "${formatString(value:pluralize(value:1,one:'Qty: ${/total}',other:'Cost: ${/price}'))}"
+          : {
+              '@call': 'pluralize',
+              args: {
+                value: 1,
+                one: 'Qty: ${/total}',
+                other: 'Cost: ${/price}',
+              },
+            },
       },
-    },
-  };
-  const view = render(
-    [
+    };
+    const view = render(
+      [
+        {
+          id: 'root',
+          component: 'Button',
+          child: 'label',
+          action: { event: { name: 'save', context: { input } } },
+        },
+        { id: 'label', component: 'Text', text: 'Save' },
+      ],
+      { total: 1 },
+    );
+    t.after(view.dispose);
+    for (const value of [1, null, 42]) {
+      view.update('/total', value);
+      await view.settle();
+      view.container.querySelector('button')!.click();
+      await Promise.resolve();
+    }
+    expect(view.sent).toMatchObject(
+      ['Qty: 1', 'Qty: 42'].map((input) => ({
+        action: { context: { input } },
+      })),
+    );
+  });
+
+  test(`an evaluated literal does not read an unrelated invalid slider (embedded=${embedded})`, async (t) => {
+    const view = fieldView(101, { component: 'Slider', max: 100 });
+    t.after(view.dispose);
+    const input = {
+      '@call': 'formatString',
+      args: {
+        value: embedded
+          ? "${formatString(value:formatString(value:'Cancel'))}"
+          : { '@call': 'formatString', args: { value: 'Cancel' } },
+      },
+    };
+    view.replace([
       {
-        id: 'root',
+        id: 'save',
         component: 'Button',
         child: 'label',
         action: { event: { name: 'save', context: { input } } },
       },
-      { id: 'label', component: 'Text', text: 'Save' },
-    ],
-    { total: 1 },
-  );
-  t.after(view.dispose);
-  for (const value of [1, null, 42]) {
-    view.update('/total', value);
+    ]);
     await view.settle();
     view.container.querySelector('button')!.click();
     await Promise.resolve();
-  }
-  expect(view.sent).toMatchObject(
-    ['Qty: 1', 'Qty: 42'].map((input) => ({ action: { context: { input } } })),
-  );
-});
-
-test('an evaluated literal does not read an unrelated invalid slider', async (t) => {
-  const view = fieldView(101, { component: 'Slider', max: 100 });
-  t.after(view.dispose);
-  const input = {
-    '@call': 'formatString',
-    args: { value: { '@call': 'formatString', args: { value: 'Cancel' } } },
-  };
-  view.replace([
-    {
-      id: 'save',
-      component: 'Button',
-      child: 'label',
-      action: { event: { name: 'save', context: { input } } },
-    },
-  ]);
-  await view.settle();
-  view.container.querySelector('button')!.click();
-  await Promise.resolve();
-  expect(view.sent).toMatchObject([
-    { action: { context: { input: 'Cancel' } } },
-  ]);
-});
-
+    expect(view.sent).toMatchObject([
+      { action: { context: { input: 'Cancel' } } },
+    ]);
+  });
+}
 test('a slider draft must fit its new range at submit time', async (t) => {
   const slider = { component: 'Slider', min: 0, max: 100 };
   const view = fieldView(10, slider);
