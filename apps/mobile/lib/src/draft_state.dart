@@ -233,12 +233,14 @@ bool lostDisplayedRow(
   core.DataModel next,
   String row, {
   bool compareValue = true,
+  bool suspended = false,
   bool? wasIndexed,
   bool external = true,
 }) {
   if (!next.hasPath(row)) return true;
   final indexed = indexedDraftRow(next, row);
   if (wasIndexed != null && wasIndexed != indexed) return true;
+  if (suspended) return false;
   final current = next.get(row);
   if (old == null) {
     return compareValue && external && indexed && current != null;
@@ -722,7 +724,8 @@ class DraftState {
           old,
           projection,
           owner.row,
-          compareValue: entry.key != ownWrite && !suspended,
+          suspended: suspended,
+          compareValue: entry.key != ownWrite,
           external: !_covers(owner.row, entry.key),
           wasIndexed: wasIndexed(owner.row),
         )) {
