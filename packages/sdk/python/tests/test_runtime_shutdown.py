@@ -27,6 +27,46 @@ class RuntimeShutdownTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "resource registry closed"):
             runtime.resources.bytes(b"", "image/png")
 
+    async def test_update_waits_for_initial_surface(self):
+        from omochi_ui import ui
+
+        app = App({"label": "old"}, version="1.0")
+        app.mount(lambda state: ui.text(state["label"]))
+        runtime = app.build()
+        sending, resume = asyncio.Event(), asyncio.Event()
+        labels = []
+
+        async def send(message):
+            if "createSurface" in message:
+                sending.set()
+                await resume.wait()
+            if "updateComponents" in message:
+                labels.extend(
+                    node["text"]
+                    for node in message["updateComponents"]["components"]
+                    if "text" in node
+                )
+
+        async def receive():
+            await asyncio.Event().wait()
+            yield {}
+
+        started = asyncio.create_task(runtime.start(CallbackTransport(send, receive)))
+        try:
+            await asyncio.wait_for(sending.wait(), 2)
+            update = asyncio.create_task(
+                runtime.update(lambda state: state.update(label="new"))
+            )
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            resume.set()
+            await asyncio.wait_for(update, 2)
+            self.assertEqual(labels, ["old", "new"])
+        finally:
+            resume.set()
+            await runtime.shutdown()
+            await started
+
     async def test_shutdown_cancels_idle_custom_read_without_closing_caller_transport(
         self,
     ):

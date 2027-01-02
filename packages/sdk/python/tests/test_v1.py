@@ -80,6 +80,40 @@ class WireTests(unittest.TestCase):
         for case in fixture("expressions"):
             self.assertEqual(expression(case["input"]), case["expected"])
 
+    def test_slot_replaces_placeholder_reference(self) -> None:
+        child = Node("a", "Text", {"text": "x"})
+        root = Node(
+            "root",
+            "Card",
+            {"child": "placeholder"},
+            [Slot("/child", "single", [child])],
+        )
+        result = Reconciler(version="1.0").render(
+            Declaration("main", BASIC_CATALOG.id, root, {})
+        )
+        nodes = result[1]["updateComponents"]["components"]
+        self.assertEqual(
+            next(n for n in nodes if n["id"] == "root")["child"], component_id("a")
+        )
+
+    def test_builder_tracks_custom_button_input(self) -> None:
+        from omochi_ui import Action
+
+        ui = UI("main", Catalog("urn:test:catalog", "Custom"), lambda *_: "")
+        shape = schema.object_({"key": schema.string()})
+        ui.button(
+            "OK", Action("ok").call(merge_objects(shape, shape.input({"key": "A"})))
+        )
+        declaration = ui.build()
+        with self.assertRaises(CapabilityError):
+            Reconciler().render(declaration)
+        messages = Reconciler({MERGE_OBJECTS_CAPABILITY}, version="1.0").render(
+            declaration
+        )
+        nodes = messages[1]["updateComponents"]["components"]
+        button = next(n for n in nodes if n["component"] == "Button")
+        self.assertIn("@call", button["action"]["event"]["context"]["input"])
+
     def test_catalog_sites(self) -> None:
         custom = fixture("basic")["custom"]
         children = [Node("a", "Empty"), Node("b", "Badge", custom["props"])]
@@ -1046,6 +1080,47 @@ class WireTests(unittest.TestCase):
         for message in reverse:
             snapshot.apply(message)
         self.assertEqual(reconciler.render(declaration), [])
+
+    def test_retry_independent_template_patch(self) -> None:
+        case = fixture("snapshot")["templateBacktrack"]
+
+        def rows(key: str, path: str) -> Node:
+            return Node(
+                key,
+                "List",
+                {},
+                [
+                    Slot(
+                        "/children",
+                        "template",
+                        [Node(key + "text", "Text", {"text": "row"})],
+                        path,
+                    )
+                ],
+            )
+
+        b = rows("b", "/b/0/old")
+        root = Node(
+            "root", "Column", {}, [Slot("/children", "list", [rows("a", "/a"), b])]
+        )
+        d = Declaration(
+            "main",
+            STANDARD_CATALOG,
+            root,
+            {"a": [], "b": [{"old": [], "new": [None] * case["full"]}]},
+        )
+        r = Reconciler(version="1.0")
+        snapshot = A2uiSnapshot()
+        for message in r.render(d):
+            snapshot.apply(message)
+        b.slots[0].data_path = "/b/0/new"
+        d.data = {
+            "a": [None] * case["half"],
+            "b": [{"old": [None] * case["half"], "new": []}],
+        }
+        for message in r.render(d):
+            snapshot.apply(message)
+        self.assertEqual(r.render(d), [])
 
     def test_render_orders_component_prefixes_and_template_capacity(self) -> None:
         case = fixture("snapshot")["templateTransition"]

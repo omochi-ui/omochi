@@ -69,7 +69,7 @@ ComponentProps guardFormBinding(
   var writing = false;
   if (previous == null) node.addCleanup(() => _bindingWatches[node]?.call());
   void observe() {
-    stopWatching = watchDraftBinding(model, path, active, owners, (
+    stopWatching = watchDraftBinding(context.surface, path, active, owners, (
       invalidated,
     ) {
       if (invalidated) stale = true;

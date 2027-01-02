@@ -528,6 +528,7 @@ class UI:
             },
             button_key,
         )
+        node._sites = (("Button", "action.event.context", "fields"),)
         self._slot(
             node,
             "/child",
@@ -697,7 +698,7 @@ class UI:
                     node.component,
                     catalog,
                     scope,
-                    self.catalog.wire_sites,
+                    self.catalog.wire_sites + node._sites,
                     capabilities_only=True,
                 )
             return replace(node, props=props, slots=[])

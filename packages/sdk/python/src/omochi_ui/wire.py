@@ -126,19 +126,25 @@ def flatten(
     def visit(node: Node) -> str:
         scope = v1.IndexScope()
         node_id = v1.component_id(node.key) if modern else node.key
+        props = deepcopy(node.props)
+        # Slots replace properties. Ignore overwritten expressions and references
+        # before collecting graph edges, including nested slot destinations.
+        if modern:
+            for slot in node.slots:
+                set_pointer(props, slot.path, None)
         value: dict[str, Any] = {
             "id": node_id,
             "component": node.component,
             **(
                 v1.properties(
-                    node.props,
+                    props,
                     node.component,
                     v1.BASIC_V1 if catalog_id == STANDARD_CATALOG else catalog_id,
                     scope,
-                    sites,
+                    sites + node._sites,
                 )
                 if modern
-                else deepcopy(node.props)
+                else props
             ),
         }
         if modern and catalog_id in (STANDARD_CATALOG, v1.BASIC_V1):

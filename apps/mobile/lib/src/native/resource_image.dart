@@ -50,58 +50,57 @@ List<CatalogImplementation> nativeCatalogs(
       'Column': nativeColumn,
       'Row': nativeRow,
       'Modal': modals.builder,
-      if (v1)
-        'List': (context, node, data, buildChild) {
-          final style =
-              node.context!.componentModel.extensions?['omochiListStyle'];
-          final children = layoutChildren(node, data);
-          if (style != 'ordered' && style != 'unordered') {
-            return base.components['List']!.builder(
-              context,
-              node,
-              ComponentProps({...data, 'children': children}),
-              buildChild,
-            );
-          }
-          final horizontal = data.string('direction') == 'horizontal';
-          final axis = horizontal ? Axis.horizontal : Axis.vertical;
-          return LayoutBuilder(
-            builder: (context, constraints) {
-              final crossBounded = horizontal
-                  ? constraints.hasBoundedHeight
-                  : constraints.hasBoundedWidth;
-              final align = switch (data.string('align')) {
-                'start' => CrossAxisAlignment.start,
-                'center' => CrossAxisAlignment.center,
-                'end' => CrossAxisAlignment.end,
-                _ =>
-                  crossBounded
-                      ? CrossAxisAlignment.stretch
-                      : CrossAxisAlignment.start,
-              };
-              return SingleChildScrollView(
-                primary: false,
-                scrollDirection: axis,
-                child: Flex(
-                  direction: axis,
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: align,
-                  children: [
-                    for (final (index, child) in children.indexed)
-                      Row(
-                        key: NodeKey(child.instanceId),
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(style == 'ordered' ? '${index + 1}. ' : '• '),
-                          Flexible(child: buildChild(child)),
-                        ],
-                      ),
-                  ],
-                ),
-              );
-            },
+      'List': (context, node, data, buildChild) {
+        final style =
+            node.context!.componentModel.extensions?['omochiListStyle'];
+        final children = layoutChildren(node, data);
+        if (style != 'ordered' && style != 'unordered') {
+          return base.components['List']!.builder(
+            context,
+            node,
+            ComponentProps({...data, 'children': children}),
+            buildChild,
           );
-        },
+        }
+        final horizontal = data.string('direction') == 'horizontal';
+        final axis = horizontal ? Axis.horizontal : Axis.vertical;
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final crossBounded = horizontal
+                ? constraints.hasBoundedHeight
+                : constraints.hasBoundedWidth;
+            final align = switch (data.string('align')) {
+              'start' => CrossAxisAlignment.start,
+              'center' => CrossAxisAlignment.center,
+              'end' => CrossAxisAlignment.end,
+              _ =>
+                crossBounded
+                    ? CrossAxisAlignment.stretch
+                    : CrossAxisAlignment.start,
+            };
+            return SingleChildScrollView(
+              primary: false,
+              scrollDirection: axis,
+              child: Flex(
+                direction: axis,
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: align,
+                children: [
+                  for (final (index, child) in children.indexed)
+                    Row(
+                      key: NodeKey(child.instanceId),
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(style == 'ordered' ? '${index + 1}. ' : '• '),
+                        Flexible(child: buildChild(child)),
+                      ],
+                    ),
+                ],
+              ),
+            );
+          },
+        );
+      },
       'Text': (context, node, data, buildChild) {
         final surface = node.context!.surface.id;
         final text = data.string('text') ?? '';

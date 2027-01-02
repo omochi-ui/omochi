@@ -15,6 +15,23 @@ typedef DraftSource = ({
 });
 typedef RowHistory = ({Object? confirmed, Object? displayed, bool indexed});
 typedef DraftOwner = ({String template, String collection, String row});
+bool reboundTemplate(
+  List<DraftOwner> owners,
+  String? Function(String) pathFor,
+) {
+  var base = '/';
+  for (final owner in owners) {
+    final path = pathFor(owner.template);
+    if (path != null &&
+        canonicalPointer(core.DataModel.resolvePath(path, base)) !=
+            owner.collection) {
+      return true;
+    }
+    base = owner.row;
+  }
+  return false;
+}
+
 typedef DraftOwnership = ({
   Set<String> maps,
   Map<String, Object?> localIds,
@@ -138,8 +155,9 @@ class DraftInvalidation {
     if (common == null) return {...forMaps(maps), ...filledRows};
     if (filledRows.isEmpty &&
         templateRecords.isEmpty &&
-        identifiedGroups.isEmpty)
+        identifiedGroups.isEmpty) {
       return common;
+    }
     return {
       ...common,
       ...filledRows,
@@ -905,7 +923,7 @@ class DraftState {
             projection,
             {
               ...previousOwners,
-              if (changedPath != null) changedPath,
+              ?changedPath,
               for (final key in edits.keys)
                 if (!changes.containsKey(key)) key,
               for (final key in changes.keys)
@@ -947,9 +965,7 @@ class DraftState {
             }
           }
         }
-        if (data == null) {
-          data = Map<String, dynamic>.from(projection.get('/') as Map);
-        }
+        data ??= Map<String, dynamic>.from(projection.get('/') as Map);
         break;
       } finally {
         projection.dispose();
@@ -958,8 +974,9 @@ class DraftState {
     // A parent edit and a later child override can cancel each other.
     if (inactive.isEmpty &&
         edits.length > 1 &&
-        sameValue(data, server.get('/')))
+        sameValue(data, server.get('/'))) {
       edits.clear();
+    }
     // A nested write can undo just one branch of a larger form.
     final before = edits.length;
     core.DataModel? projection;
@@ -1251,8 +1268,9 @@ class DraftState {
     final path = canonicalPointer(pointer);
     for (final entry in changes.entries) {
       if (_inactive.contains(entry.key) ||
-          !overlappingDraftPaths(path, entry.key))
+          !overlappingDraftPaths(path, entry.key)) {
         continue;
+      }
       if (entry.value.incomplete) return false;
       for (final (index, owner) in entry.value.owners.indexed) {
         if (index >= readers.length) break;
@@ -1281,19 +1299,9 @@ class DraftState {
     };
     if (paths.isEmpty) return null;
     final edits = Map.of(changes);
-    edits.removeWhere((_, change) {
-      var base = '/';
-      for (final owner in change.owners) {
-        final path = paths[owner.template];
-        if (path != null &&
-            canonicalPointer(core.DataModel.resolvePath(path, base)) !=
-                owner.collection) {
-          return true;
-        }
-        base = owner.row;
-      }
-      return false;
-    });
+    edits.removeWhere(
+      (_, change) => reboundTemplate(change.owners, (id) => paths[id]),
+    );
     return edits.length == changes.length
         ? null
         : _plan(

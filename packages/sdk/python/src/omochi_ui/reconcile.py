@@ -1602,40 +1602,66 @@ def _order_template_updates(
     except ValueError as first:
         # Prefer the original sequence. On failure, hold an invalid write
         # until a commuting write or the component batch makes it applicable.
-        pending = updates.copy()
-        ordered_messages: list[dict[str, Any]] = []
-        nodes = previous_nodes
-        while pending or update:
-            for i, message in enumerate(pending):
-                patch = message["updateDataModel"]
-                if i and (
-                    not reorder_data
-                    or not all(
-                        _template_updates_commute(
-                            data, earlier["updateDataModel"]["path"], patch["path"]
-                        )
-                        for earlier in pending[:i]
-                    )
+        # Replay instead of retaining a model per branch. Bound retries to
+        # avoid factorial work on an unsatisfiable batch.
+        initial_data, initial_update = data, update
+        choices: list[int] = []
+        for _ in range(32):
+            data, update = initial_data, initial_update
+            prefix, choices = choices, []
+            pending = updates.copy()
+            ordered_messages: list[dict[str, Any]] = []
+            nodes = previous_nodes
+            while pending or update:
+                depth = len(ordered_messages)
+                for i in range(
+                    prefix[depth] if depth < len(prefix) else 0, len(pending)
                 ):
-                    continue
-                try:
-                    candidate = _validate_template_data_updates(nodes, data, [patch])
-                except ValueError:
-                    continue
-                data = candidate
-                ordered_messages.append(pending.pop(i))
-                break
-            else:
-                if update:
+                    message = pending[i]
+                    patch = message["updateDataModel"]
+                    if i and (
+                        not reorder_data
+                        or not all(
+                            _template_updates_commute(
+                                data, earlier["updateDataModel"]["path"], patch["path"]
+                            )
+                            for earlier in pending[:i]
+                        )
+                    ):
+                        continue
                     try:
-                        ordered_messages.append(component_message(data))
+                        candidate = _validate_template_data_updates(
+                            nodes, data, [patch]
+                        )
                     except ValueError:
-                        raise DeclarationError(str(first)) from first
-                    update = None
-                    nodes = delivered
-                    continue
-                raise DeclarationError(str(first)) from first
-        messages[min(component_index, start) :] = ordered_messages
+                        continue
+                    choices.append(i)
+                    data = candidate
+                    ordered_messages.append(pending.pop(i))
+                    break
+                else:
+                    if update:
+                        try:
+                            ordered_messages.append(component_message(data))
+                        except ValueError:
+                            break
+                        choices.append(len(pending))
+                        update = None
+                        nodes = delivered
+                        continue
+                    break
+            else:
+                messages[min(component_index, start) :] = ordered_messages
+                return
+            # Replay the prefix up to the last choice with a remaining alternative.
+            while choices and choices[-1] >= len(updates) + int(
+                initial_update is not None
+            ) - len(choices):
+                choices.pop()
+            if not choices:
+                break
+            choices[-1] += 1
+        raise DeclarationError(str(first)) from first
 
 
 class Reconciler:
