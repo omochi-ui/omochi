@@ -192,6 +192,7 @@ function orderTemplateUpdates(
               candidate !== data &&
               (i + 1 < pending.length || update) &&
               (roots.has('') ||
+                roots.has('.') ||
                 next.path === '/' ||
                 roots.has(next.path.split('/', 2)[1]!))
             )
