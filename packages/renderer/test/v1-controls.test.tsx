@@ -664,7 +664,11 @@ test('an evaluated literal does not read an unrelated invalid slider', async (t)
     },
   ]);
   await view.settle();
-  await view.submit('Cancel');
+  view.container.querySelector('button')!.click();
+  await Promise.resolve();
+  expect(view.sent).toMatchObject([
+    { action: { context: { input: 'Cancel' } } },
+  ]);
 });
 
 test('a slider draft must fit its new range at submit time', async (t) => {
