@@ -38,6 +38,7 @@ export {
   validateTemplatePaths,
   orderTemplateComponents,
   templateUpdatesCommute,
+  mergePath,
   validateTemplateDataUpdates,
   type ParsedSurfaceMessage,
   type V1Message,
