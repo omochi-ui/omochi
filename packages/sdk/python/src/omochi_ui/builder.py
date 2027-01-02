@@ -693,7 +693,7 @@ class UI:
                     node.component,
                     catalog,
                     scope,
-                    self.catalog.wire_sites + node._sites,
+                    node.wire_sites(self.catalog.wire_sites),
                     capabilities_only=True,
                 )
             return replace(node, props=props, slots=[])
