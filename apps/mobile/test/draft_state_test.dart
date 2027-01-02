@@ -263,6 +263,30 @@ void main() {
     expect(repeated.data['selection'], 'memo');
   });
 
+  test('stop sibling capture when the comparison budget is exhausted', () {
+    final live = core.DataModel({
+      'groups': ['A', 'x' * DraftState.maxSize, 'B', 'C'],
+      'selection': 'original',
+    });
+    addTearDown(live.dispose);
+    final state = DraftState(live.get('/'));
+    final plan = state.edit(
+      live,
+      '/selection',
+      'draft',
+      source,
+      owners: [(template: 'groups', collection: '/groups', row: '/groups/0')],
+    );
+    final display = plan.state.displayedRows(live, ['/selection']);
+    expect(display, {'/groups/0': 'A'});
+    expect(
+      state
+          .restore(plan.state.changes, displayedRows: display)
+          .data['selection'],
+      'draft',
+    );
+  });
+
   for (final collision in [false, true]) {
     test(
       'compare siblings changed on the server during disconnect ($collision)',
