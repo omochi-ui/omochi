@@ -145,6 +145,7 @@ fn order_template_updates(
                 if changed
                     && (at + 1 < pending.len() || update.is_some())
                     && (roots.contains("")
+                        || roots.contains(".")
                         || path == "/"
                         || roots.contains(path.split('/').nth(1).unwrap_or_default()))
                 {
